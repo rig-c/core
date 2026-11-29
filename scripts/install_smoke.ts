@@ -705,6 +705,7 @@ const OBSERVED_SYMBOLS: ObservedEntry[] = [
   { entry: './core', observed: REQUESTED_IN_1538, needsRuntime: false, values: { readSetupMesh: 'function' }, types: ['SetupMesh', 'SetupMeshTarget'] },
   { entry: './core', observed: REQUESTED_IN_1541, needsRuntime: false, values: {}, types: ['PhysicsParameters', 'PhysicsParameterPatch', 'PhysicsParameterRead'] },
   { entry: './core', observed: 'rig-play scene camera float32 storage, issue #1795', needsRuntime: false, values: { f32: 'function' }, types: [] },
+  { entry: './core', observed: 'rig-parts dial stretch geometry, issue #1799', needsRuntime: false, values: { poseSlider: 'function' }, types: [] },
 ];
 
 /**
@@ -1545,6 +1546,10 @@ if (core) {
       if (!same(again.vertices, selected.vertices) || !same(again.triangles, selected.triangles)) said('readSetupMesh exposes shared mutable arrays');
       console.log('CORE_SETUP_MESH ' + selected.slot + ' ' + selected.vertices.length / 2 + ' vertices');
       const input = JSON.parse(text);
+      const slider = { kind: 'slider', declaredIn: 'rig', name: 'smoke-dial', animation: input.animations[0].name };
+      const dialView = core.readModel(JSON.stringify({ ...input, constraints: [...input.constraints, slider] }));
+      const dial = core.poseSlider(dialView, slider.name, 0);
+      if (dial.appliedTime !== 0 || dial.pose.trackTime !== 0 || !dial.pose.drawn.some((row) => row.slot === selected.slot)) said('poseSlider at setup time did not return the installed fixture geometry');
       const slotBone = input.slots.find((slot) => slot.name === selected.slot).bone;
       const definition = { kind: 'mesh', vertices: { weighted: true, bindings: [
         [{ bone: slotBone, x: 0, y: 0, weight: 1 }], [{ bone: slotBone, x: 3, y: 0, weight: 1 }], [{ bone: slotBone, x: 0, y: 4, weight: 1 }],
@@ -1660,8 +1665,8 @@ process.exit(bad.length === 0 && core !== null ? 0 : 1);
 `;
 
 /** The one file vite bundles: the player calls, through the entry, by its bare name. */
-const BROWSER_ENTRY_SOURCE = `import { readModel, poseRawSetup, readSetupMesh, openTrack, openTracks, CoreInputError, f32 } from '${NAME}/core';
-export const core = { readModel, poseRawSetup, readSetupMesh, openTrack, openTracks, CoreInputError, f32 };
+const BROWSER_ENTRY_SOURCE = `import { readModel, poseRawSetup, readSetupMesh, poseSlider, openTrack, openTracks, CoreInputError, f32 } from '${NAME}/core';
+export const core = { readModel, poseRawSetup, readSetupMesh, poseSlider, openTrack, openTracks, CoreInputError, f32 };
 `;
 
 /**

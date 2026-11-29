@@ -1159,6 +1159,17 @@ The entry re-exports the implementation in `raw.ts`; the smoke's observed row
 checks the value and both types, and its direct and browser-bundle probes call
 it on the installed fixture and test output-array isolation without spine-core.
 
+The named dial pose requested by `@rig-c/parts` in
+[#1799](https://github.com/rig-c/core/issues/1799) ships on the same entry.
+
+| entry | values held | types observed |
+| --- | --- | --- |
+| `@rig-c/core/core` | `poseSlider` | Uses the existing `CompiledDocument` and `RawPose` |
+
+The install smoke calls it directly and through the browser bundle. The
+[dial pose reference](docs/AUTHORING.md#142-pose-a-named-slider) specifies the
+input, time and refusal contracts.
+
 🤝 **A sixth, by the same exception**
 ([#1417](https://github.com/rig-c/core/issues/1417)): `bezierPolyline` and
 `BEZIER_PIECES`, the polyline the poser draws a Bézier segment as — the

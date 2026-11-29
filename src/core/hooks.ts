@@ -91,6 +91,9 @@ const RAW_PLANT: CorePlant = { round: rawNumber };
 export const DIAL_BONE_FIELDS = ['rotation', 'x', 'y', 'scaleX', 'scaleY', 'shearY'] as const;
 export type DialBoneField = (typeof DIAL_BONE_FIELDS)[number];
 
+/** The value tolerance used by the independent dial readers. */
+export const dialValueTolerance = (value: number): number => 1e-9 * (1 + Math.abs(value));
+
 /** One pose the survey reads: the view it was posed under, the world transforms, the slot rows and the shown records. */
 export interface CoreSurveyPose {
   doc: CompiledDocument;
@@ -109,6 +112,7 @@ export interface CoreDialPose extends CoreSurveyPose {
   /** The slider's property read off its bone, or `null` on a bone-less slider. */
   read: number | null;
   applied: number;
+  application: SliderApplication | null;
 }
 
 /** The slider record `name` of the view, refused by name when it has none. */
@@ -189,7 +193,7 @@ export function poseDial(doc: CompiledDocument, override: DialOverride, slider: 
   }
   const read = record.bone === null ? null : sourceValue(settled, { source: record.bone, localSource: record.local, offsets: ZERO_OFFSETS }, record.property);
   const ran = applied.find((a) => a.name === slider);
-  return { doc: view, world: posed.world, slots: posed.setup.slots, shown: posed.shown, drawOrder: posed.setup.drawOrder, read, applied: ran === undefined ? record.time : ran.time };
+  return { doc: view, world: posed.world, slots: posed.setup.slots, shown: posed.shown, drawOrder: posed.setup.drawOrder, read, applied: ran?.time ?? record.time, application: ran ?? null };
 }
 
 /** Apply all declared input writes before solving one setup pose. */

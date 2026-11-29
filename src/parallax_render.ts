@@ -3,7 +3,7 @@ import { attachmentSource } from './render_channels.ts';
 /** Named-dial sampling through the core poser, independent reset poses, no timeline playback. */
 import { corePoser } from './render_core.ts';
 import { readModel, CoreInputError, underSkin, underNoSkin } from './core/index.ts';
-import { sliderRecordOf, DIAL_BONE_FIELDS, type DialBoneField } from './core/hooks.ts';
+import { dialValueTolerance, sliderRecordOf, DIAL_BONE_FIELDS, type DialBoneField } from './core/hooks.ts';
 import { parallaxOf, type ParallaxMesh, type ParallaxReading } from './parallax.ts';
 import { renderFrame, TRANSPARENT_BACKGROUND, viewportFor, type Frame, type Posed } from './render_shared.ts';
 import { Plate } from '../tools/plate.ts';
@@ -53,13 +53,13 @@ export function sampleParallax(modelText: string, atlasText: string, dial: strin
       if (!Number.isFinite(drive) || Math.abs(drive) > 2 ** 24) { reason = 'dial drive is outside finite ±2^24'; break; }
       result = ask(field, drive);
       const read = result.read ?? drive;
-      if (Math.abs(read - value) <= 1e-9 * (1 + Math.abs(value))) break;
+      if (Math.abs(read - value) <= dialValueTolerance(value)) break;
       if (read === previousRead) { reason = 'dial reader did not respond to the drive'; break; }
       const next = drive + (value - read) * (drive - previous) / (read - previousRead);
       previous = drive; previousRead = read; drive = next;
     }
     const actual = result?.read ?? drive;
-    if (Math.abs(actual - value) > 1e-9 * (1 + Math.abs(value))) reason ??= 'dial reader did not reach requested value (world rotation may wrap)';
+    if (Math.abs(actual - value) > dialValueTolerance(value)) reason ??= 'dial reader did not reach requested value (world rotation may wrap)';
     const wantedTime = record.bone === null ? value : record.to + (value - record.from) * record.scale;
     const appliedTime = record.bone === null ? wantedTime : record.loop ? duration + wantedTime % duration : Math.max(0, wantedTime);
     if (result === undefined || !Number.isFinite(result.applied) || Math.abs(result.applied - appliedTime) > 1e-7 * (1 + Math.abs(appliedTime))) reason ??= 'slider did not apply the time its mapping requested (inactive or overwritten)';

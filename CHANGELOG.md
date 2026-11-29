@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.12.0
+
+Every file `build` writes is byte-identical to v3.11.0's.
+
+**Read before upgrading:**
+
+* Commands run by rigc now reject long flags outside the command's help table before reading inputs or writing outputs, with exit 2. Calls that succeeded with an ignored flag can now fail. For example, `build --motoin` prints: `rigc: build takes no --motoin; it takes --rig, --motion, --out, --manifest, --images, --copy-images, --pack, --page-size, --padding, --page-edges, --pack-shape, --atlas-in, --cut, --cuts, --profile, --report, --help`. `rigc review` still forwards flags untouched to `@rig-c/review` (#1794) (352664ff)
+
+### Features
+
+* Export `poseSlider(doc, slider, value)` from `@rig-c/core/core`. It returns `{ pose, appliedTime }` for one named slider at the supplied input through the same dial pose used by parallax rendering. `CoreInputError` names an unknown slider, non-finite input, inactive skin or driver, zero mix, a non-finite sample time, or a property the bounded search could not reach within tolerance. That last refusal names the driver bone, property, requested value, and closest reading. For a bone-driven slider, the declared interval runs between the resolved `from` and an explicitly authored `max`, when present and nondegenerate. `max` is editor metadata and does not clamp the solver. Without an authored `max` there is no declared interval (#1800) (c3cc3706)
+* Export `f32`, the stored-float32 rule, from the browser-safe `@rig-c/core/core` entry (#1796) (2d744c61)
+
+### Bug Fixes
+
+* Reject undeclared long flags on commands rigc runs itself (#1794) (352664ff)
+
 ## 3.11.0
 
 Every file `build` writes is byte-identical to v3.10.0's.

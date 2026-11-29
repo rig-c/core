@@ -3,7 +3,7 @@ import { attachmentSource } from './render_channels.ts';
 /** Named-dial sampling through the core poser, independent reset poses, no timeline playback. */
 import { corePoser } from './render_core.ts';
 import { readModel, CoreInputError, underSkin, underNoSkin } from './core/index.ts';
-import { dialValueTolerance, sliderRecordOf, DIAL_BONE_FIELDS, type DialBoneField } from './core/hooks.ts';
+import { driveDial, planDialDrive, sliderRecordOf } from './core/hooks.ts';
 import { parallaxOf, type ParallaxMesh, type ParallaxReading } from './parallax.ts';
 import { renderFrame, TRANSPARENT_BACKGROUND, viewportFor, type Frame, type Posed } from './render_shared.ts';
 import { Plate } from '../tools/plate.ts';
@@ -26,40 +26,15 @@ export function sampleParallax(modelText: string, atlasText: string, dial: strin
     slot: a.slot, attachment: a.attachment, vertices: [...a.vertices], identity: attachmentSource(a),
     kind: (attachmentSource(a) as { kind?: string } | undefined)?.kind === 'region' ? 'region' : 'mesh',
   }));
-  const bone = view.bones.find((b) => b.name === record.bone);
-  const base = (field: DialBoneField): number => bone?.[field] ?? (field === 'scaleX' || field === 'scaleY' ? 1 : 0);
-  const ask = (field: DialBoneField | null, value: number) => poser.dial(dial, field === null || record.bone === null ? { slider: dial, time: value } : { bone: record.bone, field, value }, skin);
-  const fields = record.bone === null ? [] : record.local ? [record.property === 'rotate' ? 'rotation' as const : record.property] : [...DIAL_BONE_FIELDS];
-  let field: DialBoneField | null = fields[0] ?? null;
-  let u0 = field === null ? record.time : base(field), v0 = record.time, gain = 1;
-  if (record.bone !== null) {
-    let best = 0;
-    for (const candidate of fields) {
-      const u = base(candidate), a = ask(candidate, u).read, b = ask(candidate, u + 1).read;
-      if (a !== null && b !== null && Math.abs(b - a) > best) { best = Math.abs(b - a); field = candidate; u0 = u; v0 = a; gain = b - a; }
-    }
-    if (best < 1e-10) throw new CoreInputError(`--parallax dial ${JSON.stringify(dial)}: no driving bone field moves its property; inspect constraints on ${JSON.stringify(record.bone)}`);
-  }
-  const setupValue = record.bone === null ? record.time : v0;
+  const plan = planDialDrive(view, record, (override) => poser.dial(dial, override, skin));
+  if (!plan.responsive) throw new CoreInputError(`--parallax dial ${JSON.stringify(dial)}: no driving bone field moves its property; inspect constraints on ${JSON.stringify(record.bone)}`);
+  const setupValue = plan.v0;
   const samples: Array<{ value: number; meshes: ParallaxMesh[]; appliedTime: number | null; reason: string | null }> = [];
   const frames: Frame[] = [];
   const values = Array.from({ length: 9 }, (_, i) => Math.min(start, finish) + Math.abs(finish - start) * i / 8);
   for (const [index, value] of values.entries()) {
-    let drive = u0 + (value - v0) / gain;
-    let previous = u0, previousRead = v0;
-    let result: ReturnType<typeof ask> | undefined;
-    let reason: string | null = null;
-    for (let iteration = 0; iteration < 16; iteration++) {
-      if (!Number.isFinite(drive) || Math.abs(drive) > 2 ** 24) { reason = 'dial drive is outside finite ±2^24'; break; }
-      result = ask(field, drive);
-      const read = result.read ?? drive;
-      if (Math.abs(read - value) <= dialValueTolerance(value)) break;
-      if (read === previousRead) { reason = 'dial reader did not respond to the drive'; break; }
-      const next = drive + (value - read) * (drive - previous) / (read - previousRead);
-      previous = drive; previousRead = read; drive = next;
-    }
-    const actual = result?.read ?? drive;
-    if (Math.abs(actual - value) > dialValueTolerance(value)) reason ??= 'dial reader did not reach requested value (world rotation may wrap)';
+    const { result, reason: driveReason } = driveDial(plan, value);
+    let reason = driveReason;
     const wantedTime = record.bone === null ? value : record.to + (value - record.from) * record.scale;
     const appliedTime = record.bone === null ? wantedTime : record.loop ? duration + wantedTime % duration : Math.max(0, wantedTime);
     if (result === undefined || !Number.isFinite(result.applied) || Math.abs(result.applied - appliedTime) > 1e-7 * (1 + Math.abs(appliedTime))) reason ??= 'slider did not apply the time its mapping requested (inactive or overwritten)';
@@ -68,7 +43,7 @@ export function sampleParallax(modelText: string, atlasText: string, dial: strin
     samples.push({ value, meshes: geometry(f), appliedTime: result.applied, reason: null });
   }
   const reading = { ...parallaxOf(dial, geometry(setup), samples, setupValue),
-    sampling: { poser: 'core', skin: skin ?? null, range: [start, finish], values, setupValue, driveField: field, reset: 'independent Physics.reset per value; other inputs stay at setup; all constraints are applied and other sliders may respond to the driven bone; no animation track is played', depth: 'unavailable: adapter supplies no per-vertex depth or world turn axis; compiled model retains depth summaries only; no inference from motion', samples: samples.map(({ meshes: _meshes, ...s }) => s) },
+    sampling: { poser: 'core', skin: skin ?? null, range: [start, finish], values, setupValue, driveField: plan.field, reset: 'independent Physics.reset per value; other inputs stay at setup; all constraints are applied and other sliders may respond to the driven bone; no animation track is played', depth: 'unavailable: adapter supplies no per-vertex depth or world turn axis; compiled model retains depth summaries only; no inference from motion', samples: samples.map(({ meshes: _meshes, ...s }) => s) },
     picture: { status: 'SKIP' as 'READ' | 'SKIP', reason: 'no drawable comparable extremes', file: null as string | null },
   };
   return { reading, setup, frames, values, rest: geometry(setup) };

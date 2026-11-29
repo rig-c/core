@@ -13558,8 +13558,12 @@ in full-double world units with y up. No atlas argument is needed.
 For a bone-driven slider, give the requested local or world property value
 in that property's units. Core writes one setup bone field and verifies the
 value the slider reads at its point in constraint order. The drive search
-uses parallax's tolerance of `1e-9 * (1 + Math.abs(value))`. For a slider
-with no bone, give its input time in seconds. The solve starts from setup.
+uses parallax's tolerance of `1e-9 * (1 + Math.abs(value))`. World reads
+use parallax's field choice and inversion, probing all six local fields
+from setup and using the strongest response to a unit step. A local read
+tries the caller's exact value first. Parallax computes its grid drives
+from the measured setup value and gain, so the last bit can differ. For a
+slider with no bone, give its input time in seconds. The solve starts from setup.
 Other sliders sharing the driven input respond in normal constraint order.
 Physics resets to its baseline without advancing time. Both raw pose times
 are zero and the pose carries no events.
@@ -13582,8 +13586,9 @@ driver, zero mix, non-finite sample time, or a property that the bounded
 search could not reach within tolerance. A property refusal names the
 driver bone, local or world property, requested value and closest reading
 achieved by the search. Raw pose omissions and geometry errors retain
-their details with slider context. A pose with no drawable attachments is
-valid.
+their details with slider context when raised as `CoreInputError`.
+An inactive skin refusal lists the skins that name the slider when known.
+A pose with no drawable attachments is valid.
 
 ## 15. Posing in place for a player — the runtime poser (stage 9)
 

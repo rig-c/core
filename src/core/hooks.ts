@@ -105,6 +105,58 @@ export interface CoreSurveyPose {
 /** A dial's override: one bone's local field, or one bone-less slider's time. */
 export type DialOverride = { bone: string; field: DialBoneField; value: number } | { slider: string; time: number };
 
+interface DialDrive<T> {
+  field: DialBoneField | null;
+  u0: number;
+  v0: number;
+  gain: number;
+  responsive: boolean;
+  ask: (field: DialBoneField | null, drive: number) => T;
+}
+
+/** Probe from setup in field order. Keep the strongest unit response and the first field on ties. */
+export function planDialDrive<T extends { read: number | null }>(
+  doc: CompiledDocument, record: CoreSliderRecord, pose: (override: DialOverride) => T,
+): DialDrive<T> {
+  const bone = doc.bones.find((b) => b.name === record.bone);
+  const base = (field: DialBoneField): number => bone?.[field] ?? (field === 'scaleX' || field === 'scaleY' ? 1 : 0);
+  const ask = (field: DialBoneField | null, drive: number) => pose(field === null || record.bone === null
+    ? { slider: record.name, time: drive }
+    : { bone: record.bone, field, value: drive });
+  const fields = record.bone === null ? [] : record.local ? [record.property === 'rotate' ? 'rotation' as const : record.property] : DIAL_BONE_FIELDS;
+  let field: DialBoneField | null = fields[0] ?? null;
+  let u0 = field === null ? record.time : base(field), v0 = record.time, gain = 1;
+  let best = 0;
+  for (const candidate of fields) {
+    const u = base(candidate), a = ask(candidate, u).read, b = ask(candidate, u + 1).read;
+    if (a !== null && b !== null && Math.abs(b - a) > best) {
+      best = Math.abs(b - a); field = candidate; u0 = u; v0 = a; gain = b - a;
+    }
+  }
+  return { field, u0, v0, gain, responsive: record.bone === null || !(best < 1e-10), ask };
+}
+
+/** Evaluate the affine guess and refine on the selected field, using parallax's arithmetic and bounds. */
+export function driveDial<T extends { read: number | null }>(plan: DialDrive<T>, value: number): { result: T | undefined; reason: string | null } {
+  const { field, u0, v0, gain, ask } = plan;
+  let drive = u0 + (value - v0) / gain;
+  let previous = u0, previousRead = v0;
+  let result: T | undefined;
+  let reason: string | null = null;
+  for (let iteration = 0; iteration < 16; iteration++) {
+    if (!Number.isFinite(drive) || Math.abs(drive) > 2 ** 24) { reason = 'dial drive is outside finite ±2^24'; break; }
+    result = ask(field, drive);
+    const read = result.read ?? drive;
+    if (Math.abs(read - value) <= dialValueTolerance(value)) break;
+    if (read === previousRead) { reason = 'dial reader did not respond to the drive'; break; }
+    const next = drive + (value - read) * (drive - previous) / (read - previousRead);
+    previous = drive; previousRead = read; drive = next;
+  }
+  const actual = result?.read ?? drive;
+  if (Math.abs(actual - value) > dialValueTolerance(value)) reason ??= 'dial reader did not reach requested value (world rotation may wrap)';
+  return { result, reason };
+}
+
 /** A dial pose, and its two readings (the header's *A dial*). */
 export interface CoreDialPose extends CoreSurveyPose {
   /** Complete posed slot order, including slots without a shown attachment. */

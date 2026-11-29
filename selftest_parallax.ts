@@ -71,8 +71,11 @@ export function runParallaxMathSuite(report?: Say): number {
   return bad;
 }
 
-function checkSliderExport(text: string, say: (name: string, ok: boolean, detail: string) => void): void {
-  const model = JSON.parse(text) as { bones: Record<string, unknown>[]; constraints: Record<string, unknown>[]; slots: Record<string, unknown>[] };
+function checkSliderExport(text: string, atlas: string, say: (name: string, ok: boolean, detail: string) => void): void {
+  const model = JSON.parse(text) as {
+    bones: Record<string, unknown>[]; constraints: Record<string, unknown>[];
+    slots: Record<string, unknown>[]; skins: Record<string, unknown>[];
+  };
   const [slider] = model.constraints;
   const view = (fields: Record<string, unknown>, before: Record<string, unknown>[] = [], after: Record<string, unknown>[] = []) =>
     readModel(JSON.stringify({ ...model, constraints: [...before, { ...slider, ...fields }, ...after] }));
@@ -80,12 +83,12 @@ function checkSliderExport(text: string, say: (name: string, ok: boolean, detail
   const value = 0.25;
   const posed = poseSlider(doc, 'yaw', value);
   const expected = poseRawDial(doc, { bone: 'dial', field: 'rotation', value }, 'yaw').pose;
-  const planted = poseRawAnimation(doc, 'turn', [value]).at(-1);
+  const planted = poseRawAnimation(doc, 'turn', [posed.appliedTime]).at(-1);
   const matches = (candidate: RawPose | undefined) => isDeepStrictEqual(candidate?.drawn, expected.drawn);
   say('PLX31_SLIDER_EXPORT_REJECTS_PLAYED_TRACK_SUBSTITUTION',
     expected.drawn.length > 0 && isDeepStrictEqual(posed.pose, expected) && posed.appliedTime === 0.625 &&
-      planted?.drawn.length === expected.drawn.length && !matches(planted),
-    `dial ${value} samples ${posed.appliedTime}; first mesh x ${posed.pose.drawn[0]?.vertices[0]} vs played ${planted?.drawn[0]?.vertices[0]}`);
+      planted?.animationTime === posed.appliedTime && planted.drawn.length === expected.drawn.length && !matches(planted),
+    `dial ${value} samples ${posed.appliedTime}; first mesh x ${posed.pose.drawn[0]?.vertices[0]} vs played at ${planted?.animationTime}: ${planted?.drawn[0]?.vertices[0]}`);
 
   const time = (fields: Record<string, unknown>, input: number) => poseSlider(view(fields), 'yaw', input).appliedTime;
   const unclamped = poseSlider(view({ max: 0 }), 'yaw', 2);
@@ -123,6 +126,9 @@ function checkSliderExport(text: string, say: (name: string, ok: boolean, detail
   const inactiveDriver = readModel(JSON.stringify({ ...model, bones: model.bones.map((bone) =>
     bone.name === 'dial' ? { ...bone, skinRequired: true } : bone) }));
   const overwritten = view({ bone: 'paper', property: 'x' }, [{ ...slider, name: 'earlier', bone: undefined, time: 1 }]);
+  const listing = readModel(JSON.stringify({ ...model, constraints: [{ ...slider, skin: true }],
+    skins: model.skins.map((skin) => ({ ...skin, constraints: { slider: ['yaw'] } })),
+  }));
   const brokenMesh: CompiledDocument = { ...doc, skins: doc.skins.map((skin) => ({
     ...skin,
     attachments: { ...skin.attachments, paper: {
@@ -133,11 +139,12 @@ function checkSliderExport(text: string, say: (name: string, ok: boolean, detail
     [doc, 'missing', 0, /no slider "missing"/],
     [doc, 'yaw', Infinity, /"yaw".*input Infinity is not finite/],
     [underNoSkin(view({ skin: true })), 'yaw', 0, /"yaw".*inactive under skin null/],
+    [underNoSkin(listing), 'yaw', 0, /"yaw".*inactive under skin null; choose a skin that lists it: "default"/],
     [underNoSkin(inactiveDriver), 'yaw', 0, /"yaw".*inactive under driver bone "dial"/],
     [view({ mix: 0 }), 'yaw', 0, /"yaw".*mix is zero/],
     [overwritten, 'yaw', 4, /"yaw".*bone "paper" local x did not reach 4 \(closest achieved 3\)/],
     [view({ scale: Number.MAX_VALUE }), 'yaw', 2, /"yaw".*sample time Infinity is not finite/],
-    [brokenMesh, 'yaw', 0, /"yaw".*slot "paper".*source "missing"/],
+    [world, 'yaw', 1e9, /"yaw".*bone "dial" world x did not reach 1000000000 \(closest achieved 11\)/],
   ];
   const refusals = cases.map(([d, name, input, pattern]) => {
     try { poseSlider(d, name, input); return 'accepted'; }
@@ -145,8 +152,38 @@ function checkSliderExport(text: string, say: (name: string, ok: boolean, detail
   });
   say('PLX35_SLIDER_REFUSALS_NAME_THE_INPUT', refusals.every((r) => r === 'named'), refusals.join(' | '));
 
+  let unexpected: unknown;
+  try { poseSlider(brokenMesh, 'yaw', 0); } catch (error) { unexpected = error; }
+  say('PLX38_SOLVER_ERRORS_KEEP_THEIR_TYPE',
+    unexpected instanceof Error && !(unexpected instanceof CoreInputError) && /slot "paper".*source "missing"/.test(unexpected.message),
+    String(unexpected));
+
   const empty = readModel(JSON.stringify({ ...model, slots: model.slots.map((slot) => ({ ...slot, setup: null })) }));
   say('PLX36_SLIDER_ACCEPTS_EMPTY_DRAW', poseSlider(empty, 'yaw', value).pose.drawn.length === 0, 'no drawable attachment');
+
+  const [root, paper, driver] = model.bones;
+  const worldCase = (rootFields: Record<string, number>, driverFields: Record<string, number>, dialFields: Record<string, number | string>) =>
+    JSON.stringify({
+      ...model,
+      bones: [{ ...root, ...rootFields }, { ...driver, ...driverFields }, { ...paper, parent: 'dial' }],
+      constraints: [{ ...slider, local: false, ...dialFields }],
+    });
+  const worldCases = [
+    { id: 'PLX39_WORLD_X_UNDER_ROTATED_PARENT', text: worldCase({ rotation: 60 }, {}, { property: 'x' }), field: 'y', count: 9 },
+    { id: 'PLX40_WORLD_ROTATION_UNDER_SCALED_PARENT', text: worldCase({ rotation: 25, scaleX: 0.35, scaleY: 2.3 }, { rotation: 35 }, { from: 25, max: 100, scale: 0.01 }), field: 'rotation', count: 2 },
+  ];
+  for (const test of worldCases) {
+    const sampled = sampleParallax(test.text, atlas, 'yaw');
+    const view = underNoSkin(readModel(test.text));
+    const exact = sampled.frames.filter((frame) => {
+      const publicPose = poseSlider(view, 'yaw', sampled.values[frame.index]);
+      const vertices = frame.attachments?.map((attachment) => Array.from(attachment.vertices));
+      return vertices?.length === 1 && isDeepStrictEqual(publicPose.pose.drawn.map((attachment) => attachment.vertices), vertices) &&
+        Object.is(publicPose.appliedTime, sampled.reading.sampling.samples[frame.index].appliedTime);
+    });
+    say(test.id, sampled.reading.sampling.driveField === test.field && sampled.frames.length === test.count && exact.length === test.count,
+      `field ${sampled.reading.sampling.driveField}, ${exact.length}/${sampled.frames.length} drawable samples equal at tolerance 0`);
+  }
 }
 
 function checkGallerySliderExport(work: string, say: (name: string, ok: boolean, detail: string) => void): void {
@@ -207,7 +244,7 @@ export function runParallaxSuite(report?: Say): number {
     const built = run('cli_core.ts', ['build', '--rig', join(work, 'rig.json'), '--motion', join(work, 'motion.json'), '--out', candidate, '--copy-images']);
     say('PLX14_GENERATED_DIAL_BUILD', built.status === 0, `exit ${built.status}; ${(built.stdout + built.stderr).slice(-350)}`);
     if (built.status !== 0) return bad;
-    checkSliderExport(readFileSync(join(candidate, 'skeleton.model.json'), 'utf8'), say);
+    checkSliderExport(readFileSync(join(candidate, 'skeleton.model.json'), 'utf8'), readFileSync(join(candidate, 'skeleton.atlas'), 'utf8'), say);
     checkGallerySliderExport(work, say);
     const render = (out: string, extra: string[], entry = 'cli_core.ts') => run(entry, ['render', '--candidate', candidate, '--max', '64', '--out', join(work, out), ...extra]);
     const missing = render('missing', ['--parallax', 'absent']);

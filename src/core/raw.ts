@@ -1,4 +1,4 @@
-import { dialValueTolerance, DIAL_BONE_FIELDS, poseDial, sliderRecordOf, type CoreDialPose, type DialOverride } from './hooks.ts';
+import { dialValueTolerance, driveDial, planDialDrive, poseDial, sliderRecordOf, type CoreDialPose, type DialOverride } from './hooks.ts';
 /**
  * The core's raw entry (issue #966, step 3b of issue #380): one pose, or one
  * animation walked at the caller's own steps, returned as the doubles the
@@ -500,8 +500,10 @@ export function poseSlider(doc: CompiledDocument, slider: string, value: number)
   if (!Number.isFinite(value)) throw new CoreInputError(`${where}: input ${value} is not finite`);
   const inactive = constraintInactiveWhy(record, activeBones(doc));
   if (inactive !== null) {
-    const why = inactive === 'skin' ? `skin ${JSON.stringify(doc.skin)}` : `driver bone ${JSON.stringify(record.bone)}`;
-    throw new CoreInputError(`${where}: inactive under ${why}`);
+    if (inactive !== 'skin') throw new CoreInputError(`${where}: inactive under driver bone ${JSON.stringify(record.bone)}`);
+    const listing = doc.skins.filter((skin) => skin.constraints.slider.includes(slider)).map((skin) => JSON.stringify(skin.name));
+    const hint = listing.length === 0 ? '' : `; choose a skin that lists it: ${listing.join(', ')}`;
+    throw new CoreInputError(`${where}: inactive under skin ${JSON.stringify(doc.skin)}${hint}`);
   }
   if (record.mix === 0) throw new CoreInputError(`${where}: mix is zero`);
   try {
@@ -509,45 +511,33 @@ export function poseSlider(doc: CompiledDocument, slider: string, value: number)
       ? poseDial(doc, { slider, time: value }, slider)
       : dialAtValue(doc, record, record.bone, value);
     const sample = result.application;
-    if (sample === null) throw new CoreInputError('did not apply under this view');
+    if (sample === null) throw new Error(`${where}: an active slider with nonzero mix left no application`);
     if (!Number.isFinite(sample.at)) throw new CoreInputError(`sample time ${sample.at} is not finite`);
     return { pose: rawDialGeometry(result, {}), appliedTime: sample.at };
   } catch (error) {
-    if (!(error instanceof Error)) throw error;
+    if (!(error instanceof CoreInputError)) throw error;
     throw new CoreInputError(`${where}: ${error.message}`, { cause: error });
   }
 }
 
 function dialAtValue(doc: CompiledDocument, record: CoreSliderRecord, boneName: string, value: number): CoreDialPose {
-  const bone = doc.bones.find((item) => item.name === boneName);
-  if (bone === undefined) throw new CoreInputError(`driver bone ${JSON.stringify(boneName)} is absent`);
   const tolerance = dialValueTolerance(value);
-  const propertyField = record.property === 'rotate' ? 'rotation' as const : record.property;
-  const fields = record.local ? [propertyField] : [propertyField, ...DIAL_BONE_FIELDS.filter((field) => field !== propertyField)];
   let closest = NaN;
-  for (const field of fields) {
-    const probe = (drive: number) => {
-      const pose = poseDial(doc, { bone: boneName, field, value: drive }, record.name);
-      const input = pose.application?.input ?? NaN;
-      if (Number.isFinite(input) && (!Number.isFinite(closest) || Math.abs(input - value) < Math.abs(closest - value))) closest = input;
-      return { drive, pose, input };
-    };
-    if (record.local) {
-      const direct = probe(value);
-      if (Math.abs(direct.input - value) <= tolerance) return direct.pose;
-    }
-    const setup = bone[field] ?? (field === 'scaleX' || field === 'scaleY' ? 1 : 0);
-    let previous = probe(setup);
-    if (Math.abs(previous.input - value) <= tolerance) return previous.pose;
-    let current = probe(setup + 1);
-    for (let step = 0; step <= 16; step++) {
-      if (Math.abs(current.input - value) <= tolerance) return current.pose;
-      if (step === 16 || current.input === previous.input) break;
-      const drive = current.drive + (value - current.input) * (current.drive - previous.drive) / (current.input - previous.input);
-      if (!Number.isFinite(drive) || Math.abs(drive) > 2 ** 24 || drive === current.drive) break;
-      previous = current;
-      current = probe(drive);
-    }
+  const probe = (override: DialOverride) => {
+    const pose = poseDial(doc, override, record.name);
+    const input = pose.application?.input ?? NaN;
+    if (Number.isFinite(input) && (!Number.isFinite(closest) || Math.abs(input - value) < Math.abs(closest - value))) closest = input;
+    return { pose, input, read: record.local ? input : pose.read };
+  };
+  if (record.local) {
+    const field = record.property === 'rotate' ? 'rotation' : record.property;
+    const direct = probe({ bone: boneName, field, value });
+    if (Math.abs(direct.input - value) <= tolerance) return direct.pose;
+  }
+  const plan = planDialDrive(doc, record, probe);
+  if (plan.responsive) {
+    const { result, reason } = driveDial(plan, value);
+    if (reason === null && result !== undefined && Math.abs(result.input - value) <= tolerance) return result.pose;
   }
   throw new CoreInputError(`bone ${JSON.stringify(boneName)} ${record.local ? 'local' : 'world'} ${record.property} did not reach ${value} (closest achieved ${Number.isFinite(closest) ? closest : 'none'})`);
 }

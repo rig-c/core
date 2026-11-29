@@ -27,13 +27,14 @@
  * geometry read requested by the player, with `SetupMesh` and `SetupMeshTarget`;
  * `PhysicsParameters`, `PhysicsParameterPatch`, `PhysicsParameterRead`, the live
  * named constraint overrides requested on issue #1541; `f32`, used by
- * rig-play's scene camera, issue #1795).
+ * rig-play's scene camera, issue #1795; `poseSlider`, the dependant's named
+ * dial geometry read, issue #1799).
  * The list is `scripts/install_smoke.ts`'s `OBSERVED_SYMBOLS` rows for
  * `./core`, and a symbol added here and not there is not promised.
  */
 export { readModel, underSkin, underNoSkin, CoreInputError, CORE_DOCUMENT_SPEC, CORE_DOCUMENT_SPECS, CORE_BLEND_MODES, activeBones } from './index.ts';
 export type { CompiledDocument, CoreSlotRow, CoreBlendMode } from './index.ts';
-export { readSetupMesh, poseRawSetup, poseRawAnimation, poseRawAnimationEach, loopedTime, setupBounds, physicsClockStep, PHYSICS_CLOCK_LEAD } from './raw.ts';
+export { readSetupMesh, poseRawSetup, poseRawAnimation, poseRawAnimationEach, poseSlider, loopedTime, setupBounds, physicsClockStep, PHYSICS_CLOCK_LEAD } from './raw.ts';
 export type { SetupMesh, SetupMeshTarget, RawPose, RawBone, RawDrawn, RawClip, RawClipped, RawEvent, RawReset } from './raw.ts';
 export { poseWalkSetup, poseLoopingWalk } from './walk.ts';
 export { openTrack } from './track.ts';

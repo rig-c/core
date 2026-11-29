@@ -1,4 +1,4 @@
-import { poseDial, type DialOverride } from './hooks.ts';
+import { dialValueTolerance, driveDial, planDialDrive, poseDial, sliderRecordOf, type CoreDialPose, type DialOverride } from './hooks.ts';
 /**
  * The core's raw entry (issue #966, step 3b of issue #380): one pose, or one
  * animation walked at the caller's own steps, returned as the doubles the
@@ -116,7 +116,7 @@ import { poseDial, type DialOverride } from './hooks.ts';
  */
 import { activeBones, CoreInputError, drawWalkOf, poseSetup, rawNumber, shownAttachment, sourceOfDoc, underNoSkin, underSkin, viewColours, WHITE, type CompiledDocument, type CorePlant, type CoreSlotRow } from './index.ts';
 import { posedBoneWorldAlone, posedSlots, type CoreAnimationTimelines, type LocalAdjust, type TimelinePlant } from './animation.ts';
-import { constraintsAbsentWhy, pathAnimationsWhy } from './constraints.ts';
+import { constraintInactiveWhy, constraintsAbsentWhy, pathAnimationsWhy } from './constraints.ts';
 import { freshStepContext, rotatePhysics, steppedPreviousPassWhy, translatePhysics, DEFAULT_PHYSICS_ENVIRONMENT, type PhysicsEnvironment, type PhysicsStepContext } from './constraints_physics.ts';
 import { attachmentStates } from './deform.ts';
 import { drawOrderAt, type CoreDrawOrderKey } from './draw_order.ts';
@@ -125,7 +125,7 @@ import { REGION_TRIANGLES, REGION_UVS, type CoreClippedRow, type ShapeClipper } 
 import { meshArraysOf, poseGeometry, worldVertices, type CoreAttachmentRow, type CoreClipRow, type ShownGeometry } from './vertices.ts';
 import { RUNTIME_DEG, type CoreWorld } from './world.ts';
 import { fillingSkins } from './skins.ts';
-import type { SliderApplication } from './constraints_slider.ts';
+import type { CoreSliderRecord, SliderApplication } from './constraints_slider.ts';
 
 /** One bone, posed: the world transform and the runtime getters' four readings (the header's `bones`). */
 export interface RawBone {
@@ -480,13 +480,66 @@ export function poseRawSetup(doc: CompiledDocument, plant: CorePlant = {}): RawP
 /** A value-driven reset pose, using the same dial override as the independent deform survey. */
 export function poseRawDial(doc: CompiledDocument, override: DialOverride, slider: string, plant: CorePlant = {}): { pose: RawPose; read: number | null; applied: number } {
   const result = poseDial(doc, override, slider);
+  return { read: result.read, applied: result.applied, pose: rawDialGeometry(result, plant) };
+}
+
+function rawDialGeometry(result: CoreDialPose, plant: CorePlant): RawPose {
   const { world, shown } = result;
   const drawOrder = [...result.drawOrder];
   const drawn = rawDrawn(result.doc, shown, world, drawOrder, plant);
-  return { read: result.read, applied: result.applied, pose: {
+  return {
     trackTime: 0, animationTime: 0, bones: rawBones(result.doc, world), slots: [...result.slots], drawOrder,
     ...drawn, events: [], shown: [...shown],
-  } };
+  };
+}
+
+/** Pose one slider input from setup, with a fresh physics reset and no track. */
+export function poseSlider(doc: CompiledDocument, slider: string, value: number): { pose: RawPose; appliedTime: number } {
+  const where = `slider ${JSON.stringify(slider)}`;
+  const record = sliderRecordOf(doc, slider);
+  if (!Number.isFinite(value)) throw new CoreInputError(`${where}: input ${value} is not finite`);
+  const inactive = constraintInactiveWhy(record, activeBones(doc));
+  if (inactive !== null) {
+    if (inactive !== 'skin') throw new CoreInputError(`${where}: inactive under driver bone ${JSON.stringify(record.bone)}`);
+    const listing = doc.skins.filter((skin) => skin.constraints.slider.includes(slider)).map((skin) => JSON.stringify(skin.name));
+    const hint = listing.length === 0 ? '' : `; choose a skin that lists it: ${listing.join(', ')}`;
+    throw new CoreInputError(`${where}: inactive under skin ${JSON.stringify(doc.skin)}${hint}`);
+  }
+  if (record.mix === 0) throw new CoreInputError(`${where}: mix is zero`);
+  try {
+    const result = record.bone === null
+      ? poseDial(doc, { slider, time: value }, slider)
+      : dialAtValue(doc, record, record.bone, value);
+    const sample = result.application;
+    if (sample === null) throw new Error(`${where}: an active slider with nonzero mix left no application`);
+    if (!Number.isFinite(sample.at)) throw new CoreInputError(`sample time ${sample.at} is not finite`);
+    return { pose: rawDialGeometry(result, {}), appliedTime: sample.at };
+  } catch (error) {
+    if (!(error instanceof CoreInputError)) throw error;
+    throw new CoreInputError(`${where}: ${error.message}`, { cause: error });
+  }
+}
+
+function dialAtValue(doc: CompiledDocument, record: CoreSliderRecord, boneName: string, value: number): CoreDialPose {
+  const tolerance = dialValueTolerance(value);
+  let closest = NaN;
+  const probe = (override: DialOverride) => {
+    const pose = poseDial(doc, override, record.name);
+    const input = pose.application?.input ?? NaN;
+    if (Number.isFinite(input) && (!Number.isFinite(closest) || Math.abs(input - value) < Math.abs(closest - value))) closest = input;
+    return { pose, input, read: record.local ? input : pose.read };
+  };
+  if (record.local) {
+    const field = record.property === 'rotate' ? 'rotation' : record.property;
+    const direct = probe({ bone: boneName, field, value });
+    if (Math.abs(direct.input - value) <= tolerance) return direct.pose;
+  }
+  const plan = planDialDrive(doc, record, probe);
+  if (plan.responsive) {
+    const { result, reason } = driveDial(plan, value);
+    if (reason === null && result !== undefined && Math.abs(result.input - value) <= tolerance) return result.pose;
+  }
+  throw new CoreInputError(`bone ${JSON.stringify(boneName)} ${record.local ? 'local' : 'world'} ${record.property} did not reach ${value} (closest achieved ${Number.isFinite(closest) ? closest : 'none'})`);
 }
 
 /** A table key to read, with an optional skin-view override; omitted skin keeps the supplied view. */

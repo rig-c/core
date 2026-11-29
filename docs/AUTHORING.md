@@ -13547,6 +13547,49 @@ verdict on those figures.
 | <a id="CE_COMPILE_ALPHA_CLIP_CONFLICT"></a>`CE_COMPILE_ALPHA_CLIP_CONFLICT` | Names authored fields or convex/inverse flags conflicting with generated inside-clipping geometry. Use one authored/generated form.<br>Exact fixed diagnostic chunks (named values between chunks vary): ⟦: alphaClip conflicts with [⟧<br>⟦vertexCount⟧<br>⟦vertices⟧<br>⟦weights⟧<br>⟦boneIndexing⟧<br>⟦, ⟧<br>⟦], convex=⟧<br>⟦, inverse=⟧<br>⟦; required ordinary inside clipping with generated geometry only. Remove authored geometry/flags.⟧ |
 | <a id="CE_COMPILE_ALPHA_CLIP_DEFORM"></a>`CE_COMPILE_ALPHA_CLIP_DEFORM` | Names animation and source/clip key/frame counts that cannot share the existing projection contract. Give matching explicit supported transform keys in compatible actual frames, with constant world shares where needed, or author the corresponding clip geometry and motion; weighted binding does not copy source deform.<br>Exact fixed diagnostic chunks (named values between chunks vary): ⟦ alphaClip from "⟧<br>⟦"⟧<br>⟦: animation "⟧<br>⟦" has ⟧<br>⟦ source and ⟧<br>⟦ clip keys; source frame=⟧<br>⟦no vertex geometry⟧<br>⟦clip frame=⟧<br>⟦, constant world influence shares=⟧<br>⟦Required matching explicit affine/depth-yaw/pitch transforms in compatible DeformGeometry frames, ⟧<br>⟦with constant shares for world-space transfer. Fix the named frame/keys or author corresponding clip motion.⟧ |
 
+### 14.2 Pose a named slider
+
+`poseSlider(doc, slider, value)` from `@rig-c/core/core` returns
+`{ pose: RawPose, appliedTime: number }`. Pass the view returned by
+`readModel`, `underSkin` or `underNoSkin`. The pose includes the same drawn
+attachment vertices, topology, slots and draw order as the raw track poser,
+in full-double world units with y up. No atlas argument is needed.
+
+For a bone-driven slider, give the requested local or world property value
+in that property's units. Core writes one setup bone field and verifies the
+value the slider reads at its point in constraint order. The drive search
+uses parallax's tolerance of `1e-9 * (1 + Math.abs(value))`. World reads
+use parallax's field choice and inversion, probing all six local fields
+from setup and using the strongest response to a unit step. A local read
+tries the caller's exact value first. Parallax computes its grid drives
+from the measured setup value and gain, so the last bit can differ. For a
+slider with no bone, give its input time in seconds. The solve starts from setup.
+Other sliders sharing the driven input respond in normal constraint order.
+Physics resets to its baseline without advancing time. Both raw pose times
+are zero and the pose carries no events.
+
+For sampling a bone-driven slider, the declared interval runs between the
+resolved `from` (the mapping origin, default 0) and explicitly authored
+`max`, when present and nondegenerate. `max` is editor metadata the runtime
+validates and discards. It does not bound the solver. Without an authored
+`max` there is no declared interval. A time-driven slider has a setup time
+and no authored bone-property interval.
+
+`appliedTime` is the time the constraint passed to its animation timelines.
+The bone-driven non-loop mapping floors it at zero and the timelines hold
+their last keys beyond their end. A non-loop time-driven slider uses the
+input time directly. Looping uses the solver's remainder rule, with a
+zero-length bone-driven loop sampling at zero.
+
+`CoreInputError` names an unknown slider, non-finite input, inactive skin or
+driver, zero mix, non-finite sample time, or a property that the bounded
+search could not reach within tolerance. A property refusal names the
+driver bone, local or world property, requested value and closest reading
+achieved by the search. Raw pose omissions and geometry errors retain
+their details with slider context when raised as `CoreInputError`.
+An inactive skin refusal lists the skins that name the slider when known.
+A pose with no drawable attachments is valid.
+
 ## 15. Posing in place for a player — the runtime poser (stage 9)
 
 rigc poses a model document twice over, on purpose (issue #1591). The **oracle**

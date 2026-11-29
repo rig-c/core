@@ -234,6 +234,8 @@ export interface CoreSliderTimeline {
 /** A slider as it was applied: its animation, at which time, with which alpha — what the slots are posed from after the bones. */
 export interface SliderApplication {
   name: string;
+  /** The property or setup time read at this slider's point in constraint order. */
+  input: number;
   timelines: CoreAnimationTimelines;
   at: number;
   alpha: number;
@@ -401,9 +403,8 @@ export function posedSlider(r: CoreSliderRecord, timelines: readonly CoreSliderT
 }
 
 /** The time a slider applies its animation at (the header's rule), before the animation's own loop wrap. */
-export function sliderTime(state: SolverState, r: CoreSliderRecord): number {
-  if (r.bone === null) return r.time;
-  const value = sourceValue(state, { source: r.bone, localSource: r.local, offsets: ZERO_OFFSETS }, r.property);
+function sliderTime(r: CoreSliderRecord, value: number): number {
+  if (r.bone === null) return value;
   const time = r.to + (value - r.from) * r.scale;
   const d = r.timelines.duration;
   // Looping over a duration of 0 is NaN in the runtime, and it applied the keys: every key of such an animation sits at 0.
@@ -428,10 +429,11 @@ function valuesAt(keys: readonly CoreKey[], t: number): number[] | null {
  */
 export function applySlider(state: SolverState, r: CoreSliderRecord, applied?: SliderApplication[], physics?: SliderPhysicsTarget): string[] {
   if (r.mix === 0) return [];
-  const time = sliderTime(state, r);
+  const input = r.bone === null ? r.time : sourceValue(state, { source: r.bone, localSource: r.local, offsets: ZERO_OFFSETS }, r.property);
+  const time = sliderTime(r, input);
   const d = r.timelines.duration;
   const at = r.loop && d !== 0 ? time % d : time;
-  applied?.push({ name: r.name, timelines: r.timelines, at, alpha: r.mix, additive: r.additive, time });
+  applied?.push({ name: r.name, input, timelines: r.timelines, at, alpha: r.mix, additive: r.additive, time });
   const alpha = r.mix;
   if (physics !== undefined && state.rules.sliderWritesPhysics) applySliderPhysics(r, at, alpha, physics);
   const changed: string[] = [];

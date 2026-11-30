@@ -62,6 +62,7 @@
  */
 
 import type { Plate } from '../tools/plate.ts';
+import { resolveFlagPairs } from './pair_entry.ts';
 import { type AttachmentPose, type AttachmentRest, type Piece, projector, rasterisePiece, type Viewport } from './render_shared.ts';
 import { hypot2 } from './numeric.ts';
 
@@ -96,9 +97,10 @@ export class PassThroughError extends Error {}
 
 /**
  * `--pass-through`'s value — `<cloth>:<leg>[,<cloth>:<leg>…]` — read against
- * the skeleton's slots, or refused naming the entry: an empty entry, one without
- * exactly one `:`, an empty name, a slot the skeleton does not have (with the
- * slots it does), and a pair named twice. A cloth paired with itself is read, not
+ * the skeleton's slots, or refused naming the entry: an empty entry, one with no
+ * `:` or no `:` split into two known slots, an ambiguous `:` split (naming each
+ * reading), an empty name, a slot the skeleton does not have (with the slots it
+ * does), and a pair named twice. A cloth paired with itself is read, not
  * refused: a slot never draws over itself, so it reads 0 frames and says why.
  *
  * The order is the declaration: the first name is the cloth, which must draw over
@@ -106,23 +108,21 @@ export class PassThroughError extends Error {}
  * read both ways.
  */
 export function readPassPairs(raw: string, slots: readonly string[]): PassPair[] {
-  const form = '<cloth slot>:<leg slot>[,<cloth slot>:<leg slot>…]';
+  const resolved = resolveFlagPairs(
+    raw,
+    slots,
+    {
+      flag: '--pass-through',
+      form: '<cloth slot>:<leg slot>[,<cloth slot>:<leg slot>…]',
+      noun: 'slots',
+      emptyRoles: ['cloth slot', 'leg slot'],
+      unknownRoles: ['cloth slot', 'leg slot'],
+    },
+    (message) => new PassThroughError(message),
+  );
   const pairs: PassPair[] = [];
-  const entries = raw.split(',');
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i].trim();
-    if (entry === '') throw new PassThroughError(`--pass-through ${JSON.stringify(raw)}: entry ${i} is empty — it takes ${form}`);
-    const parts = entry.split(':');
-    if (parts.length !== 2) {
-      throw new PassThroughError(`--pass-through: entry ${i} ${JSON.stringify(entry)} has ${parts.length - 1} ":" — it takes ${form}, one ":" per pair`);
-    }
-    const [cloth, leg] = parts.map((p) => p.trim());
-    for (const [role, name] of [['cloth', cloth], ['leg', leg]] as const) {
-      if (name === '') throw new PassThroughError(`--pass-through: entry ${i} ${JSON.stringify(entry)} names no ${role} slot — it takes ${form}`);
-      if (!slots.includes(name)) {
-        throw new PassThroughError(`--pass-through: entry ${i} names ${role} slot ${JSON.stringify(name)}, which this skeleton does not have; its slots are [${slots.join(', ')}]`);
-      }
-    }
+  for (let i = 0; i < resolved.length; i++) {
+    const [cloth, leg] = resolved[i];
     const again = pairs.findIndex((p) => p.cloth === cloth && p.leg === leg);
     if (again >= 0) throw new PassThroughError(`--pass-through: entry ${i} names "${cloth}:${leg}" again — entry ${again} already reads it`);
     pairs.push({ cloth, leg });

@@ -393,11 +393,11 @@ What the flags mean:
 | `--parallax` | `render` only: a named slider dial, through the core poser. Write `parallax.json` and a readable `parallax.png` into `--out` on a fixed 9-value grid. This is a separate dial render mode, with `--skin`, `--max`, `--candidate`, `--atlas` and `--poser core`; it takes no animation, fps, subset, other diagnostic, sheet, environment or viewport flag. A missing dial is refused by name; unavailable fits report SKIP, never a pass — **§8.12** |
 | `--extremes` | `render` only: add `extremes.json` and an `EXTREMES` line per set; a moving set with comparable geometry and readable images also gets a native six-panel `extremes.png`: setup, geometry-pair min/max and three premultiplied RGBA diffs with a legend. Per-channel extrema are independent of that geometry pair; valid channels survive geometry/image SKIPs, and channel refusals are named separately. Still or uncomparable geometry is a named SKIP, with no invented pair or PNG; observation failures do not change a successful render's exit status. Supports `--slot`/`--hide` on both posers, on the whole rig's viewport. Without the flag, no extremes observations are added — **§8.11** |
 | `--folds` | `render` only: also read which mesh triangles **fold** — turn over against the setup pose — and write a `folds.json` into each frame directory: per mesh, the frames with a folded triangle, the worst frame's count and which triangles, by index, with their world box and setup-pose area. One printed line per mesh that folds; a triangle degenerate or inverted at the setup pose is said once and never counted. A reading, not a gate. Every other file is byte for byte what the render writes without it, `geometry.json` included. Refused with `--slot`/`--hide`, for `--geometry`'s reason — **§8.3** |
-| `--pass-through` | `render` only: `<cloth>:<leg>[,<cloth>:<leg>…]` — also read where each cloth slot **passes through** its leg slot, and write a `pass-through.json` into each frame directory: the frames where the cloth draws over the leg and its drawn side lies inside the leg's drawn outline by 2 steps or more, each with the depth and the world box. One printed line per pair, and one per frame that passes through. The first name must draw over the second for a frame to be read — the declared order, never both. A reading, not a gate. Every other file is byte for byte what the render writes without it. An unknown slot, a slot that draws on no frame, a malformed list and a pair named twice are refused by name, and so is `--slot`/`--hide` beside it — **§8.5** |
+| `--pass-through` | `render` only: `<cloth>:<leg>[,<cloth>:<leg>…]` — also read where each cloth slot **passes through** its leg slot, and write a `pass-through.json` into each frame directory: the frames where the cloth draws over the leg and its drawn side lies inside the leg's drawn outline by 2 steps or more, each with the depth and the world box. One printed line per pair, and one per frame that passes through. The first name must draw over the second for a frame to be read — the declared order, never both. A reading, not a gate. Every other file is byte for byte what the render writes without it. Each entry splits at the `:` where both sides are known slots (slot names carrying `:` resolve when unique; a name containing `,` cannot be addressed by these comma-separated flags). An unknown slot, an ambiguous `:` split (naming each reading), a slot that draws on no frame, a malformed list and a pair named twice are refused by name, and so is `--slot`/`--hide` beside it — **§8.5** |
 | `--seam-cells` | `render` only, with `--seam`: add exact `cells` lists to `gapOpen`/`gapCovered` hits (including `worst`), with setup-pose top and underlying slot names at the same world cell. Without `--seam` it is refused before output. No effect on the counts — **§8.8** |
-| `--seam` | `render` only: `<slot>:<slot>[,<slot>:<slot>…]` — also read, for each pair, where the two drawings **stop meeting**, and write a `seam.json` into each frame directory: per pair, the frames with a **gap** (background inside the joint, where the two covered together at the setup pose) and the frames with a **ghost** (the visible overlap band of one showing where, from its partner's point of view, nothing was drawn), plus `exposureA`/`exposureB` for each named slot’s positive-alpha drawing on otherwise empty skeleton background, each with its cell count, area and world box, and as runs of frames with their times. One printed line per pair; a pair whose drawings share no cell at the setup pose is a **SKIP**. A reading, not a gate: the exit status never moves. Every other file is byte for byte what the render writes without it. An unknown slot, a slot with itself, a slot that draws on no frame, a malformed list and a pair named twice in either order are refused by name, and so is `--slot`/`--hide` beside it — **§8.8** |
+| `--seam` | `render` only: `<slot>:<slot>[,<slot>:<slot>…]` — also read, for each pair, where the two drawings **stop meeting**, and write a `seam.json` into each frame directory: per pair, the frames with a **gap** (background inside the joint, where the two covered together at the setup pose) and the frames with a **ghost** (the visible overlap band of one showing where, from its partner's point of view, nothing was drawn), plus `exposureA`/`exposureB` for each named slot’s positive-alpha drawing on otherwise empty skeleton background, each with its cell count, area and world box, and as runs of frames with their times. One printed line per pair; a pair whose drawings share no cell at the setup pose is a **SKIP**. A reading, not a gate: the exit status never moves. Every other file is byte for byte what the render writes without it. Each entry splits at the `:` where both sides are known slots (slot names carrying `:` resolve when unique; a name containing `,` cannot be addressed by these comma-separated flags). An unknown slot, an ambiguous `:` split (naming each reading), a slot with itself, a slot that draws on no frame, a malformed list and a pair named twice in either order are refused by name, and so is `--slot`/`--hide` beside it — **§8.8** |
 | `--overlaps` | `render` only: also read **which slot each frame drew over which**, and write an `overlaps.json` into each frame directory: per frame, every pair of slots where the slot drawn later covers pixels the earlier one drew (drawn at 128 of 255 or more, on the frames' own pixels), with the pixel count and the pixel box. One `OVERLAP` line per pair that covers anything — its frames as runs, how many of the set, and the most pixels and the frame of them — and one line counting the pairs that are layering the motion does not move. Each frame with a moving pair also gets an **outline plate**, `overlaps-f<NNNN>.png`: every slot in a moving pair as its contour in its own colour, dashed where a slot drawn later covers it, named at its top. The render reports what was drawn; who should be in front is the author's, and the draw-order key in the motion spec is the remedy. A reading, not a gate. Every other file is byte for byte what the render writes without it, and `frames.json` gains each set's `overlaps` record. Refused beside `--slot`/`--hide` — **§8.9** |
-| `--angle-range` | `render` only: `<bone>:<relative-to>[,<bone>:<relative-to>…]` — also read, for each pair, the range of the first bone's world direction against the second's over each set's frames, and print one line per pair per set: the lowest and the highest angle in degrees, the span, and the frame each was first reached on. A reading, not a gate: nothing is written, and every file is the bytes the render writes without it. An unknown bone (with the bones there are), a bone against itself, a malformed list and a pair named twice are refused by name, and so is a bone with no direction on a frame — **§8.7** |
+| `--angle-range` | `render` only: `<bone>:<relative-to>[,<bone>:<relative-to>…]` — also read, for each pair, the range of the first bone's world direction against the second's over each set's frames, and print one line per pair per set: the lowest and the highest angle in degrees, the span, and the frame each was first reached on. A reading, not a gate: nothing is written, and every file is the bytes the render writes without it. Each entry splits at the `:` where both sides are known bones (bone names carrying `:` resolve when unique; a name containing `,` cannot be addressed by these comma-separated flags). An unknown bone (with the bones there are), an ambiguous `:` split (naming each reading), a bone against itself, a malformed list and a pair named twice are refused by name, and so is a bone with no direction on a frame — **§8.7** |
 | `--sheet` | `render` only: also pack each rendered animation set as a straight-alpha transparent sprite sheet (`sheet.png` + `sheet.json`, plus `sheet2.png` / `sheet2.json` on multi-page spill, and `sheet-manifest.json` (`rigc-sheet/1`)) inside its set directory, and record `sheet` on each set in `frames.json`. Diagnostic `f####.png` and `contact.png` stay byte for byte what the render writes without it — **§8.10** |
 | `--sheet-format` | `render --sheet` only: `json-hash` (default, TexturePacker JSON Hash with `frames`, `animations` and `meta`, verified against `pixi.js@8.22.0` and `phaser@3.90.0` by `tools/sheet_readers.ts`). Refused without `--sheet` or on an unknown value, exit 2, nothing written — **§8.10** |
 | `--viewport`, `--viewport-from` | `render`: give the box every frame is drawn over instead of fitting one — `--viewport <x,y,w,h>`, a world box, y up, `x,y` its bottom-left corner, at the pixel size `--max` gives; or `--viewport-from <frames.json \| dir>`, an earlier render's grid exactly (its box, scale and pixel size), so two candidates land on one pixel grid. A slot that reaches past the box is named by set and frame, and `frames.json` records the box was given under `pinned`. The two together are refused, and so is `--max` beside `--viewport-from` — **§8.6**. On `check` and `inspect`, `--viewport` pins the box those commands draw over instead |
@@ -9302,11 +9302,14 @@ both ends of every such run, the cloth's outline to the run's far end) and `deep
 `cells`, `depth`, `cell` and `side`; `null` when no frame is read). A pair that passes
 through on no frame is in the file, and its line says how many frames were read.
 
-**Refused, nothing written:** a slot the skeleton does not have (with the slots it
-does), an entry without exactly one `:`, an empty entry or name, a pair named twice,
-a slot that draws on no frame of the sets drawn, a cloth or leg a clip cuts (its
-drawing's outline is no longer its attachment's), and `--slot`/`--hide` beside the
-flag, for `--folds`' reason.
+**Refused, nothing written:** a slot the skeleton does not have or an entry with no `:`
+split into two known slots (with the slots it does), an entry whose `:` positions match
+more than one pair of known slots (naming each reading), an entry with no `:`, an empty
+entry or name, a pair named twice, a slot that draws on no frame of the sets drawn, a
+cloth or leg a clip cuts (its drawing's outline is no longer its attachment's), and
+`--slot`/`--hide` beside the flag, for `--folds`' reason. A slot name containing `:`
+resolves when the split is unique; a name containing `,` stays unaddressable by this
+comma-separated flag.
 
 **Nothing else moves.** The PNGs, `contact.png`, `frames.json` and `geometry.json`
 are byte for byte what the render writes without the flag (`PX06`), and both posers
@@ -9390,11 +9393,14 @@ or shear.
 last frame — so a peak between two frames is not read; raise `--fps` to read finer.
 It reads bones, which `--slot`/`--hide` do not change, so it takes them.
 
-**Refused, nothing written:** a bone the skeleton does not have (with the bones it
-does), an entry without exactly one `:`, an empty entry or name, a bone against
-itself (0° on every frame), a pair named twice, and a bone with no direction on a
-frame — a world matrix of zero, which a bone the posed skin leaves unposed has, or
-one scaled to nothing — named with the frame.
+**Refused, nothing written:** a bone the skeleton does not have or an entry with no `:`
+split into two known bones (with the bones it does), an entry whose `:` positions match
+more than one pair of known bones (naming each reading), an entry with no `:`, an empty
+entry or name, a bone against itself (0° on every frame), a pair named twice, and a bone
+with no direction on a frame — a world matrix of zero, which a bone the posed skin
+leaves unposed has, or one scaled to nothing — named with the frame. A bone name
+containing `:` resolves when the split is unique; a name containing `,` stays
+unaddressable by this comma-separated flag.
 
 **A reading, not a gate.** Whether a range is too wide is yours; §4.6 says which
 values move it.
@@ -9669,13 +9675,15 @@ console lines must account for the added fields and clause. `stays closed` and
 `opens` in the existing clause continue to describe raw gap/ghost; use the
 separate contact clause for operational material separation.
 
-**Refused, nothing written:** a slot the skeleton does not have (with the slots it
-does), an entry without exactly one `:`, an empty entry or name, a slot paired with
-itself (a seam is between two drawings), a pair named twice in either order (the
-reading is symmetric, so `b:a` is `a:b` again), a slot that draws on no frame of
-the sets drawn, a slot a clip cuts (its drawing is no longer its attachment's, so
-it cannot be carried back), and `--slot`/`--hide` beside the flag, for
-`--pass-through`'s reason.
+**Refused, nothing written:** a slot the skeleton does not have or an entry with no `:`
+split into two known slots (with the slots it does), an entry whose `:` positions match
+more than one pair of known slots (naming each reading), an entry with no `:`, an empty
+entry or name, a slot paired with itself (a seam is between two drawings), a pair named
+twice in either order (the reading is symmetric, so `b:a` is `a:b` again), a slot that
+draws on no frame of the sets drawn, a slot a clip cuts (its drawing is no longer its
+attachment's, so it cannot be carried back), and `--slot`/`--hide` beside the flag, for
+`--pass-through`'s reason. A slot name containing `:` resolves when the split is unique;
+a name containing `,` stays unaddressable by this comma-separated flag.
 
 **Nothing else moves.** The PNGs, `contact.png`, `frames.json` and `geometry.json`
 are byte for byte what the render writes without the flag, both posers write the

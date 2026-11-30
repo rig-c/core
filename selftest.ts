@@ -146772,7 +146772,7 @@ function foldExtentFaults(meshes: readonly MeshFolds[], geometry: GeometryFile |
 // pass-through — where a cloth slot drawn over a leg slot passes through it (issue #1413)
 // ---------------------------------------------------------------------------
 
-import { PASS_THROUGH_FILE, PASS_THROUGH_RUN, type PairReading, type PassPair, type PassPlant, passThroughOf, type PassThroughFile } from './src/passthrough.ts';
+import { PASS_THROUGH_FILE, PASS_THROUGH_RUN, type PairReading, type PassPair, type PassPlant, PassThroughError, passThroughOf, type PassThroughFile, readPassPairs } from './src/passthrough.ts';
 
 /** The pairs the probe is read with: the planted one, the leg drawn over, the declaration swapped, and the skirt with itself. */
 const PASS_PROBE_PAIRS: readonly PassPair[] = [
@@ -147099,7 +147099,7 @@ function runPassThroughSuite(): number {
       for (const [value, extra, said] of [
         ['skirt:nope', [], 'names leg slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]'],
         ['skirt', [], 'entry 0 "skirt" has 0 ":"'],
-        ['skirt:leg:leg', [], 'has 2 ":"'],
+        ['skirt:leg:leg', [], 'entry 0 "skirt:leg:leg" has no ":" where both sides are slots this skeleton has; its slots are [leg, skirt, leg_front]'],
         ['skirt:leg,,skirt:leg_front', [], 'entry 1 is empty'],
         [':leg', [], 'names no cloth slot'],
         ['skirt:leg,skirt:leg', [], 'entry 1 names "skirt:leg" again'],
@@ -147115,7 +147115,7 @@ function runPassThroughSuite(): number {
     say(
       'PX07_A_MALFORMED_OR_UNKNOWN_PAIR_IS_REFUSED_BY_NAME',
       ok,
-      probeDetail(ok, probes, 'an unknown slot (with the slots there are), an entry with no ":" or two, an empty entry, an empty name, a pair named twice and --hide beside the flag each exit 2 naming the entry, and write nothing'),
+      probeDetail(ok, probes, 'an unknown slot (with the slots there are), an entry with no ":" or no ":" split into two known slots, an empty entry, an empty name, a pair named twice and --hide beside the flag each exit 2 naming the entry, and write nothing'),
       'issue #1413: a pair the reading cannot read is refused rather than read as 0 — a typo would otherwise print a clean bill for a slot nobody asked about',
     );
   }
@@ -147137,6 +147137,119 @@ function runPassThroughSuite(): number {
       code === 'PX10_A_READING_THAT_NEVER_FIRES_IS_RED'
         ? 'issue #1413 Bar 5: a definition that never fires cannot pass — the planted control is a positive-rate floor, not an agreement ratio'
         : 'issue #1413: a control nobody has seen fail is not a control — the plausible wrong readings are planted and caught by name',
+    );
+  }
+
+  // PX13, PX14 — issue #1802: slot names carrying ":" resolve when the ":" split is unique, refuse when ambiguous, and keep one-colon unknown messages unchanged.
+  {
+    const colonDir = dir('colon_work');
+    mkdirSync(colonDir, { recursive: true });
+    const colonRig = JSON.parse(readFileSync(probe.rigPath, 'utf8')) as {
+      slots: Array<{ name: string; bone: string; attachment: string }>;
+      skins: { default: Record<string, Record<string, unknown>> };
+    };
+    colonRig.slots = [
+      ...colonRig.slots.map((s) => ({ ...s, name: `a:${s.name}` })),
+      { name: 'a', bone: 'thigh', attachment: 'leg' },
+      { name: 'b:c', bone: 'thigh', attachment: 'leg' },
+      { name: 'a:b', bone: 'thigh', attachment: 'leg' },
+      { name: 'c', bone: 'thigh', attachment: 'leg' },
+    ];
+    const oldSkin = colonRig.skins.default;
+    colonRig.skins.default = {
+      'a:leg': oldSkin.leg,
+      'a:skirt': oldSkin.skirt,
+      'a:leg_front': oldSkin.leg_front,
+      a: oldSkin.leg,
+      'b:c': oldSkin.leg,
+      'a:b': oldSkin.leg,
+      c: oldSkin.leg,
+    };
+    const colonMotion = JSON.parse(readFileSync(probe.motionPath, 'utf8')) as {
+      animations: { swing_behind: { drawOrder: Array<{ offsets?: Array<{ slot: string; offset: number }> }> } };
+    };
+    if (colonMotion.animations.swing_behind.drawOrder[0]?.offsets?.[0] !== undefined) {
+      colonMotion.animations.swing_behind.drawOrder[0].offsets[0].slot = 'a:leg';
+    }
+    const colonRigPath = join(colonDir, 'colon.rig.json');
+    const colonMotionPath = join(colonDir, 'colon.motion.json');
+    const colonBuilt = join(colonDir, 'spine');
+    writeFileSync(colonRigPath, `${JSON.stringify(colonRig, null, 2)}\n`);
+    writeFileSync(colonMotionPath, `${JSON.stringify(colonMotion, null, 2)}\n`);
+    const colonBuild = runCli(['build', '--rig', colonRigPath, '--motion', colonMotionPath, '--images', probe.imagesDir, '--out', colonBuilt]);
+
+    const posProbes: string[] = [];
+    if (colonBuild.status !== 0) {
+      posProbes.push(`colon probe did not build (exit ${String(colonBuild.status)}): ${(colonBuild.stdout + colonBuild.stderr).trim().slice(-300)}`);
+    } else {
+      const parsed = readPassPairs('a:skirt:a:leg,a:skirt:a:leg_front', ['a:leg', 'a:skirt', 'a:leg_front']);
+      if (JSON.stringify(parsed) !== JSON.stringify([{ cloth: 'a:skirt', leg: 'a:leg' }, { cloth: 'a:skirt', leg: 'a:leg_front' }])) {
+        posProbes.push(`readPassPairs returned ${JSON.stringify(parsed)}`);
+      }
+      const wantFrames = passingFrames(passProbeRuns('swing', fps).runs);
+      for (const [label, extra] of [['core', []], ['spine', ['--poser', 'spine']]] as const) {
+        const out = join(colonDir, `render_${label}`);
+        const run = runCli(['render', '--candidate', colonBuilt, '--animation', 'swing', '--pass-through', 'a:skirt:a:leg,a:skirt:a:leg_front', ...extra, '--max', '64', '--out', out]);
+        if (run.status !== 0) {
+          posProbes.push(`render (${label}) exited ${String(run.status)}: ${run.stderr.trim().slice(0, 240)}`);
+          continue;
+        }
+        const file = fileOf(out, 'swing');
+        const got = file?.pairs.find((p) => p.cloth === 'a:skirt' && p.leg === 'a:leg')?.frames.map((f) => f.index);
+        if (JSON.stringify(got) !== JSON.stringify(wantFrames)) {
+          posProbes.push(`render (${label}) read frames ${JSON.stringify(got)} for "a:skirt:a:leg", required ${JSON.stringify(wantFrames)}`);
+        }
+      }
+    }
+    say(
+      'PX13_COLON_CARRYING_SLOT_NAMES_RESOLVE_ON_BOTH_POSERS',
+      posProbes.length === 0,
+      probeDetail(posProbes.length === 0, posProbes, '"a:skirt:a:leg,a:skirt:a:leg_front" resolves by unique ":" split into known slots and reads the derived swing frames on both posers'),
+      'issue #1802: composed builds prefix slot names with "<character>:", so counting colons blocked reading them',
+    );
+
+    const negProbes: string[] = [];
+    const expectPassErr = (raw: string, slots: readonly string[], exact: string): void => {
+      try {
+        readPassPairs(raw, slots);
+        negProbes.push(`${JSON.stringify(raw)} resolved instead of throwing`);
+      } catch (err) {
+        const got = err instanceof PassThroughError ? err.message : `non-PassThroughError: ${(err as Error).message}`;
+        if (got !== exact) negProbes.push(`${JSON.stringify(raw)} threw ${JSON.stringify(got)}, required ${JSON.stringify(exact)}`);
+      }
+    };
+    expectPassErr(
+      'skirt:nope',
+      ['leg', 'skirt', 'leg_front'],
+      '--pass-through: entry 0 names leg slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]',
+    );
+    expectPassErr(
+      'nope:leg',
+      ['leg', 'skirt', 'leg_front'],
+      '--pass-through: entry 0 names cloth slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]',
+    );
+    expectPassErr(
+      'a:b:c',
+      ['a', 'b:c', 'a:b', 'c'],
+      '--pass-through: entry 0 "a:b:c" is ambiguous — it matches 2 pairs of existing slots ["a" : "b:c", "a:b" : "c"]; a pair entry must have a single ":" split into known slots',
+    );
+    if (colonBuild.status === 0) {
+      const ambOut = join(colonDir, 'ambiguous_out');
+      const ambRun = runCli(['render', '--candidate', colonBuilt, '--animation', 'swing', '--pass-through', 'a:b:c', '--max', '64', '--out', ambOut]);
+      if (ambRun.status !== 2 || !ambRun.stderr.includes('["a" : "b:c", "a:b" : "c"]') || existsSync(ambOut)) {
+        negProbes.push(`CLI ambiguous "a:b:c": exit ${String(ambRun.status)}, stderr ${JSON.stringify(ambRun.stderr.trim())}`);
+      }
+      const missOut = join(colonDir, 'miss_out');
+      const missRun = runCli(['render', '--candidate', colonBuilt, '--animation', 'swing', '--pass-through', 'a:skirt:a:nope', '--max', '64', '--out', missOut]);
+      if (missRun.status !== 2 || !missRun.stderr.includes('entry 0 "a:skirt:a:nope" has no ":" where both sides are slots this skeleton has; its slots are [a:leg, a:skirt, a:leg_front, a, b:c, a:b, c]') || existsSync(missOut)) {
+        negProbes.push(`CLI unmatched "a:skirt:a:nope": exit ${String(missRun.status)}, stderr ${JSON.stringify(missRun.stderr.trim())}`);
+      }
+    }
+    say(
+      'PX14_AMBIGUOUS_AND_UNMATCHED_COLON_ENTRIES_ARE_REFUSED_BY_NAME',
+      negProbes.length === 0,
+      probeDetail(negProbes.length === 0, negProbes, 'ambiguous "a:b:c" exits 2 naming ["a" : "b:c", "a:b" : "c"] with nothing written; unmatched multi-colon entry names the entry and slots; one-colon unknown refusal is unchanged'),
+      'issue #1802: an ambiguous ":" split must never guess a pair, and one-colon unknown-name diagnostics stay byte-identical',
     );
   }
 
@@ -147693,7 +147806,7 @@ function overlapLabelCaseFaults(plate: Plate, labels: readonly PlateLabel[], slo
 // seam — where two slots that meet stop meeting (issue #1456)
 // ---------------------------------------------------------------------------
 
-import { carry, SEAM_FILE, type SeamFile, type SeamKindReading, type SeamPair, type SeamPairReading, type SeamPlant, seamsOf } from './src/seam.ts';
+import { carry, readSeamPairs, SEAM_FILE, SeamError, type SeamFile, type SeamKindReading, type SeamPair, type SeamPairReading, type SeamPlant, seamsOf } from './src/seam.ts';
 import { seamCellControls } from './fixtures/seam_controls.ts';
 import { seamGridControls } from './fixtures/seam_grid_controls.ts';
 import { seamListControls, seamListFaults } from './fixtures/seam_list_controls.ts';
@@ -148350,7 +148463,7 @@ function runSeamSuite(): number {
       for (const [value, extra, said] of [
         ['skirt:nope', [], 'names slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]'],
         ['skirt', [], 'entry 0 "skirt" has 0 ":"'],
-        ['skirt:leg:leg', [], 'has 2 ":"'],
+        ['skirt:leg:leg', [], 'entry 0 "skirt:leg:leg" has no ":" where both sides are slots this skeleton has; its slots are [leg, skirt, leg_front]'],
         ['skirt:leg,,leg_front:leg', [], 'entry 1 is empty'],
         [':leg', [], 'names no first slot'],
         ['skirt:skirt', [], 'pairs slot "skirt" with itself'],
@@ -148367,7 +148480,7 @@ function runSeamSuite(): number {
     say(
       'SE10_A_MALFORMED_OR_UNKNOWN_PAIR_IS_REFUSED_BY_NAME',
       ok,
-      probeDetail(ok, probes, 'an unknown slot (with the slots there are), an entry with no ":" or two, an empty entry, an empty name, a slot with itself, a pair named twice the other way round and --hide beside the flag each exit 2 naming the entry, and write nothing'),
+      probeDetail(ok, probes, 'an unknown slot (with the slots there are), an entry with no ":" or no ":" split into two known slots, an empty entry, an empty name, a slot with itself, a pair named twice the other way round and --hide beside the flag each exit 2 naming the entry, and write nothing'),
       'issue #1456: a pair the reading cannot read is an input error, not a finding — a typo would otherwise print a clean bill for a slot nobody asked about',
     );
   }
@@ -148449,6 +148562,129 @@ function runSeamSuite(): number {
       code === 'SE16_A_READING_THAT_NEVER_FIRES_IS_RED'
         ? 'issue #1456: a definition that never fires cannot pass — the planted control is a positive-rate floor'
         : 'issue #1456: a control nobody has seen fail is not a control — the plausible wrong readings are planted and caught by name',
+    );
+  }
+
+  // SE62, SE63 — issue #1802: slot names carrying ":" resolve when unique, refuse when ambiguous, and keep one-colon unknown messages unchanged.
+  {
+    const colonDir = join(work, 'colon_seam');
+    mkdirSync(colonDir, { recursive: true });
+    const colonRig = JSON.parse(readFileSync(probe.rigPath, 'utf8')) as {
+      slots: Array<{ name: string; bone: string; attachment: string }>;
+      skins: { default: Record<string, Record<string, unknown>> };
+    };
+    colonRig.slots = [
+      ...colonRig.slots.map((s) => ({ ...s, name: `a:${s.name}` })),
+      { name: 'a', bone: 'thigh', attachment: 'leg' },
+      { name: 'b:c', bone: 'thigh', attachment: 'leg' },
+      { name: 'a:b', bone: 'thigh', attachment: 'leg' },
+      { name: 'c', bone: 'thigh', attachment: 'leg' },
+    ];
+    const oldSkin = colonRig.skins.default;
+    colonRig.skins.default = {
+      'a:leg': oldSkin.leg,
+      'a:skirt': oldSkin.skirt,
+      'a:leg_front': oldSkin.leg_front,
+      a: oldSkin.leg,
+      'b:c': oldSkin.leg,
+      'a:b': oldSkin.leg,
+      c: oldSkin.leg,
+    };
+    const colonMotion = JSON.parse(readFileSync(motionPath, 'utf8')) as {
+      animations: { swing_behind: { drawOrder: Array<{ offsets?: Array<{ slot: string; offset: number }> }> } };
+    };
+    if (colonMotion.animations.swing_behind.drawOrder[0]?.offsets?.[0] !== undefined) {
+      colonMotion.animations.swing_behind.drawOrder[0].offsets[0].slot = 'a:leg';
+    }
+    const colonRigPath = join(colonDir, 'colon.rig.json');
+    const colonMotionPath = join(colonDir, 'colon.motion.json');
+    const colonBuilt = join(colonDir, 'spine');
+    writeFileSync(colonRigPath, `${JSON.stringify(colonRig, null, 2)}\n`);
+    writeFileSync(colonMotionPath, `${JSON.stringify(colonMotion, null, 2)}\n`);
+    const colonBuild = runCli(['build', '--rig', colonRigPath, '--motion', colonMotionPath, '--images', probe.imagesDir, '--out', colonBuilt]);
+
+    const posProbes: string[] = [];
+    const issueExample = readSeamPairs('a:x:a:y', ['a:x', 'a:y']);
+    if (JSON.stringify(issueExample) !== JSON.stringify([{ a: 'a:x', b: 'a:y' }])) {
+      posProbes.push(`readSeamPairs("a:x:a:y", ["a:x", "a:y"]) returned ${JSON.stringify(issueExample)}`);
+    }
+    if (colonBuild.status !== 0) {
+      posProbes.push(`colon seam probe did not build (exit ${String(colonBuild.status)}): ${(colonBuild.stdout + colonBuild.stderr).trim().slice(-300)}`);
+    } else {
+      const baseTurn = cli.get('turn')?.find((p) => p.a === 'skirt' && p.b === 'leg');
+      for (const [label, extra] of [['core', []], ['spine', ['--poser', 'spine']]] as const) {
+        const out = join(colonDir, `render_${label}`);
+        const run = runCli(['render', '--candidate', colonBuilt, '--animation', 'turn', '--seam', 'a:skirt:a:leg,a:leg_front:a:leg', ...extra, '--max', '64', '--out', out]);
+        if (run.status !== 0) {
+          posProbes.push(`render (${label}) exited ${String(run.status)}: ${run.stderr.trim().slice(0, 240)}`);
+          continue;
+        }
+        const file = fileOf(out, 'turn');
+        const got = file?.pairs.find((p) => p.a === 'a:skirt' && p.b === 'a:leg');
+        if (got === undefined || baseTurn === undefined || JSON.stringify(got.gap) !== JSON.stringify(baseTurn.gap) || JSON.stringify(got.opens) !== JSON.stringify(baseTurn.opens)) {
+          posProbes.push(`render (${label}) "a:skirt:a:leg" gap reading differs from unprefixed "skirt:leg"`);
+        }
+      }
+    }
+    say(
+      'SE62_COLON_CARRYING_SLOT_NAMES_RESOLVE_ON_BOTH_POSERS',
+      posProbes.length === 0,
+      probeDetail(posProbes.length === 0, posProbes, '"a:x:a:y" over [a:x, a:y] resolves, and "a:skirt:a:leg,a:leg_front:a:leg" reads the same gap on "turn" on both posers'),
+      'issue #1802: the observation opened on `a:x:a:y` over `<character>:<slot>` names',
+    );
+
+    const negProbes: string[] = [];
+    const expectSeamErr = (raw: string, slots: readonly string[], exact: string): void => {
+      try {
+        readSeamPairs(raw, slots);
+        negProbes.push(`${JSON.stringify(raw)} resolved instead of throwing`);
+      } catch (err) {
+        const got = err instanceof SeamError ? err.message : `non-SeamError: ${(err as Error).message}`;
+        if (got !== exact) negProbes.push(`${JSON.stringify(raw)} threw ${JSON.stringify(got)}, required ${JSON.stringify(exact)}`);
+      }
+    };
+    expectSeamErr(
+      'skirt:nope',
+      ['leg', 'skirt', 'leg_front'],
+      '--seam: entry 0 names slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]',
+    );
+    expectSeamErr(
+      'nope:leg',
+      ['leg', 'skirt', 'leg_front'],
+      '--seam: entry 0 names slot "nope", which this skeleton does not have; its slots are [leg, skirt, leg_front]',
+    );
+    expectSeamErr(
+      'a:b:c',
+      ['a', 'b:c', 'a:b', 'c'],
+      '--seam: entry 0 "a:b:c" is ambiguous — it matches 2 pairs of existing slots ["a" : "b:c", "a:b" : "c"]; a pair entry must have a single ":" split into known slots',
+    );
+    expectSeamErr(
+      'a:x:a:x',
+      ['a:x', 'a:y'],
+      '--seam: entry 0 pairs slot "a:x" with itself — a seam is between two slots\' drawings',
+    );
+    expectSeamErr(
+      'a:x:a:y,a:y:a:x',
+      ['a:x', 'a:y'],
+      '--seam: entry 1 names "a:y:a:x" again — entry 0 already reads "a:x:a:y", and the reading is the same both ways',
+    );
+    if (colonBuild.status === 0) {
+      const ambOut = join(colonDir, 'ambiguous_out');
+      const ambRun = runCli(['render', '--candidate', colonBuilt, '--animation', 'turn', '--seam', 'a:b:c', '--max', '64', '--out', ambOut]);
+      if (ambRun.status !== 2 || !ambRun.stderr.includes('["a" : "b:c", "a:b" : "c"]') || existsSync(ambOut)) {
+        negProbes.push(`CLI ambiguous "a:b:c": exit ${String(ambRun.status)}, stderr ${JSON.stringify(ambRun.stderr.trim())}`);
+      }
+      const missOut = join(colonDir, 'miss_out');
+      const missRun = runCli(['render', '--candidate', colonBuilt, '--animation', 'turn', '--seam', 'a:skirt:a:nope', '--max', '64', '--out', missOut]);
+      if (missRun.status !== 2 || !missRun.stderr.includes('entry 0 "a:skirt:a:nope" has no ":" where both sides are slots this skeleton has; its slots are [a:leg, a:skirt, a:leg_front, a, b:c, a:b, c]') || existsSync(missOut)) {
+        negProbes.push(`CLI unmatched "a:skirt:a:nope": exit ${String(missRun.status)}, stderr ${JSON.stringify(missRun.stderr.trim())}`);
+      }
+    }
+    say(
+      'SE63_AMBIGUOUS_AND_UNMATCHED_COLON_ENTRIES_ARE_REFUSED_BY_NAME',
+      negProbes.length === 0,
+      probeDetail(negProbes.length === 0, negProbes, 'ambiguous "a:b:c" exits 2 naming ["a" : "b:c", "a:b" : "c"] with nothing written; self-pair and symmetric duplicate hold on colon names; one-colon unknown refusal is unchanged'),
+      'issue #1802: ambiguous ":" splits are refused naming each reading, and one-colon unknown diagnostics stay byte-identical',
     );
   }
 
@@ -148807,7 +149043,7 @@ function runRenderViewportSuite(): number {
 // angle-range — how far one bone turns against another (issue #1414)
 // ---------------------------------------------------------------------------
 
-import { type AngleFrame, type AnglePlant, AngleRangeError, type AngleRangeReading, angleRangesOf, type BonePair } from './src/anglerange.ts';
+import { type AngleFrame, type AnglePlant, AngleRangeError, type AngleRangeReading, angleRangesOf, type BonePair, readBonePairs } from './src/anglerange.ts';
 
 /**
  * The angle probe's chosen numbers. `base` swings in the world, `link` hangs off
@@ -149027,7 +149263,7 @@ function runAngleRangeSuite(): number {
         ['link:nope', 'names relative-to bone "nope", which this skeleton does not have; its bones are [root, base, link, tail, vane]'],
         ['nope:base', 'names bone "nope", which this skeleton does not have'],
         ['link', 'entry 0 "link" has 0 ":"'],
-        ['link:base:root', 'has 2 ":"'],
+        ['link:base:root', 'entry 0 "link:base:root" has no ":" where both sides are bones this skeleton has; its bones are [root, base, link, tail, vane]'],
         ['link:base,,tail:base', 'entry 1 is empty'],
         [':base', 'names no bone'],
         ['link:link', 'reads bone "link" against itself'],
@@ -149043,7 +149279,7 @@ function runAngleRangeSuite(): number {
     say(
       'AR03_AN_UNKNOWN_BONE_OR_A_MALFORMED_PAIR_IS_REFUSED_BY_NAME',
       ok,
-      probeDetail(ok, probes, 'an unknown bone on either side (with the bones there are), an entry with no ":" or two, an empty entry, an empty name, a bone against itself and a pair named twice each exit 2 naming the entry, and write nothing'),
+      probeDetail(ok, probes, 'an unknown bone on either side (with the bones there are), an entry with no ":" or no ":" split into two known bones, an empty entry, an empty name, a bone against itself and a pair named twice each exit 2 naming the entry, and write nothing'),
       'issue #1414 Bar 3c: a typo read as 0° would print a clean bill for a bone nobody asked about',
     );
   }
@@ -149135,6 +149371,157 @@ function runAngleRangeSuite(): number {
       cleanFaults.length === 0 && planted.length > 0,
       cleanFaults.length > 0 ? `the unplanted reading is already red: ${cleanFaults[0]}` : planted.length === 0 ? 'the low build read against itself and AR02\'s reading found nothing' : `the low build read against itself: AR02's reading names it — ${planted[0]}`,
       'issue #1414: a control nobody has seen fail is not a control — AR02 must be able to say the inertia moved nothing',
+    );
+  }
+
+  // AR10, AR11 — issue #1802: bone names carrying ":" resolve when unique, refuse when ambiguous, and keep one-colon unknown messages unchanged.
+  {
+    const { base, link } = ANGLE_PROBE;
+    const colonDirs = writeProbeRig({
+      bones: [
+        { name: 'root' },
+        { name: 'a:base', parent: 'root', x: 0, y: 0, length: base.length },
+        { name: 'a:link', parent: 'a:base', x: link.x, y: 0, length: link.length },
+        { name: 'a:tail', parent: 'a:base', x: link.x, y: 0, length: link.length },
+        { name: 'a', parent: 'root', x: -40, y: 0, length: 20 },
+        { name: 'b:c', parent: 'root', x: -40, y: 10, length: 20 },
+        { name: 'a:b', parent: 'root', x: -40, y: 20, length: 20 },
+        { name: 'c', parent: 'root', x: -40, y: 30, length: 20 },
+      ],
+      slots: [
+        { name: 'base', bone: 'a:base', attachment: 'block' },
+        { name: 'link', bone: 'a:link', attachment: 'block' },
+        { name: 'tail', bone: 'a:tail', attachment: 'marker' },
+        { name: 's_a', bone: 'a', attachment: 'marker' },
+        { name: 's_bc', bone: 'b:c', attachment: 'marker' },
+        { name: 's_ab', bone: 'a:b', attachment: 'marker' },
+        { name: 's_c', bone: 'c', attachment: 'marker' },
+      ],
+      skins: {
+        default: {
+          base: { block: { image: 'block.png' } },
+          link: { block: { image: 'block.png' } },
+          tail: { marker: { image: 'marker.png' } },
+          s_a: { marker: { image: 'marker.png' } },
+          s_bc: { marker: { image: 'marker.png' } },
+          s_ab: { marker: { image: 'marker.png' } },
+          s_c: { marker: { image: 'marker.png' } },
+        },
+      },
+    });
+    const keys = (ps: ReadonlyArray<readonly [number, number]>): Array<{ t: number; v: number[] }> => ps.map(([t, v]) => ({ t, v: [v] }));
+    const colonMotionPath = join(colonDirs.dir, 'colon.motion.json');
+    writeFileSync(
+      colonMotionPath,
+      `${JSON.stringify(
+        {
+          spec: 'rigc-motion/1',
+          archetype: 'static_probe',
+          cut: 'static_probe',
+          easings: {},
+          physics: {
+            tail_swing: { bone: 'a:tail', rotate: 1, inertia: ANGLE_PROBE.inertia.low, strength: 60, damping: 0.85, mass: 1, mix: 1 },
+          },
+          animations: {
+            turn: {
+              duration: ANGLE_PROBE.turnDuration,
+              loop: false,
+              tracks: [
+                { bone: 'a:base', property: 'rotate', keys: keys(base.turn) },
+                { bone: 'a:link', property: 'rotate', keys: keys(link.turn) },
+              ],
+            },
+            spin: { duration: ANGLE_PROBE.spinDuration, loop: false, tracks: [{ bone: 'a:link', property: 'rotate', keys: keys([[0, 0], [ANGLE_PROBE.spinDuration, link.spin]]) }] },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const colonBuild = runCli(['build', '--rig', colonDirs.rigPath, '--motion', colonMotionPath, '--images', colonDirs.dir, '--out', colonDirs.outDir]);
+
+    const posProbes: string[] = [];
+    const parsed = readBonePairs('a:link:a:base,a:tail:a:base', ['root', 'a:base', 'a:link', 'a:tail']);
+    if (JSON.stringify(parsed) !== JSON.stringify([{ bone: 'a:link', relativeTo: 'a:base' }, { bone: 'a:tail', relativeTo: 'a:base' }])) {
+      posProbes.push(`readBonePairs returned ${JSON.stringify(parsed)}`);
+    }
+    if (colonBuild.status !== 0) {
+      posProbes.push(`colon angle probe did not build (exit ${String(colonBuild.status)}): ${(colonBuild.stdout + colonBuild.stderr).trim().slice(-300)}`);
+    } else {
+      const wantTurn = keyedAngleLine('turn', 'a:link', 'a:base', link.turn, ANGLE_PROBE.turnDuration, fps);
+      const wantSpin = keyedAngleLine('spin', 'a:link', 'a:base', [[0, 0], [ANGLE_PROBE.spinDuration, link.spin]], ANGLE_PROBE.spinDuration, fps);
+      for (const [label, extra] of [['core', []], ['spine', ['--poser', 'spine']]] as const) {
+        const out = join(colonDirs.dir, `r_${label}`);
+        const run = runCli(['render', '--candidate', colonDirs.outDir, '--angle-range', 'a:link:a:base,a:tail:a:base', ...extra, '--max', '64', '--out', out]);
+        if (run.status !== 0) {
+          posProbes.push(`render (${label}) exited ${String(run.status)}: ${run.stderr.trim().slice(0, 240)}`);
+          continue;
+        }
+        const gotLines = lines(run);
+        for (const want of [wantTurn, wantSpin]) {
+          if (!gotLines.includes(want)) posProbes.push(`render (${label}) missing line ${JSON.stringify(want)} in ${JSON.stringify(gotLines)}`);
+        }
+      }
+    }
+    say(
+      'AR10_COLON_CARRYING_BONE_NAMES_RESOLVE_ON_BOTH_POSERS',
+      posProbes.length === 0,
+      probeDetail(posProbes.length === 0, posProbes, '"a:link:a:base,a:tail:a:base" resolves by unique ":" split into known bones and prints the keyed ranges on both posers'),
+      'issue #1802: composed builds prefix bone names with "<character>:", so counting colons blocked reading them',
+    );
+
+    const negProbes: string[] = [];
+    const expectBoneErr = (raw: string, bones: readonly string[], exact: string): void => {
+      try {
+        readBonePairs(raw, bones);
+        negProbes.push(`${JSON.stringify(raw)} resolved instead of throwing`);
+      } catch (err) {
+        const got = err instanceof AngleRangeError ? err.message : `non-AngleRangeError: ${(err as Error).message}`;
+        if (got !== exact) negProbes.push(`${JSON.stringify(raw)} threw ${JSON.stringify(got)}, required ${JSON.stringify(exact)}`);
+      }
+    };
+    expectBoneErr(
+      'link:nope',
+      ['root', 'base', 'link', 'tail', 'vane'],
+      '--angle-range: entry 0 names relative-to bone "nope", which this skeleton does not have; its bones are [root, base, link, tail, vane]',
+    );
+    expectBoneErr(
+      'nope:base',
+      ['root', 'base', 'link', 'tail', 'vane'],
+      '--angle-range: entry 0 names bone "nope", which this skeleton does not have; its bones are [root, base, link, tail, vane]',
+    );
+    expectBoneErr(
+      'a:b:c',
+      ['root', 'a', 'b:c', 'a:b', 'c'],
+      '--angle-range: entry 0 "a:b:c" is ambiguous — it matches 2 pairs of existing bones ["a" : "b:c", "a:b" : "c"]; a pair entry must have a single ":" split into known bones',
+    );
+    expectBoneErr(
+      'a:link:a:link',
+      ['root', 'a:base', 'a:link'],
+      '--angle-range: entry 0 reads bone "a:link" against itself, which is 0° on every frame — name a second bone',
+    );
+    expectBoneErr(
+      'a:link:a:base,a:link:a:base',
+      ['root', 'a:base', 'a:link'],
+      '--angle-range: entry 1 names "a:link:a:base" again — entry 0 already reads it',
+    );
+    if (colonBuild.status === 0) {
+      const ambOut = join(colonDirs.dir, 'ambiguous_out');
+      const ambRun = runCli(['render', '--candidate', colonDirs.outDir, '--angle-range', 'a:b:c', '--max', '64', '--out', ambOut]);
+      if (ambRun.status !== 2 || !ambRun.stderr.includes('["a" : "b:c", "a:b" : "c"]') || existsSync(ambOut)) {
+        negProbes.push(`CLI ambiguous "a:b:c": exit ${String(ambRun.status)}, stderr ${JSON.stringify(ambRun.stderr.trim())}`);
+      }
+      const missOut = join(colonDirs.dir, 'miss_out');
+      const missRun = runCli(['render', '--candidate', colonDirs.outDir, '--angle-range', 'a:link:a:nope', '--max', '64', '--out', missOut]);
+      if (missRun.status !== 2 || !missRun.stderr.includes('entry 0 "a:link:a:nope" has no ":" where both sides are bones this skeleton has; its bones are [root, a:base, a:link, a:tail, a, b:c, a:b, c]') || existsSync(missOut)) {
+        negProbes.push(`CLI unmatched "a:link:a:nope": exit ${String(missRun.status)}, stderr ${JSON.stringify(missRun.stderr.trim())}`);
+      }
+    }
+    say(
+      'AR11_AMBIGUOUS_AND_UNMATCHED_COLON_ENTRIES_ARE_REFUSED_BY_NAME',
+      negProbes.length === 0,
+      probeDetail(negProbes.length === 0, negProbes, 'ambiguous "a:b:c" exits 2 naming ["a" : "b:c", "a:b" : "c"] with nothing written; self-pair and duplicate hold on colon names; one-colon unknown refusal is unchanged'),
+      'issue #1802: ambiguous ":" splits are refused naming each reading, and one-colon unknown diagnostics stay byte-identical',
     );
   }
 

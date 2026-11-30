@@ -39,6 +39,7 @@
  * Pure: no clock, no randomness, no runtime. The bone snapshots are handed in by
  * whichever poser drew the frames.
  */
+import { resolveFlagPairs } from './pair_entry.ts';
 import type { BoneSnapshot } from './render_shared.ts';
 
 /** One pair as the flag names it: the bone whose angle is read, and the bone it is read against. */
@@ -53,28 +54,27 @@ export class AngleRangeError extends Error {}
 /**
  * `--angle-range`'s value — `<bone>:<relative-to>[,<bone>:<relative-to>…]` —
  * read against the skeleton's bones, or refused naming the entry: an empty
- * entry, one without exactly one `:`, an empty name, a bone the skeleton does not
- * have (with the bones it does), a bone read against itself (always 0°), and a
- * pair named twice.
+ * entry, one with no `:` or no `:` split into two known bones, an ambiguous `:`
+ * split (naming each reading), an empty name, a bone the skeleton does not have
+ * (with the bones it does), a bone read against itself (always 0°), and a pair
+ * named twice.
  */
 export function readBonePairs(raw: string, bones: readonly string[]): BonePair[] {
-  const form = '<bone>:<relative-to>[,<bone>:<relative-to>…]';
+  const resolved = resolveFlagPairs(
+    raw,
+    bones,
+    {
+      flag: '--angle-range',
+      form: '<bone>:<relative-to>[,<bone>:<relative-to>…]',
+      noun: 'bones',
+      emptyRoles: ['bone', 'relative-to bone'],
+      unknownRoles: ['bone', 'relative-to bone'],
+    },
+    (message) => new AngleRangeError(message),
+  );
   const pairs: BonePair[] = [];
-  const entries = raw.split(',');
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i].trim();
-    if (entry === '') throw new AngleRangeError(`--angle-range ${JSON.stringify(raw)}: entry ${i} is empty — it takes ${form}`);
-    const parts = entry.split(':');
-    if (parts.length !== 2) {
-      throw new AngleRangeError(`--angle-range: entry ${i} ${JSON.stringify(entry)} has ${parts.length - 1} ":" — it takes ${form}, one ":" per pair`);
-    }
-    const [bone, relativeTo] = parts.map((p) => p.trim());
-    for (const [role, name] of [['bone', bone], ['relative-to bone', relativeTo]] as const) {
-      if (name === '') throw new AngleRangeError(`--angle-range: entry ${i} ${JSON.stringify(entry)} names no ${role} — it takes ${form}`);
-      if (!bones.includes(name)) {
-        throw new AngleRangeError(`--angle-range: entry ${i} names ${role} ${JSON.stringify(name)}, which this skeleton does not have; its bones are [${bones.join(', ')}]`);
-      }
-    }
+  for (let i = 0; i < resolved.length; i++) {
+    const [bone, relativeTo] = resolved[i];
     if (bone === relativeTo) {
       throw new AngleRangeError(`--angle-range: entry ${i} reads bone ${JSON.stringify(bone)} against itself, which is 0° on every frame — name a second bone`);
     }

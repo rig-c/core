@@ -76,6 +76,7 @@
 
 import type { Plate } from '../tools/plate.ts';
 import { indexRuns } from './folds.ts';
+import { resolveFlagPairs } from './pair_entry.ts';
 import { DRAWN_ALPHA, drawnCells, drawsAt, sameVertices, texelSize } from './passthrough.ts';
 import { type AttachmentPose, type AttachmentRest, type Piece, projector, rasterisePiece, type Viewport } from './render_shared.ts';
 
@@ -94,26 +95,29 @@ export class SeamError extends Error {}
 
 /**
  * `--seam`'s value — `<slot>:<slot>[,<slot>:<slot>…]` — read against the
- * skeleton's slots, or refused naming the entry: an empty entry, one without
- * exactly one `:`, an empty name, a slot the skeleton does not have (with the
- * slots it does), a slot paired with itself (a seam is between two drawings), and
- * a pair named twice in either order (the reading is symmetric, so `b:a` is the
- * pair `a:b` again).
+ * skeleton's slots, or refused naming the entry: an empty entry, one with no
+ * `:` or no `:` split into two known slots, an ambiguous `:` split (naming each
+ * reading), an empty name, a slot the skeleton does not have (with the slots it
+ * does), a slot paired with itself (a seam is between two drawings), and a pair
+ * named twice in either order (the reading is symmetric, so `b:a` is the pair
+ * `a:b` again).
  */
 export function readSeamPairs(raw: string, slots: readonly string[]): SeamPair[] {
-  const form = '<slot>:<slot>[,<slot>:<slot>…]';
+  const resolved = resolveFlagPairs(
+    raw,
+    slots,
+    {
+      flag: '--seam',
+      form: '<slot>:<slot>[,<slot>:<slot>…]',
+      noun: 'slots',
+      emptyRoles: ['first slot', 'second slot'],
+      unknownRoles: ['slot', 'slot'],
+    },
+    (message) => new SeamError(message),
+  );
   const pairs: SeamPair[] = [];
-  const entries = raw.split(',');
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i].trim();
-    if (entry === '') throw new SeamError(`--seam ${JSON.stringify(raw)}: entry ${i} is empty — it takes ${form}`);
-    const parts = entry.split(':');
-    if (parts.length !== 2) throw new SeamError(`--seam: entry ${i} ${JSON.stringify(entry)} has ${parts.length - 1} ":" — it takes ${form}, one ":" per pair`);
-    const [a, b] = parts.map((p) => p.trim());
-    for (const [role, name] of [['first', a], ['second', b]] as const) {
-      if (name === '') throw new SeamError(`--seam: entry ${i} ${JSON.stringify(entry)} names no ${role} slot — it takes ${form}`);
-      if (!slots.includes(name)) throw new SeamError(`--seam: entry ${i} names slot ${JSON.stringify(name)}, which this skeleton does not have; its slots are [${slots.join(', ')}]`);
-    }
+  for (let i = 0; i < resolved.length; i++) {
+    const [a, b] = resolved[i];
     if (a === b) throw new SeamError(`--seam: entry ${i} pairs slot "${a}" with itself — a seam is between two slots' drawings`);
     const again = pairs.findIndex((p) => (p.a === a && p.b === b) || (p.a === b && p.b === a));
     if (again >= 0) throw new SeamError(`--seam: entry ${i} names "${a}:${b}" again — entry ${again} already reads "${pairs[again].a}:${pairs[again].b}", and the reading is the same both ways`);

@@ -106,8 +106,9 @@ sincere about it. rigc exists to convert that silence into a named failure.
 - **No `any`, no `as any`, in `src/` or `cli.ts`.** `selftest.ts` is the one
   exception and it is scoped: the mutants deliberately forge malformed skeleton
   JSON, so they turn the rule off around the mutant tables and back on after.
-  Since 2026-08-22 `bun run lint` enforces this rather than a reader, which is
-  also what makes the scope of that exemption checkable — the file's
+  Since 2026-08-22 `bun run lint` enforces `@typescript-eslint/no-explicit-any`
+  (alongside unused-variable and duplicate-import rules) rather than a reader,
+  which is also what makes the scope of that exemption checkable — the file's
   `eslint-disable` comments now have to actually bracket every `any` in it.
 - **rigc compiles an object. The scene belongs to the consumer.** What the rig
   can *do* is ours — its angles, its jiggle, its expression axes, the sockets
@@ -326,7 +327,7 @@ session rotated — the reader rule above, measured on ourselves. So it is here.
 | Command | Checks |
 | --- | --- |
 | `bun run typecheck` | `bunx tsc --noEmit` over the paths `tsconfig.json`'s `include` names — read it there rather than from a copy here, which is how this cell came to be missing two of them. `strict: true` since 2026-10-02 — the comment in that file carries the measurement that raised it |
-| `bun run lint` | one rule: `@typescript-eslint/no-explicit-any` as an **error**. `eslint.config.js` says why it is only one |
+| `bun run lint` | three named rules as **errors**: `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-unused-vars` and `no-duplicate-imports` (also run on staged files by `.githooks/pre-commit` once `bun run hooks` has set `core.hooksPath`). `eslint.config.js` says why it is only those three |
 | `bun run selftest` | the validator's own negative controls, on fixtures it generates. Add `--cuts <cuts.json>` to gate a project's real cuts as well — see *The selftest and its fixtures* |
 | `bun run selftest -- --only <suite>[,<suite>…]` | one squad's own suite while iterating — a partial run exits 2 when green (1 when red), prints `SKIP` for every suite it did not run and never the summary; the full run is the only verdict on the tree. ⚠️ The `cli` suite's non-blocking-pipe controls (CLI118–CLI121, issue #1493) start each child through a `perl` shim that sets `O_NONBLOCK` on its stdout again: from Bun 1.4.3 a parent's `spawn` hands the child an inherited pipe put back into blocking mode, so without the shim nothing can be cut and a blocking pipe would read as a pass — measured on linux and macOS, every parent × child pair |
 | `bun run smoke` | the **package**, rather than the tree: pack, install into an empty directory, build a rig from the install. Needed when a change touches `files`, `bin/`, a runtime import that crosses a directory, or the dependency — a green checkout cannot see any of those. It installs packages, so unlike the three above it needs a network. CI runs it in `installs` and again across macOS, Windows and Linux in `installs-matrix` (on the Bun `setup-bun` resolves; `engines.bun` is declared, not pinned in CI). `-- --source registry --version X --wait N` asks the same question of the artifact npm serves, which is what a cut is confirmed with, and answers it in four exit codes: a version the registry has not served yet is **3** and is not a package that failed. RELEASING.md *Whether the tarball runs* says what it proves, what it cannot, and how long the registry has been measured to take |

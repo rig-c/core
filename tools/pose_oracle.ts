@@ -473,7 +473,7 @@ import { poseLoopingWalk, poseWalkSetup, walkHistory, type WalkPlant, type WalkP
 import { noSkinView } from '../src/render_core.ts';
 import { STEP_FRAMES } from '../src/assertions/bodies/a10.ts';
 import { fileAnimationOrder } from '../src/compile.ts';
-import { compileRuntime, DRAW_NONE, DRAW_REGION, RUNTIME_STAGE, RuntimePose, RuntimeRefusal, W_A, W_B, W_C, W_D, W_X, W_Y, WORLDS, type RuntimeAnimation, type RuntimeMissing, type RuntimePlant } from '../src/runtime/index.ts';
+import { compileRuntime, DRAW_NONE, DRAW_REGION, RUNTIME_STAGE, RuntimePose, RuntimeRefusal, W_A, W_B, W_C, W_D, W_X, W_Y, WORLDS, type RuntimeMissing, type RuntimePlant } from '../src/runtime/index.ts';
 
 export const ORACLE_SPEC = 'pose-oracle/4';
 // --- #966 raw: begin ---

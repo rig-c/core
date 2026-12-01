@@ -2100,7 +2100,6 @@ function measureValidated(input: MeshMeasureInput, rasters: ArtRasters, steps: S
   const w = mask.width;
   const h = mask.height;
   const grid = { width: w, height: h, pageScale: scale };
-  const artBits = rasters.artBits();
   const artCount = rasters.artCount();
   const onGrid: Array<[number, number]> = source.points.map(([x, y]) => [x * scale, y * scale]);
   const fit = targets.artFit;
@@ -2335,7 +2334,7 @@ function allocationRows(input: MeshMeasureInput, outline: MeshOutline, rasters: 
   }
   const points: Pt[] = source.points;
   const out: Built[] = [];
-  const row = (code: string, unit: MeasureRow['unit'], built: Built, detail: Omit<AllocationDetail, 'reading'> = {}): void => {
+  const row = (code: string, _unit: MeasureRow['unit'], built: Built, detail: Omit<AllocationDetail, 'reading'> = {}): void => {
     built.row.allocation = { reading: ALLOCATION_READINGS[code], ...detail };
     if (plant === 'rows-required') built.required = true;
     out.push(built);

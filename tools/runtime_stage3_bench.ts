@@ -2,7 +2,7 @@
  * No player, renderer, browser, package patch or on-by-default runtime hook.
  * Existing #1589 asset loader and official spine-core arm supply the reference.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { cpus, loadavg } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';

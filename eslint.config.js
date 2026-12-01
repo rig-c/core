@@ -1,13 +1,19 @@
 /**
- * One rule, on purpose.
+ * Three named rules, on purpose.
  *
- * CLAUDE.md has said "no `any`, no `as any`, in `src/` or `cli.ts`" since this
- * repository was split out, and until now nothing checked it. A rule that only
- * a reader enforces is a convention; this makes it a gate.
+ * 1. `@typescript-eslint/no-explicit-any` — CLAUDE.md has said "no `any`, no
+ *    `as any`, in `src/` or `cli.ts`" since this repository was split out; a
+ *    rule that only a reader enforces is a convention, and this makes it a gate.
+ * 2. `@typescript-eslint/no-unused-vars` — unused variables, imports and
+ *    parameters (`_`-prefixed names and caught errors exempt), paired with
+ *    TypeScript's `noUnusedLocals`/`noUnusedParameters` and `.githooks/pre-commit`
+ *    so dead bindings are refused on staged files too, including outside
+ *    `tsconfig.json`.
+ * 3. `no-duplicate-imports` — one import statement per module specifier.
  *
- * It is deliberately not `typescript-eslint`'s recommended set. That set would
- * arrive with a few hundred findings across code nobody is refactoring today,
- * and a lint run that is red on arrival teaches everyone to run it with their
+ * It is deliberately not `typescript-eslint`'s recommended set. Only named
+ * rules whose findings have been read and fixed across the tree belong here, so
+ * `bun run lint` stays green rather than teaching everyone to run it with their
  * eyes closed. Add rules when somebody is prepared to fix what they find.
  *
  * `selftest.ts` is the one file that is *supposed* to write `any`: its mutants
@@ -21,13 +27,11 @@ import tseslint from 'typescript-eslint';
 
 export default [
   {
-    // `bench/runs/**` mirrors tsconfig.json's exclude (issue #201) — a run's
-    // committed tooling is a frozen record, checked when written and archived
-    // thereafter, not part of the repo-wide gate. See that comment for the rule.
+    // `bench/runs/**` mirrors tsconfig.json's exclude (issue #201): committed run tooling is a frozen record, not part of the repo-wide gate.
     ignores: ['node_modules/**', 'examples/**', 'bench/reference/**', 'bench/runs/**'],
   },
   {
-    files: ['**/*.ts'],
+    files: ['**/*.{ts,js,mjs,cjs}'],
     languageOptions: {
       parser: tseslint.parser,
       ecmaVersion: 'latest',
@@ -36,6 +40,15 @@ export default [
     plugins: { '@typescript-eslint': tseslint.plugin },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrors: 'none',
+        },
+      ],
+      'no-duplicate-imports': 'error',
     },
   },
 ];

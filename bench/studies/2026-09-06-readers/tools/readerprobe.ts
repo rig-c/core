@@ -69,7 +69,6 @@ import {
   Skeleton,
   Slider,
   SliderData,
-  type BonePose,
   type SkeletonData,
 } from '@esotericsoftware/spine-core';
 import { compile } from '../../../../src/compile.ts';

@@ -36,7 +36,7 @@
  * for what is measured rather than bound.
  */
 import { CompileError } from './errors.ts';
-import type { RigBone, RigConstraint, RigIkConstraint, RigSpec, RigStop, RigTransformConstraint } from './rig.ts';
+import type { RigBone, RigConstraint, RigIkConstraint, RigSpec, RigTransformConstraint } from './rig.ts';
 import {
   computeExactFrameTransforms,
   directionDegrees,

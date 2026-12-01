@@ -65,9 +65,8 @@
 import { ikShapeFault } from './assertions/bodies/a47.ts';
 import { CompileError, NotImplementedError } from './errors.ts';
 import { expandStops } from './stop.ts';
-import { dottedPath, refuseNumbersTheFileCannotCarry, refuseUnknownKeys, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet } from './keys.ts';
+import { dottedPath, refuseNumbersTheFileCannotCarry, refuseUnknownKeys, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet, type ShapeVisit, type SpecEnumTable, type SpecValueType } from './keys.ts';
 import type { DeformSliderCombination } from './types.ts';
-import type { ShapeVisit, SpecEnumTable, SpecValueType } from './keys.ts';
 
 export { CompileError, NotImplementedError };
 

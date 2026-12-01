@@ -46,7 +46,7 @@ export function validateCollectorProof(proof, coverage) {
   need(Array.isArray(proof.sources) && proof.sources.length > 0 && proof.sources.length <= 8 &&
     proof.sources.every(s => /^\.github\/workflows\/[\w-]+\.ya?ml$/.test(s.path) && /^[a-f0-9]{64}$/.test(s.sha256)) && new Set(proof.sources.map(s => s.path)).size === proof.sources.length && proof.sources.some(s => s.path === coverage.workflow), 'COVER_PRODUCER', 'incomplete compiler source inventory');
 }
-export async function attemptJobs(root, run, coverage, api, collecting = false) {
+export async function attemptJobs(root, run, coverage, api, _collecting = false) {
   const rows = await pages(api, `${root}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
   const ids = new Set(), names = new Set();
   for (const row of rows) {

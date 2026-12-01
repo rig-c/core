@@ -53,8 +53,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BLUSH, FUR, FUR_DK, FUR_LT, GROUND, INK, SUN, SW, TEAL, TEAL_DK, part, rasterise } from '../rigby.ts';
-import type { Part } from '../rigby.ts';
+import { BLUSH, FUR, FUR_DK, FUR_LT, GROUND, INK, SUN, SW, TEAL, TEAL_DK, part, rasterise, type Part } from '../rigby.ts';
 import { readStage } from '../stage.ts';
 
 /** Rasterisation scale for every part in this example — see the header. */
@@ -70,6 +69,7 @@ const HEAD_H = 300;
  * `x = ±152` and rows `y = ±140` over a 320x300 plate, so the ink lives inside
  * `[8, 312] x [10, 290]`. Every path below is drawn a few pixels inside it.
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- named in gallery/nod/README.md and JSDoc {@link HEAD_INK} as the mesh ink-bounds contract
 const HEAD_INK = { x0: 8, y0: 10, x1: 312, y1: 290 } as const;
 
 /** The ear plate's nominal size. */
@@ -85,6 +85,7 @@ const EAR_H = 420;
  * `along` coordinate is *how far down the ear a vertex is*. A plate centred on
  * its bone would have made that coordinate an offset from the ear's middle.
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- named in gallery/nod/README.md and JSDoc {@link EAR_INK} as the mesh ink-bounds contract
 const EAR_INK = { x0: 6, y0: 10, x1: 106, y1: 410 } as const;
 
 /**

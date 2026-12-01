@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { Plate, type RGBA } from '../tools/plate.ts';
+import { Plate } from '../tools/plate.ts';
 import {
   DEFAULT_PADDING,
   DEFAULT_PAGE_EDGES,

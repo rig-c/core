@@ -6,6 +6,10 @@
   // authoring it (before landing) and afterwards, to surface drift against
   // `src/` deliberately rather than silently. Run with `bun run typecheck:runs`.
   "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
   "include": ["bench/runs/**/*.ts"],
   "exclude": ["node_modules", "examples"]
 }

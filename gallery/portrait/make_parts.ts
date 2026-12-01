@@ -52,8 +52,8 @@ import {
   WOOD_DK,
   part,
   rasterise,
+  type Part,
 } from '../rigby.ts';
-import type { Part } from '../rigby.ts';
 import { readStage } from '../stage.ts';
 
 /** Rasterisation scale for every part in this example — see the header. */

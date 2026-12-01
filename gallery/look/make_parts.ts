@@ -47,8 +47,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { encodePng } from '../../tools/plate.ts';
-import { FUR_LT, GROUND, INK, METAL, METAL_DK, SUN, SW, TEAL_DK, part, rasterise } from '../rigby.ts';
-import type { Part } from '../rigby.ts';
+import { FUR_LT, GROUND, INK, METAL, METAL_DK, SUN, SW, TEAL_DK, part, rasterise, type Part } from '../rigby.ts';
 import { velaParts } from '../portrait/make_parts.ts';
 import { readStage } from '../stage.ts';
 

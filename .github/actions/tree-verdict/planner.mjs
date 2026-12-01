@@ -43,7 +43,7 @@ function matrixLegs(job) {
   }
   return legs;
 }
-function display(job, id, leg, inputs, count) {
+function display(job, id, leg, _inputs, _count) {
   if (job.name !== undefined) {
     need(typeof job.name === 'string' && [...job.name.matchAll(/\$\{\{\s*([^}]+?)\s*\}\}/g)].every(match => /^matrix\.[\w-]+$/.test(match[1])), 'COVER_DYNAMIC', 'job names support literal matrix.* substitutions only');
     return render(job.name, leg);

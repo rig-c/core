@@ -33,7 +33,6 @@ import {
   MixFrom,
   PathAttachment,
   PathConstraintData,
-  PathConstraintMixTimeline,
   Physics,
   PhysicsConstraintData,
   PhysicsConstraintPose,
@@ -69,11 +68,9 @@ import {
 } from './generation.ts';
 import { posedNumbersOf } from './render.ts';
 import { MODEL_DOCUMENT_SPEC } from './model.ts';
-import { BONE_INHERIT_KNOWN } from './rig.ts';
 import {
   CHANNELS_BY_KIND,
   physicsRuleFor,
-  SLOT_COLOR_CHANNELS,
   walkTimelines,
 } from './timelines.ts';
 import type { RigInfo } from './types.ts';
@@ -111,7 +108,6 @@ import type { MeshEntry as MeshAttachmentEntry, MeshFacts } from './assertions/f
 import type { ClipEnd, PolygonEntry, PolygonFacts } from './assertions/facts/vertex_polygons.ts';
 import type { LinkEntry, LinkFacts } from './assertions/facts/linked_meshes.ts';
 import type { ConstraintEntry, ConstraintFacts, ConstraintTimeline as ConstraintTimelineFact } from './assertions/facts/constraints.ts';
-import { switchedOn } from './assertions/constraint_words.ts';
 import { a04MeshTrianglesAndEncoding } from './assertions/bodies/a04.ts';
 import { a20MeshWeightsCoherent } from './assertions/bodies/a20.ts';
 import { a21MeshRimPinned } from './assertions/bodies/a21.ts';
@@ -135,11 +131,7 @@ import { a29StrokeWithinContactDepth } from './assertions/bodies/a29.ts';
 import { a30StrokeWithinCapContainment } from './assertions/bodies/a30.ts';
 import { a32EventKeysResolve, eventKeyAt } from './assertions/bodies/a32.ts';
 import {
-  SKIP_NO_ANIMATION,
-  SKIP_NO_ATLAS,
   SKIP_NO_ATLAS_PAGE,
-  SKIP_NO_MESH_ATTACHMENT,
-  SKIP_NO_POSE,
   SKIP_NO_SKELETON,
   SKIP_NO_TIMELINE,
 } from './assertions/reasons.ts';

@@ -1,6 +1,5 @@
 import type { DialOverride } from './core/hooks.ts';
 import { localChannels, deformChannels, identifyAttachment } from './render_channels.ts';
-import type { ChannelValue } from './render_shared.ts';
 /**
  * The render's second poser (issue #968, step 3d of issue #380): the posing
  * seam of `src/render.ts` (`Poser` / `Posed`) implemented over rigc's own
@@ -90,6 +89,7 @@ import type {
   AttachmentPose,
   AttachmentRest,
   BoneSnapshot,
+  ChannelValue,
   DrawOptions,
   Piece,
   PieceTexture,

@@ -167,18 +167,14 @@
  * absent.
  */
 import type { ModelBone, ModelSlot } from '../model.ts';
-import { readAttachmentTimelines, type CoreAttachmentTimeline } from './deform.ts';
-import { readDrawOrderKeys, type CoreDrawOrderKey } from './draw_order.ts';
-import { readEventKeys, type CoreEventDef, type CoreEventKey } from './events.ts';
-import { worldTransforms } from './world.ts';
+import { attachmentStates, deformAt, deformedVertices, readAttachmentTimelines, timelineIdentity, type CoreAttachmentTimeline } from './deform.ts';
+import { drawOrderAt, readDrawOrderKeys, type CoreDrawOrderKey } from './draw_order.ts';
+import { eventsFired, readEventKeys, type CoreEventDef, type CoreEventKey, type CoreEventRow } from './events.ts';
+import { worldTransforms, type CoreWorld } from './world.ts';
 import { applyConstraints, constraintsAbsentWhy, pathAnimationsWhy, posedRecords, previousPassSlotBones, solverRules, type CoreConstraintRecord, type CoreConstraintTimelines } from './constraints.ts';
-import { attachmentStates, deformAt, deformedVertices, timelineIdentity } from './deform.ts';
 import { freshStepContext, stepPhysicsRecords, stepSchedule, steppedPreviousPassWhy, type PhysicsStepContext } from './constraints_physics.ts';
-import { drawOrderAt } from './draw_order.ts';
-import { eventsFired, type CoreEventRow } from './events.ts';
 import { poseGeometry, type CoreAttachmentRow, type CoreClipRow } from './vertices.ts';
 import type { CoreClippedRow } from './clipping.ts';
-import type { CoreWorld } from './world.ts';
 import { applySliderSlots, type SliderApplication } from './constraints_slider.ts';
 import { slotTimelinesApply } from './skins.ts';
 import {

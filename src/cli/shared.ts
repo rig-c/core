@@ -31,10 +31,10 @@ import {
 } from '../assertions/report.ts';
 import type { VerdictLists } from '../assertions/harness.ts';
 import type { AssertionProfile } from '../assertions/kinds.ts';
-import { MAX_CANDIDATES, MIN_CANDIDATES } from '../ballot.ts';
+import { BallotError, MAX_CANDIDATES, MIN_CANDIDATES } from '../ballot.ts';
 import { BONEDIST_SPEC, IDENTITY_CORRESPONDENCE } from '../correspondence.ts';
-import { ANCHOR_MAX_RESIDUAL, ANCHOR_MAX_UNEXPLAINED, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN, DEFAULT_MIN_LEVER_PX, DEFAULT_MIN_VISIBLE, DEFAULT_PASSES } from '../chainfit.ts';
-import { checkAgainstFrames, type CheckOptions, CheckPlates, type CheckReport } from '../check.ts';
+import { ANCHOR_MAX_RESIDUAL, ANCHOR_MAX_UNEXPLAINED, ChainFitError, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN, DEFAULT_MIN_LEVER_PX, DEFAULT_MIN_VISIBLE, DEFAULT_PASSES } from '../chainfit.ts';
+import { checkAgainstFrames, CheckError, type CheckOptions, CheckPlates, type CheckReport } from '../check.ts';
 import { compile, CompileError, droppedStateReason, headerBoundsOf, type CompileOptions } from '../compile.ts';
 import { depthStepLevels, type FoldLimit, type TurnCeiling } from '../depth.ts';
 import { FOLDS_FILE } from '../folds.ts';
@@ -48,7 +48,7 @@ import { RUNG_IDS } from '../ladder.ts';
 import { MODEL_DOCUMENT_FILE, MODEL_DOCUMENT_SPEC, modelDocument, spineFileSha256 } from '../model.ts';
 import { compileErrorLine, nearestNames } from '../guide.ts';
 import { PACKAGE_ROOT, readPackageMeta, readVersion } from '../package_meta.ts';
-import { DEFAULT_MAX_RESIDUAL, DEFAULT_SCALE_MAX, DEFAULT_SCALE_MIN } from '../pose.ts';
+import { DEFAULT_MAX_RESIDUAL, DEFAULT_SCALE_MAX, DEFAULT_SCALE_MIN, PoseError } from '../pose.ts';
 import {
   CandidateAtlasError,
   CandidatePairError,
@@ -64,13 +64,9 @@ import {
   SETUP_POSE_DIR,
   UnframeablePoseError,
 } from '../render_shared.ts';
-import { BallotError } from '../ballot.ts';
-import { ChainFitError } from '../chainfit.ts';
-import { CheckError } from '../check.ts';
 import { IngestError, type IngestStage } from '../ingest.ts';
 import { InspectError, DEFAULT_SHOW, DIM_KEEP, INSPECT_DEFAULT_FPS, ON_GRID_FRAMES, SHOW_SPELLINGS } from '../inspect.ts';
 import { NotAPngError } from '../png.ts';
-import { PoseError } from '../pose.ts';
 import { RepackError } from '../repack.ts';
 import { SplitError } from '../meshsplit.ts';
 import { SpineRuntimeError, SPINE_SIDE_ABSENT } from '../spine_side.ts';

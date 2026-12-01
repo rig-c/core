@@ -128,6 +128,8 @@ import {
 import { readFileSync } from 'node:fs';
 // `dirname` is read by no body here today: RC23's `bonedist-pages` plant puts a `loadPosable(…, dirname(atlasPath))` back into
 // `loadPosedSkeleton`, and kept, the plant reads red for its own reason rather than for a missing name.
+// @ts-ignore -- kept in scope so RC23's bonedist-pages plant resolves dirname(atlasPath) without raising TS2578 in consumers without noUnusedLocals
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept in scope so RC23's bonedist-pages plant resolves dirname(atlasPath)
 import { dirname } from 'node:path';
 import { Plate, readPlate } from '../tools/plate.ts';
 import { clipSourceOf, corePoser, inactiveBoneSnapshot, physicsClockStep, subsetOver, unposedBones } from './render_core.ts';

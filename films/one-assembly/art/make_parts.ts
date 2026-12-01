@@ -20,7 +20,6 @@ import {
   HIP_X,
   HIP_Y,
   FEET_BELOW_HIP,
-  EARS_ABOVE_HIP,
   INK,
   FUR,
   FUR_LT,

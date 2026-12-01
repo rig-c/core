@@ -7,7 +7,7 @@ import { AnimationState, AnimationStateData, Skeleton, Physics, ClippingAttachme
 import { ALPHA_CLIP_FIXTURE as F, ALPHA_CLIP_STATES, writeAlphaClipFixture, type AlphaClipForm } from '../fixtures/alpha_clip.ts';
 import { compile } from '../src/compile.ts';
 import { loadPosable, posableFromText, candidatePosers } from '../src/render.ts';
-import { sampleAnimation, renderFrame, type Frame, type Piece, type Poser } from '../src/render_shared.ts';
+import { sampleAnimation, renderFrame, type Piece, type Poser } from '../src/render_shared.ts';
 import { Plate, readPlate } from './plate.ts';
 import { uvCarriers } from '../src/meshcarriers.ts';
 import { traceAlphaOutline, type AlphaMask } from '../src/mesh.ts';

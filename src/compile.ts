@@ -42,9 +42,29 @@ import { hypot2 } from './numeric.ts';
 // The "did you mean" list on a missing atlas region, from the one implementation
 // of it — the same search serves `refuseUnknownKeys`, and a second copy here with
 // a threshold edited is how such a pair drifts apart.
-import { dottedPath, nearMisses, refuseNumbersTheFileCannotCarry, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet } from './keys.ts';
-import type { ShapeVisit } from './keys.ts';
-import { MANIFEST_ENUMS, MANIFEST_TYPES } from './types.ts';
+import { dottedPath, nearMisses, refuseNumbersTheFileCannotCarry, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet, type ShapeVisit } from './keys.ts';
+import {
+  MANIFEST_ENUMS,
+  MANIFEST_TYPES,
+  type CompileResult,
+  type CompiledImage,
+  type DroppedState,
+  type EasingHandles,
+  type FaceManifest,
+  type FaceManifestPart,
+  type MotionDeformTrack,
+  type MotionDrawOrderKey,
+  type MotionEventKey,
+  type MotionIkTrack,
+  type MotionMemberValues,
+  type MotionSequenceTrack,
+  type MotionSpec,
+  type MotionTrack,
+  type MotionTransformTrack,
+  type MotionValueKey,
+  type MotionValueTrack,
+  type RigInfo,
+} from './types.ts';
 import { EVERY_GLOBAL_PHYSICS, parseMotionSpec } from './motion.ts';
 import {
   BONE_INHERIT_KNOWN,
@@ -178,26 +198,6 @@ import {
   type SkinTable,
   type SkinTableEntry,
 } from './model.ts';
-import type {
-  CompileResult,
-  CompiledImage,
-  DroppedState,
-  EasingHandles,
-  FaceManifest,
-  FaceManifestPart,
-  MotionDeformTrack,
-  MotionDrawOrderKey,
-  MotionEventKey,
-  MotionIkTrack,
-  MotionMemberValues,
-  MotionSequenceTrack,
-  MotionSpec,
-  MotionTrack,
-  MotionTransformTrack,
-  MotionValueKey,
-  MotionValueTrack,
-  RigInfo,
-} from './types.ts';
 
 export { CompileError, NotImplementedError, f32 };
 

@@ -130,7 +130,7 @@
  */
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { pageFootprint, parseAtlasText, type AtlasPage, type AtlasRegion } from '../src/atlas.ts';
+import { parseAtlasText, type AtlasPage, type AtlasRegion } from '../src/atlas.ts';
 import { resolveWrittenPath } from '../src/written_path.ts';
 import { findSelfIntersection, prunePolygon, signedArea, type AlphaMask } from '../src/mesh.ts';
 import { traceOutline } from './trace_footprint.ts';

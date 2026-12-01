@@ -7,8 +7,7 @@
  * block is a report and not an assertion, and what it deliberately leaves out.
  */
 import type { CompileResult } from './types.ts';
-import type { DeformExtreme, DeformKeyMeasure, DeformSpan, DeformSurvey } from './deformsurvey.ts';
-import { unreachableWhy } from './deformsurvey.ts';
+import { unreachableWhy, type DeformExtreme, type DeformKeyMeasure, type DeformSpan, type DeformSurvey } from './deformsurvey.ts';
 import { float32Step } from './timelines.ts';
 
 /**

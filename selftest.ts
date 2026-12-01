@@ -8,8 +8,105 @@ import { runTextureScaleSuite } from './selftest_texture_scale.ts';
 import { alphaClipInputs, writeAlphaClipFixture, apertureDepthLevel, ALPHA_CLIP_FIXTURE } from './fixtures/alpha_clip.ts';
 import { buildAlphaClipProof, proveAlphaClipBuild, clipRoundingWorld, ALPHA_CLIP_BOUNDS } from './tools/alpha_clip_proof.ts';
 import { refuseClipCrossing, refuseClipDegeneracy, clipCarriers } from './src/alpha_clip.ts';
-import { segmentsMeet as meshSegmentsMeet } from './src/mesh.ts';
-import { splitRigSkin, type RigAlphaClip, type RigClippingAttachment } from './src/rig.ts';
+import {
+  segmentsMeet as meshSegmentsMeet,
+  bindWeightedVertices,
+  buildContourMesh,
+  buildGridMesh,
+  checkHullOrder,
+  contourOvershootBound,
+  CONTOUR_MIN_COVERAGE,
+  measureContourFit,
+  signedArea,
+  traceAlphaOutline,
+  traceOutline,
+  earClip,
+  authoredMeshFitOf,
+  BAND_CONTACT_TOLERANCE,
+  closedPolygonCentres,
+  edgeIsHeldByRegion,
+  inClosedPolygon,
+  measureAuthoredMeshFit,
+  measureMeshQuality,
+  measureMeshQualityPlanted,
+  measureMeshQualitySkinningPlanted,
+  measureMeshQualityStep,
+  measureMeshQualityWith,
+  MeshError,
+  MeshReductionError,
+  r6,
+  rasteriseTriangles,
+  reduceMesh,
+  reduceMeshWith,
+  skinningEnvelopeBone,
+  skinningEnvelopeBonePlanted,
+  skinningSamplesOf,
+  squaredDistanceToSet,
+  termsAt,
+  writeMeshQualityReport,
+  artOf,
+  type AlphaMask,
+  type BoneMotionRange,
+  type EnvelopePlant,
+  type SkinningEnvelope,
+  type SkinningPlant,
+  type SkinningResidualInput,
+  type SkinningHooks,
+  type SkinningInspection,
+  type SkinningVetoPlant,
+  CARRY_TOLERANCE,
+  type ArtFitBounds,
+  type DeformTimelineInput,
+  type MeasureRow,
+  type MeasureTargets,
+  type MeshGeometry,
+  type MeshMeasureInput,
+  type MeshQualityReport,
+  type MeshReductionInput,
+  type MotionAmplitude,
+  type NamedLine,
+  type ProtectedFeatures,
+  type ReducedMesh,
+  type RefinementRegion,
+  type RemappedDeformKey,
+  type ReplayPlant,
+  type ReductionPlant,
+  type MeshReductionResult,
+  type AttemptObserver,
+  type AttemptRecord,
+  type EdgeSetAudit,
+  type FloorAudit,
+  type AcceptedOperation,
+  type Retriangulation,
+  type SourceFrame,
+  type SourceMesh,
+  type Termination,
+  influenceShares,
+  segmentDistance,
+  segmentShares,
+  type EntrySegment,
+  type InfluencePlant,
+  type SegmentsInfluence,
+} from './src/mesh.ts';
+import {
+  splitRigSkin,
+  type RigAlphaClip,
+  type RigClippingAttachment,
+  BONE_INHERIT_KNOWN,
+  RIG_BONE_INDEXING,
+  RIG_BONE_INHERIT,
+  RIG_ENUMS,
+  RIG_FROM_ROTATIONS,
+  RIG_GENERATOR_KINDS,
+  RIG_KEYS,
+  RIG_SLOT_BLEND,
+  RIG_SPEC_VERSION,
+  RIG_TYPES,
+  parseRigSpec,
+  resolveBoneInherit,
+  type RigSpec,
+  type RigAttachment,
+} from './src/rig.ts';
 /**
  * rigc selftest — proof that the validator can go RED.
  *
@@ -242,6 +339,16 @@ import {
   TransformConstraintData,
   VertexAttachment,
   type SkeletonData,
+  MixFrom,
+  Skin,
+  FromRotate,
+  FromScaleX,
+  FromScaleY,
+  FromShearY,
+  FromX,
+  FromY,
+  MathUtils,
+  SliderData,
 } from '@esotericsoftware/spine-core';
 import {
   assertFrameReadable,
@@ -289,6 +396,8 @@ import {
   SPINE_VERSION,
   type CompileOptions,
   type DeformGeometry,
+  sequenceFrameRegion,
+  keyedOrder,
 } from './src/compile.ts';
 import {
   LEGACY_BONE_INHERIT_KEY,
@@ -319,7 +428,6 @@ import {
   type ParserDefault,
   type ParserDefaultTable,
   type ParserReadingSite,
-  parserOmits,
   parserReading,
   withoutParserDefaults,
 } from './src/keyorder.ts';
@@ -365,115 +473,52 @@ import {
   type ModelClippingAttachment,
   type ModelMeshAttachment,
   type ModelPathAttachment,
-  type ModelVertexAttachment,
   type ModelVertices,
   type ModelPage,
   pagesOfAtlas,
 } from './src/model.ts';
-import { computeWorldTransforms, cropToSpineY, toBoneLocal, toWorld, type BoneTransform } from './src/transform.ts';
+import { computeWorldTransforms, cropToSpineY, toBoneLocal, toWorld, type BoneTransform, TransformError } from './src/transform.ts';
 import { EVERY_GLOBAL_PHYSICS, MOTION_ENUMS, MOTION_KEYS, MOTION_TYPES, parseMotionSpec } from './src/motion.ts';
 import { checkEnvelopeWeights, DEFORM_ENVELOPE_SHAPES, evaluateDeformEnvelope } from './src/deformgen.ts';
-import { foldedAt, setupReading } from './src/folds.ts';
+import {
+  foldedAt,
+  setupReading,
+  DEGENERATE_SHARE,
+  type FoldFrame,
+  type FoldPlant,
+  type FoldRest,
+  FOLDS_FILE,
+  type FoldsFile,
+  foldsOf,
+  type MeshFolds,
+  indexRuns,
+} from './src/folds.ts';
 import { CHECKED_SPEC_VALUE_TYPES, FLOAT32_MAX, SPEC_VALUE_TYPES, type SpecEnumRule } from './src/keys.ts';
-import { MANIFEST_ENUMS, MANIFEST_MESH_KINDS, MANIFEST_TYPES } from './src/types.ts';
 import {
-  BONE_INHERIT_KNOWN,
-  RIG_BONE_INDEXING,
-  RIG_BONE_INHERIT,
-  RIG_ENUMS,
-  RIG_FROM_ROTATIONS,
-  RIG_GENERATOR_KINDS,
-  RIG_KEYS,
-  RIG_SLOT_BLEND,
-  RIG_SPEC_VERSION,
-  RIG_TYPES,
-  parseRigSpec,
-  resolveBoneInherit,
-  type RigSpec,
-} from './src/rig.ts';
-import { compareTurnFields, DEPTH_TONE_IDENTITY, depthStepLevels, foldPrecedes, turnCeiling, turnDisplacement, type FieldAgreement, type FoldLimit } from './src/depth.ts';
+  MANIFEST_ENUMS,
+  MANIFEST_MESH_KINDS,
+  MANIFEST_TYPES,
+  type MotionSpec,
+  type CompiledImage,
+  type CompileResult,
+  type SpineAnimation,
+  type SpineBone,
+  type SpineRegionAttachment,
+  type SpineSkeletonJson,
+  type SpineSlot,
+} from './src/types.ts';
 import {
-  bindWeightedVertices,
-  buildContourMesh,
-  buildGridMesh,
-  checkHullOrder,
-  contourOvershootBound,
-  CONTOUR_MIN_COVERAGE,
-  measureContourFit,
-  signedArea,
-  traceAlphaOutline,
-  traceOutline,
-  earClip,
-  authoredMeshFitOf,
-  BAND_CONTACT_TOLERANCE,
-  closedPolygonCentres,
-  edgeIsHeldByRegion,
-  inClosedPolygon,
-  measureAuthoredMeshFit,
-  measureMeshQuality,
-  measureMeshQualityPlanted,
-  measureMeshQualitySkinningPlanted,
-  measureMeshQualityStep,
-  measureMeshQualityWith,
-  MeshError,
-  MeshReductionError,
-  r6,
-  rasteriseTriangles,
-  reduceMesh,
-  reduceMeshWith,
-  skinningEnvelopeBone,
-  skinningEnvelopeBonePlanted,
-  skinningSamplesOf,
-  squaredDistanceToSet,
-  termsAt,
-  writeMeshQualityReport,
-  artOf,
-  type AlphaMask,
-  type BoneMotionRange,
-  type EnvelopePlant,
-  type SkinningEnvelope,
-  type SkinningPlant,
-  type SkinningResidualInput,
-  type SkinningHooks,
-  type SkinningInspection,
-  type SkinningVetoPlant,
-  CARRY_TOLERANCE,
-  type ArtFitBounds,
-  type DeformTimelineInput,
-  type MeasureRow,
-  type MeasureTargets,
-  type MeshGeometry,
-  type MeshMeasureInput,
-  type MeshQualityReport,
-  type MeshReductionInput,
-  type MotionAmplitude,
-  type NamedLine,
-  type ProtectedFeatures,
-  type ReducedMesh,
-  type RefinementRegion,
-  type RemappedDeformKey,
-  type ReplayPlant,
-  type ReductionPlant,
-  type MeshReductionResult,
-  type AttemptObserver,
-  type AttemptRecord,
-  type EdgeSetAudit,
-  type FloorAudit,
-  type AcceptedOperation,
-  type Retriangulation,
-  type SourceFrame,
-  type SourceMesh,
-  type Termination,
-  influenceShares,
-  segmentDistance,
-  segmentShares,
-  type EntrySegment,
-  type InfluencePlant,
-  type SegmentsInfluence,
-} from './src/mesh.ts';
+  compareTurnFields,
+  DEPTH_TONE_IDENTITY,
+  depthStepLevels,
+  foldPrecedes,
+  turnCeiling,
+  turnDisplacement,
+  type FieldAgreement,
+  type FoldLimit,
+  DepthError,
+} from './src/depth.ts';
 import { meshPieces, pieceSlotName, SPLIT_SPEC, SplitError, splitMesh, type SplitPlant, type SplitRecord } from './src/meshsplit.ts';
-import type { RigAttachment } from './src/rig.ts';
-import type { MotionSpec } from './src/types.ts';
 import { areaBand, triangleAreas } from './src/areaband.ts';
 import { artRastersOf, stepRastersOf, type ArtRasters, type StepRasterPlant, type StepRasterTally } from './src/meshrasters.ts';
 import { boundaryNecessity, type AllocationPlant } from './src/meshallocation.ts';
@@ -497,7 +542,6 @@ import {
   valueFigures,
   valueTolerance,
   type DiffAnimationPair,
-  type DiffMeasure,
   type DiffReport,
   type DiffSection,
 } from './src/diff.ts';
@@ -517,6 +561,14 @@ import {
   writeAtlasText,
   type PackInput,
   type ParsedAtlas,
+  emptyTally,
+  FOOTPRINT_SLACK,
+  footprintCell,
+  footprintPass,
+  packFootprints,
+  type FootprintAnchors,
+  type PassTally,
+  atlasRegionLookup,
 } from './src/atlas.ts';
 import { isContent } from './src/framing.ts';
 import {
@@ -656,8 +708,6 @@ import {
   type GuideTexts,
 } from './src/guide.ts';
 import { NotImplementedError } from './src/errors.ts';
-import { DepthError } from './src/depth.ts';
-import { TransformError } from './src/transform.ts';
 import { ATLAS_KEY, buildPreview, PLAYER_SCRIPT_URL, SKELETON_KEY, type PreviewGate } from './src/preview.ts';
 import {
   CHANNELS_BY_KIND,
@@ -673,8 +723,7 @@ import {
   SLOT_COLOR_CHANNELS,
 } from './src/timelines.ts';
 import { pngProblem, readPngHeader, readPngInfo } from './src/png.ts';
-import type { CompiledImage, CompileResult, SpineAnimation, SpineBone, SpineRegionAttachment, SpineSkeletonJson, SpineSlot } from './src/types.ts';
-import { skeletonDataFromText, stretchSingularValues, surveyDeformKeys, unreachableWhy } from './src/deformmeasure.ts';
+import { skeletonDataFromText, stretchSingularValues, surveyDeformKeys, unreachableWhy, deformPosers, surveyOfBuild, surveyOfModel, type DeformSurvey } from './src/deformmeasure.ts';
 import { BUILD_REPORT_SPEC } from './src/assertions/report.ts';
 import {
   ASSERTION_NAMES,
@@ -708,26 +757,56 @@ import {
   type ValidateInput,
   type ValidateProfile,
   type ValidateReport,
+  attachmentRegionLookups,
+  rawConstraintTargets,
+  timelineAddCells,
+  unnamedPhysicsReach,
+  unnamedPhysicsTimeline,
 } from './src/validate.ts';
 import { MODEL_SIDE_CODES, MODEL_SUPPLY, MOVED_ASSERTIONS, validateModel, type ModelReport, type ModelSupply } from './src/assertions/model/index.ts';
 import { SKIP_NO_STAGE_BOX } from './src/assertions/facts/stage_box.ts';
-import { A00_MODEL_READ, A00_MODEL_REGIONS_ON_PAGES, MODEL_PARSE_KIND } from './src/assertions/model/parse.ts';
-import { ASSERTION_KIND, kindRunsUnder, type AssertionKind, type AssertionProfile } from './src/assertions/kinds.ts';
+import { A00_MODEL_READ, A00_MODEL_REGIONS_ON_PAGES, MODEL_PARSE_KIND, modelRead as readModelDocument } from './src/assertions/model/parse.ts';
+import { ASSERTION_KIND, kindRunsUnder, type AssertionProfile } from './src/assertions/kinds.ts';
 import { fileOrderedEntries, modelSkinEntries } from './src/assertions/model/skin_entries.ts';
 import { modelMeshFacts } from './src/assertions/model/mesh_attachments.ts';
 import { modelPolygonFacts } from './src/assertions/model/vertex_polygons.ts';
 import { modelLinkFacts } from './src/assertions/model/linked_meshes.ts';
-import { modelConstraintFacts, type AnimationFileOrder } from './src/assertions/model/constraints.ts';
+import { modelConstraintFacts, type AnimationFileOrder, unnamedReach } from './src/assertions/model/constraints.ts';
 import type { ConstraintFacts } from './src/assertions/facts/constraints.ts';
-import { verdictLines, verdictMain, verdictRow, walkSpelling, type VerdictRow } from './tools/verdict_gate.ts';
-import { compareFactFamilies, documentDurations, documentRig, FACT_CUTS, FAMILIES_BY_CUT, modelGivenOf, wholeFamilyReading, type FactCut, type FamilyTally } from './tools/verdict_gate.ts';
+import {
+  verdictLines,
+  verdictMain,
+  verdictRow,
+  walkSpelling,
+  type VerdictRow,
+  compareFactFamilies,
+  documentDurations,
+  documentRig,
+  FACT_CUTS,
+  FAMILIES_BY_CUT,
+  modelGivenOf,
+  wholeFamilyReading,
+  type FactCut,
+  type FamilyTally,
+  compareCut4c5Facts,
+  comparePosedFacts,
+  sumPosedTallies,
+  CUT_4C5_FAMILIES,
+  POSED_FACT_FAMILIES,
+  type Cut4c5Family,
+  type PosedFactFamily,
+  type PosedFactTally,
+  compareSteppedPoses,
+  coreRefusalOf,
+  documentedCoreRefusal,
+  STEPPED_FACT_FAMILIES,
+  type SteppedFactFamily,
+} from './tools/verdict_gate.ts';
 import { declaredBesideRefusal, type DeclaredValue } from './src/assertions/model/declared.ts';
 import { modelRegionJoinsWith, type SlotKeyWalk } from './src/assertions/model/region_joins.ts';
 import { modelSkeletonRoster } from './src/assertions/model/skeleton_roster.ts';
 import { modelBoneTimelines } from './src/assertions/model/bone_timelines.ts';
 import { modelEventKeys } from './src/assertions/model/event_keys.ts';
-import { compareCut4c5Facts, comparePosedFacts, sumPosedTallies, CUT_4C5_FAMILIES, POSED_FACT_FAMILIES, type Cut4c5Family, type PosedFactFamily, type PosedFactTally } from './tools/verdict_gate.ts';
-import { compareSteppedPoses, coreRefusalOf, documentedCoreRefusal, STEPPED_FACT_FAMILIES, type SteppedFactFamily } from './tools/verdict_gate.ts';
 import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, type MergedTally, type TallyTree, type TallyDecision } from './scripts/prepublish_gate.ts';
 import { ALIASES } from './scripts/alias_tarball.ts';
 import { EXCLUDED_RECEIPT_KEYS, RECOGNISED_RECEIPT_SPECS } from './scripts/dependant_check.ts';
@@ -757,7 +836,7 @@ import {
 import { axisTurn, freshTurnRecord, leverFractionWhy, leverHeader, leverLines, type LeverPlant, type LeverRead, leverReading, type LeverReading, recordTurn, type TurnRecord, WHIRL_HEADER, WHIRL_HZ, whirlLines, whirlReading, type WhirlAnimation, type WhirlPlant } from './src/whirl.ts';
 import { BLINK, BLINK_BOUND, BLINK_T, blinkAlpha, blinkEdgeSamples, blinkReductionInput, blinkShare, blinkSource, carriedShare as blinkCarriedShare, edgeDisplacement as blinkEdgeDisplacement, simplifiedLine } from './fixtures/blink.ts';
 import { exactDecimal, landingRates, maxSideOf, samplingOf } from './gallery/loop_seam.ts';
-import { decodePng, Plate, PNG_SIGNATURE, pngChunk, readPlate, type RGBA } from './tools/plate.ts';
+import { decodePng, Plate, PNG_SIGNATURE, pngChunk, readPlate, type RGBA, encodePng } from './tools/plate.ts';
 import {
   FLOOR_EXAMPLE,
   FLOOR_FAIL_RATE,
@@ -789,6 +868,25 @@ import {
   parseDt,
   spineSetupBounds,
   uvSourceOf,
+  asOracleDocument,
+  blockOf,
+  coreDump,
+  ORACLE_BLOCKS,
+  OracleInputError,
+  sampleTime as oracleSampleTime,
+  type OracleDocument,
+  type SlotRow,
+  NO_ATLAS_WHY,
+  ORACLE_RAW_SPEC,
+  ulpDistance,
+  compareUnposed,
+  oracleMain,
+  signedText,
+  unposedOf,
+  compareWalkDocuments,
+  coreWalkDocument,
+  spineWalkDocument,
+  type WalkComparison,
 } from './tools/pose_oracle.ts';
 import {
   BASE_COMMAND,
@@ -802,6 +900,7 @@ import {
   readHashes,
   recipesText,
   treeRecipes,
+  runRecipe,
 } from './tools/emit_hashes.ts';
 import {
   compareRenderHashes,
@@ -5921,7 +6020,7 @@ const MUTANTS: Mutant[] = [
       'worldY stay the parent\'s finite numbers — the file loads, the old A10 passed it, render refused it (issue #882)',
     expect: 'A10_NO_NAN_AFTER_STEPPING',
     twin: SETUP_FROM_THE_BREAK,
-    mutate: (a) => ({ ...a, skeletonText: plantOverflow(a.skeletonText, (j, leaf) => { leaf.rotation = OVERFLOW_TOKEN; }) }),
+    mutate: (a) => ({ ...a, skeletonText: plantOverflow(a.skeletonText, (_j, leaf) => { leaf.rotation = OVERFLOW_TOKEN; }) }),
     holds: (report, broken) => a10Is(report, `the setup pose: bone "${leafOf(broken)}" has a NaN; a world transform is finite`),
   },
   {
@@ -5979,7 +6078,7 @@ const MUTANTS: Mutant[] = [
     expect: null,
     mutate: (a) => ({
       ...a,
-      skeletonText: plantOverflow(a.skeletonText, (j, leaf) => {
+      skeletonText: plantOverflow(a.skeletonText, (_j, leaf) => {
         leaf.rotation = 359.999;
         leaf.scaleX = 1e100;
       }),
@@ -10038,7 +10137,7 @@ function runCheckSuite(): number | null {
   });
   const refinements = comparedSets(refinedReport).map((a) => a.framingFit?.refinement ?? null);
   const truthRefinements = comparedSets(truthReport).map((a) => a.framingFit?.refinement ?? null);
-  const closer = comparedSets(refinedReport).map((anim, i) => {
+  const closer = comparedSets(refinedReport).map((_anim, i) => {
     const r = refinements[i];
     const truth = comparedSets(truthReport)[i]?.meanMaeReference ?? null;
     if (!r || truth === null) return null;
@@ -16564,7 +16663,17 @@ function runLocalAdjustContextSuite(): number {
 }
 
 // Named setup reads (issue #1538), through the promised entry.
-import { readSetupMesh, type SetupMesh, type SetupMeshTarget } from './src/core/entry.ts';
+import {
+  readSetupMesh,
+  type SetupMesh,
+  type SetupMeshTarget,
+  bezierPolyline as entryBezierPolyline,
+  BEZIER_PIECES as ENTRY_BEZIER_PIECES,
+  f32 as entryF32,
+  type AdjustableLocals,
+  type LocalAdjust,
+  type LocalAdjustContext,
+} from './src/core/entry.ts';
 
 function runSetupMesh1538Suite(): number {
   console.log('\n── named setup mesh reads (issue #1538) ──');
@@ -47718,7 +47827,7 @@ function runMeshSuite(): number {
     ];
     const countFor = (vertices: RingVertex[], bone: string): number =>
       vertices.filter((v) => v.bound.some((b) => b.bone === bone)).length;
-    const [ringCx, ringCy] = RING_ATTACHMENT.generator.center;
+    const [, ringCy] = RING_ATTACHMENT.generator.center;
 
     const twoWay = bindingsOf(ringOf([grip('grip_below', 0, 12), grip('grip_above', 0, -12)]));
     // Off the centre LINE, because a vertex on it is equidistant from both grips
@@ -59600,7 +59709,6 @@ function losslessReport(
   return { regions, wrong };
 }
 
-import { emptyTally, FOOTPRINT_SLACK, footprintCell, footprintPass, packFootprints, type FootprintAnchors, type PassTally } from './src/atlas.ts';
 import { a49PackedFootprintsDoNotOverlap } from './src/assertions/bodies/a49.ts';
 import { regionFootprints } from './src/assertions/footprints.ts';
 import { POLYPACK_GAIN_SEED, POLYPACK_SEED, polypackShapes, writePolypackInputs } from './fixtures/polypack_shapes.ts';
@@ -77911,7 +78019,7 @@ function runGuideSuite(): number {
       const stuck = reading(writer, eagain);
       if (!(stuck.threw instanceof StdoutWriteError) || !String(stuck.threw.message).includes(`took nothing for ${MAX_STALLS} attempt(s) in a row`)) faults.push(`a reader that never takes: ${stuck.threw === null ? 'returned' : String(stuck.threw)} — not the named stall refusal`);
       else if (stuck.calls !== MAX_STALLS + 1 || Math.max(...stuck.waits) !== STALL_WAIT_CAP_MS || stuck.waits.length !== MAX_STALLS) faults.push(`a reader that never takes: ${stuck.calls} call(s), ${stuck.waits.length} wait(s), longest ${Math.max(...stuck.waits)} ms — not ${MAX_STALLS + 1}, ${MAX_STALLS} and ${STALL_WAIT_CAP_MS}`);
-      const bad = reading(writer, (c, offered) => (c === 0 ? 10000 : fault('EBADF')()));
+      const bad = reading(writer, (c, _offered) => (c === 0 ? 10000 : fault('EBADF')()));
       if (!(bad.threw instanceof StdoutWriteError) || !String(bad.threw.message).startsWith(`10000 of ${want.length} byte(s) confirmed written`) || !String(bad.threw.message).includes('EBADF')) faults.push(`EBADF after 10000 bytes: ${bad.threw === null ? 'returned' : String(bad.threw)} — not the named refusal saying 10000 of ${want.length}`);
       const closed = reading(writer, (c) => (c === 0 ? 10000 : fault('EPIPE')()));
       if (closed.threw !== null || closed.out.length !== 10000) faults.push(`a reader that closes after 10000 bytes: ${closed.threw === null ? `${closed.out.length} byte(s) and returned` : String(closed.threw)} — not a quiet stop at 10000`);
@@ -83101,7 +83209,6 @@ function runCurrencySuite(): number {
         .map((file) => [file, readFileSync(join(workflowsDir, file), 'utf8')] as const),
     );
     const releaseText = texts['release.yml'] ?? '';
-    const others = Object.fromEntries(Object.entries(texts).filter(([file]) => file !== 'release.yml'));
     const once = (text: string, from: string, to: string): string | null => (text.includes(from) ? text.replace(from, to) : null);
     const runPlants = (
       standing: string[],
@@ -84815,7 +84922,7 @@ function runCurrencySuite(): number {
       // list with no row, and a copy of the first row filed under a code neither
       // entry prints.
       const PLANTED_CODE = `${MODEL_SIDE_CODES[0]}_PLANTED_BY_CUR118`;
-      const firstRow = guide118.split('\n').find((line, k) => rows118.length > 0 && k + 1 === rows118[0].line) ?? '';
+      const firstRow = guide118.split('\n').find((_line, k) => rows118.length > 0 && k + 1 === rows118[0].line) ?? '';
       const PLANTED_ROW = `${rows118[0]?.code ?? 'A00'}_ROW_PLANTED_BY_CUR118`;
       const plants118: Array<{ what: string; name: string; faults: string[] | null }> = [
         { what: 'a code added to the model side with no row', name: PLANTED_CODE, faults: faults118(guide118, [entries118[0], ['cli_core.ts build', [...entries118[1][1], PLANTED_CODE]]]) },
@@ -86650,7 +86757,7 @@ function runCurrencySuite(): number {
     const refusalUnder = (profile: ValidateProfile, mutate: (text: string) => string): string | null =>
       gateProbeAtlas(dirs, STATIC_MOTION, mutate, profile, ATLAS_EDIT_TWIN).failures.find((f) => f.assertion === A06)?.detail ?? null;
     const uniformSaid = refusalUnder('spine', doubleFirstAtlasPageSize);
-    const stretchedSaid = refusalUnder('spine', stretchFirstAtlasPageSize);
+    refusalUnder('spine', stretchFirstAtlasPageSize);
 
     // --- CUR57: the sentences the guide quotes are the sentences it prints ----
     {
@@ -96711,70 +96818,199 @@ function runPoseOracleSuite(): number {
 
 // Its own statement, so the suite lands as one hunk (the convention the
 // slider-reader suite states at its imports).
-import { activeBones, CORE_CONSTRAINT_KINDS, CORE_DUMPER, CoreInputError, foldBlend, foldInheritMode, gridRound, NOT_ADMITTED, poseSetup, readBlend, readColour, readModel, shownAttachment, viewColours, type CompiledDocument, type CoreStated, type CoreBlendMode, type CorePlant, type SetupEvaluator, type ShownResolution } from './src/core/index.ts';
-import { compiledDeformedWorldVertices, compiledWeightedOf, compiledWorldVertices, compileWeightedVertices, deformedWorldVertices, EXACT_COORDS, regionCorners, worldVertices, type CompiledWeightedVertices, type MeshArrays, type VertexPoser, type WeightedVertices as CoreWeightedVertices } from './src/core/vertices.ts';
+import {
+  activeBones,
+  CORE_CONSTRAINT_KINDS,
+  CORE_DUMPER,
+  CoreInputError,
+  foldBlend,
+  foldInheritMode,
+  gridRound,
+  NOT_ADMITTED,
+  poseSetup,
+  readBlend,
+  readColour,
+  readModel,
+  shownAttachment,
+  viewColours,
+  type CompiledDocument,
+  type CoreStated,
+  type CoreBlendMode,
+  type CorePlant,
+  type SetupEvaluator,
+  type ShownResolution,
+  underSkin,
+  type CoreSlotRow,
+  CORE_INHERIT_MODES as CORE_INHERIT_MODES_ALL,
+  underNoSkin,
+  underSkin as dmUnderSkin,
+} from './src/core/index.ts';
+import {
+  compiledDeformedWorldVertices,
+  compiledWeightedOf,
+  compiledWorldVertices,
+  compileWeightedVertices,
+  deformedWorldVertices,
+  EXACT_COORDS,
+  regionCorners,
+  worldVertices,
+  type CompiledWeightedVertices,
+  type MeshArrays,
+  type VertexPoser,
+  type WeightedVertices as CoreWeightedVertices,
+  type RegionPoser,
+} from './src/core/vertices.ts';
 import { clipShapeOf, clipThrough, clipTriangles, convexPieces, signedArea2, type ClipReading, type ClipShape, type TriangleClipper } from './src/core/clipping.ts';
-import { asOracleDocument, blockOf, coreDump, ORACLE_BLOCKS, OracleInputError, sampleTime as oracleSampleTime, type OracleDocument, type SlotRow } from './tools/pose_oracle.ts';
-import { runRecipe } from './tools/emit_hashes.ts';
-import { CORE_RAW_WALK, corePoser, firstPageDifference, type CorePoserPlants, type CoreRawWalk, type PieceArrays } from './src/render_core.ts';
-import type { FramingSets, MakeCorePoser } from './src/render_shared.ts';
-import { animationCensusOf, animationReachLines, attachmentReachLines, buildRecipes, CLIPPED_CENSUS_FIELDS, clippedReachLines, GATE_BLOCKS, REMAINDER_CENSUS_BLOCKS, timelineKindLines, type GateBlock, censusOf, CONSTRAINT_CENSUS_FIELDS, constraintCensusOf, constraintKindLines, constraintReachLines, GATE_OPTIONS, gateBuild, gateBuilt, gateVerdict, PATH_CENSUS_FIELDS, pathCensusOf, pathReachLines, reachLines, slotCensusOf, slotReachLines, STEPPED_CENSUS_FIELDS, STEPPED_OPTIONS, steppedCensusOf, steppedReachLines, type AnimationCensusField, type BuiltRow, type ConstraintCensusField, type PathCensusField, type SteppedCensusField } from './tools/core_gate.ts';
-import { BEZIER_SIXTH, bezierPolyline, BONE_TIMELINE_KINDS, channelAt, keyIndexAt, posedBoneRows, sampleTime, SLOT_TIMELINE_KINDS, type ChannelEvaluator, type SamplePhase, type TimelinePlant } from './src/core/animation.ts';
+import {
+  CORE_RAW_WALK,
+  corePoser,
+  firstPageDifference,
+  type CorePoserPlants,
+  type CoreRawWalk,
+  type PieceArrays,
+  noSkinView,
+  PHYSICS_CLOCK_LEAD,
+  physicsClockStep,
+} from './src/render_core.ts';
+import {
+  type FramingSets,
+  type MakeCorePoser,
+  prerollStart,
+  prerollTimes,
+  TRANSPARENT_BACKGROUND,
+  frameSetDir,
+  FrameSetDirError,
+  frameSetDirs,
+  frameSetSuffix,
+  pathSegment,
+  SEGMENT_MAX,
+  SETUP_POSE_DIR,
+  loadCandidate,
+} from './src/render_shared.ts';
+import {
+  animationCensusOf,
+  animationReachLines,
+  attachmentReachLines,
+  buildRecipes,
+  CLIPPED_CENSUS_FIELDS,
+  clippedReachLines,
+  GATE_BLOCKS,
+  REMAINDER_CENSUS_BLOCKS,
+  timelineKindLines,
+  type GateBlock,
+  censusOf,
+  CONSTRAINT_CENSUS_FIELDS,
+  constraintCensusOf,
+  constraintKindLines,
+  constraintReachLines,
+  GATE_OPTIONS,
+  gateBuild,
+  gateBuilt,
+  gateVerdict,
+  PATH_CENSUS_FIELDS,
+  pathCensusOf,
+  pathReachLines,
+  reachLines,
+  slotCensusOf,
+  slotReachLines,
+  STEPPED_CENSUS_FIELDS,
+  STEPPED_OPTIONS,
+  steppedCensusOf,
+  steppedReachLines,
+  type AnimationCensusField,
+  type BuiltRow,
+  type ConstraintCensusField,
+  type PathCensusField,
+  type SteppedCensusField,
+  skinReachLines,
+  boundsOfTexts,
+  isTrimmed,
+  UV_CENSUS_FIELDS,
+  uvDrawnOf,
+  uvReachLines,
+  rawCensusLines,
+  inactiveHistoryProbe,
+  walkBuilt,
+  walkProbes as inactiveWalkProbes,
+  SLIDER_PHYSICS_PROBES,
+  sliderPhysicsPair,
+  sliderPhysicsShape,
+  type SliderPhysicsShape,
+  buildSpineSkeleton,
+  noSkinClass,
+  noSkinProbeBuilds,
+  noSkinRun,
+} from './tools/core_gate.ts';
+import {
+  BEZIER_SIXTH,
+  bezierPolyline,
+  BONE_TIMELINE_KINDS,
+  channelAt,
+  keyIndexAt,
+  posedBoneRows,
+  sampleTime,
+  SLOT_TIMELINE_KINDS,
+  type ChannelEvaluator,
+  type SamplePhase,
+  type TimelinePlant,
+  BEZIER_PIECES,
+} from './src/core/animation.ts';
 // The core entry's Bézier evaluation (issue #1417), its own statement so CA12 lands as one hunk.
-import { bezierPolyline as entryBezierPolyline, BEZIER_PIECES as ENTRY_BEZIER_PIECES, f32 as entryF32 } from './src/core/entry.ts';
-import { BEZIER_PIECES } from './src/core/animation.ts';
-import { attachmentStates, DEFORM_CURVE_END, deformAt, deformPercent, heldArray, SEQUENCE_MODES as CORE_SEQUENCE_MODES, sequenceFrameAt, type CoreDeformKey } from './src/core/deform.ts';
+import {
+  attachmentStates,
+  DEFORM_CURVE_END,
+  deformAt,
+  deformPercent,
+  heldArray,
+  SEQUENCE_MODES as CORE_SEQUENCE_MODES,
+  sequenceFrameAt,
+  type CoreDeformKey,
+  blendDeform,
+  setupArray,
+  type DeformBlender,
+} from './src/core/deform.ts';
 import { drawOrderAt } from './src/core/draw_order.ts';
 import { eventsFired, type CoreEventRow } from './src/core/events.ts';
-import { physicsState, stepPhysics, stepSchedule, type CorePhysicsRecord } from './src/core/constraints_physics.ts';
+import { physicsState, stepPhysics, stepSchedule, type CorePhysicsRecord, PHYSICS_DEFAULTS, PHYSICS_PARAMETERS, PHYSICS_TIMELINE_KINDS } from './src/core/constraints_physics.ts';
 import { physicsScaleCases } from './tools/physics_scale_cases.ts';
 import { physicsScopeCases } from './tools/physics_scope_cases.ts';
-import { modeMatrix, worldTransforms, type CoreInheritMode, type CoreWorld, type WorldArithmetic } from './src/core/world.ts';
-import { ADMITTED_CONSTRAINT_KINDS, TRANSFORM_PROPERTIES, type ConstraintPlant, type CoreConstraintRecord, type CoreTransformRecord } from './src/core/constraints.ts';
+import { modeMatrix, worldTransforms, type CoreInheritMode, type CoreWorld, type WorldArithmetic, COLLAPSED_X_AXIS_SQ, type InheritComputation } from './src/core/world.ts';
+import {
+  ADMITTED_CONSTRAINT_KINDS,
+  TRANSFORM_PROPERTIES,
+  type ConstraintPlant,
+  type CoreConstraintRecord,
+  type CoreTransformRecord,
+  historyTaint,
+  type SolverRules,
+} from './src/core/constraints.ts';
 // The per-skin view (issue #932), its own statements so the CN controls land as one hunk.
 import { CORE_ALL_SKINS, lookupSkins } from './src/core/skins.ts';
-import { underSkin } from './src/core/index.ts';
-import { skinReachLines } from './tools/core_gate.ts';
-import { boundsOfTexts } from './tools/core_gate.ts';
 // The page UVs (issue #967), its own statements so the CU controls land as one hunk.
 import { computeUvs, frameRegionName, meshPageUvs, readUvSequences, regionPageUvs, type UvReading } from './src/core/uvs.ts';
-import { atlasRegionLookup } from './src/atlas.ts';
-import { isTrimmed, UV_CENSUS_FIELDS, uvDrawnOf, uvReachLines } from './tools/core_gate.ts';
-import { NO_ATLAS_WHY } from './tools/pose_oracle.ts';
 // The raw entry (issue #966), its own statements so the CR controls land as one hunk.
-import { poseRawAnimation, poseRawAnimationEach, poseRawSetup, type RawDrawn, type RawPose } from './src/core/raw.ts';
-import { ORACLE_RAW_SPEC, ulpDistance } from './tools/pose_oracle.ts';
-import { rawCensusLines } from './tools/core_gate.ts';
+import {
+  poseRawAnimation,
+  poseRawAnimationEach,
+  poseRawSetup,
+  type RawDrawn,
+  type RawPose,
+  loopedTime,
+  type ScanPose,
+  walkIn,
+  type RawReset,
+} from './src/core/raw.ts';
 // Unposed bones and collapsed frames (issue #979), its own statements so the CC13, CC14, CC15 and CO20 controls land as one hunk.
-import { compareUnposed, oracleMain, signedText, unposedOf } from './tools/pose_oracle.ts';
 // Cut 4c-5a of issue #1025: A10's looping walk on both sides (CO25, CO26).
-import { compareWalkDocuments, coreWalkDocument, spineWalkDocument, type WalkComparison } from './tools/pose_oracle.ts';
-import { inactiveHistoryProbe, walkBuilt, walkProbes as inactiveWalkProbes } from './tools/core_gate.ts';
 // Issue #1049: a slider's physics keys under the step (CO31, CO32), its own statement so the controls land as one hunk.
-import { SLIDER_PHYSICS_PROBES, sliderPhysicsPair, sliderPhysicsShape, type SliderPhysicsShape } from './tools/core_gate.ts';
-import { loopedTime } from './src/core/raw.ts';
 import { poseLoopingWalk, poseWalkSetup, scanLoopingWalk, scanWalkSetup, type WalkPlant, type WalkPose } from './src/core/walk.ts';
-import type { ScanPose } from './src/core/raw.ts';
-import { walkIn, type RawReset } from './src/core/raw.ts';
-import type { AdjustableLocals, LocalAdjust, LocalAdjustContext } from './src/core/entry.ts';
 import { openTrack, type PhysicsEnvironment, type TrackOptions } from './src/core/track.ts';
 import { mixPropertyOrder, openTracks, type TracksPlant } from './src/core/tracks.ts';
-import type { CoreSlotRow } from './src/core/index.ts';
-import { noSkinView } from './src/render_core.ts';
-import { modelRead as readModelDocument } from './src/assertions/model/parse.ts';
 import { modelSteppedPoses } from './src/assertions/model/stepped_poses.ts';
 import { a10NoNanAfterStepping, STEP_FRAMES } from './src/assertions/bodies/a10.ts';
-import { historyTaint, type SolverRules } from './src/core/constraints.ts';
-import { COLLAPSED_X_AXIS_SQ, type InheritComputation } from './src/core/world.ts';
-import { CORE_INHERIT_MODES as CORE_INHERIT_MODES_ALL } from './src/core/index.ts';
-import { MixFrom, Skin } from '@esotericsoftware/spine-core';
-import type { RegionPoser } from './src/core/vertices.ts';
 // The routines that said they transcribed a runtime routine (issue #1015), its own statements so the CO21, CO22 and CO23 controls land as one hunk.
 import { curveLengthTable } from './src/core/constraints_path.ts';
-import { sequenceFrameRegion } from './src/compile.ts';
-import { attachmentRegionLookups } from './src/validate.ts';
 import * as SPINE_CORE_EXPORTS from '@esotericsoftware/spine-core';
-import { blendDeform, setupArray, type DeformBlender } from './src/core/deform.ts';
 
 /** The constraint kinds no cut of construct 5 poses yet — what a skipped row names. */
 const LATER_KINDS: readonly string[] = CORE_CONSTRAINT_KINDS.filter((k) => !ADMITTED_CONSTRAINT_KINDS.includes(k));
@@ -97438,14 +97674,10 @@ function runSeededRandomSuite(): number {
 // ---------------------------------------------------------------------------
 
 // Its own statements, so the section lands as one hunk.
-import { rawConstraintTargets, timelineAddCells, unnamedPhysicsReach, unnamedPhysicsTimeline } from './src/validate.ts';
 import { ADDITIVE_MODE, additiveBehaviour, additiveCells, additiveSpelling, type AdditiveCell, type AdditiveMode } from './src/core/additive.ts';
 import { RUNTIME_TIMELINE, type RuntimeTimelineRow } from './src/assertions/model/runtime_timelines.ts';
 import { additiveViews, modelAnimationTimelines } from './src/assertions/model/slider_composition.ts';
 import { modelConstraintTargets } from './src/assertions/model/constraint_targets.ts';
-import { unnamedReach } from './src/assertions/model/constraints.ts';
-import { PHYSICS_DEFAULTS, PHYSICS_PARAMETERS, PHYSICS_TIMELINE_KINDS } from './src/core/constraints_physics.ts';
-import { encodePng } from './tools/plate.ts';
 
 /** The seeded skeleton's one atlas page: a region per attachment, a frame per step of the series. */
 const ADDITIVE_SEED_ATLAS = ['seed.png', 'size: 256, 256', 'filter: Linear, Linear', ...['ra', 'rb', 'mm', 'mw', 'rn', 'rc', 'sq_0', 'sq_1', 'sq_2', 'mm2', 'mk'].flatMap((name, i) => [name, `bounds: ${20 * i}, 0, 20, 20`]), ''].join('\n');
@@ -97657,8 +97889,6 @@ function additiveSeedBuilds(work: string): Array<{ variant: string; data: Return
 // ---------------------------------------------------------------------------
 
 // Its own statements, so the section lands as one hunk.
-import { buildSpineSkeleton, noSkinClass, noSkinProbeBuilds, noSkinRun } from './tools/core_gate.ts';
-import { underNoSkin } from './src/core/index.ts';
 
 /** The seeded no-skin skeletons' one atlas page: ten 20-pixel regions. */
 const NOSKIN_SEED_ATLAS = ['noskin.png', 'size: 200, 20', 'filter: Linear, Linear', ...Array.from({ length: 10 }, (_v, i) => [`r${i}`, `bounds: ${20 * i}, 0, 20, 20`]).flat(), ''].join('\n');
@@ -99561,7 +99791,7 @@ function runCoreSuite(child: CoreUnitChild | null = null): number {
       return out;
     };
     /** The per-influence `world.get(binding.bone)` reading before issue #1580, for `deformedWorldVertices`. */
-    const uncompiledDeformed = (vertices: CoreWeightedVertices, deform: readonly number[], bone: CoreWorld, world: ReadonlyMap<string, CoreWorld>): number[] => {
+    const uncompiledDeformed = (vertices: CoreWeightedVertices, deform: readonly number[], _bone: CoreWorld, world: ReadonlyMap<string, CoreWorld>): number[] => {
       const out: number[] = [];
       let k = 0;
       for (const influences of vertices.bindings) {
@@ -111892,18 +112122,38 @@ function runCoreSuite(child: CoreUnitChild | null = null): number {
 // ---------------------------------------------------------------------------
 
 // Its own statements, so the suite lands as one hunk.
-import { deformPosers, surveyOfBuild, surveyOfModel, type DeformSurvey } from './src/deformmeasure.ts';
 import { commandHelp, COMMANDS, documentStageBeside, entryCommands, gatedOnWriteSentence } from './src/cli/shared.ts';
-import { CORE_COMMAND_RUNS, CORE_ENTRY_RUNS } from './src/cli/core_commands.ts';
+import {
+  CORE_COMMAND_RUNS,
+  CORE_ENTRY_RUNS,
+  physicsLine,
+  PHYSICS_NONE_LINE,
+  physicsSteppedOf,
+  bunFloorRefusal,
+  emptyArgumentRefusal,
+  spawnKeepsEmptyArguments,
+} from './src/cli/core_commands.ts';
 import { MAX_STALLS, STALL_WAIT_CAP_MS, StdoutWriteError, writeWhole, type WriteWholePlants } from './src/cli/write_whole.ts';
 import { roundTripOnlyCodes, SKIP_NO_ROUND_TRIP, validateEmittedText } from './src/assertions/emitted/index.ts';
 import { SPINE_COMMAND_RUNS } from './src/cli/spine_commands.ts';
 import { POSING_RUNTIME_TAIL, SPINE_SIDE_ABSENT, SPINE_SIDE_ROUTE, SURVEY_RUNTIME_TAIL } from './src/spine_side.ts';
 import { modelStructure, type SurveyAnimation, type SurveyDeformTimeline, type SurveyStructure } from './src/deformstructure.ts';
 import { deformReportBlock } from './src/deformreport.ts';
-import { DIAL_BONE_FIELDS, float32Rows, meshWorld, poseJump } from './src/core/hooks.ts';
-import { underSkin as dmUnderSkin } from './src/core/index.ts';
-import { canonicalJson, compareSurveyHashes, deformBlockOf, HOOKS, hookCensus, hookLines, structureCensus, structureLines, surveyComparisonLines, SURVEY_HASHES_SPEC, type Hook, type HookCensus, type SurveyHashesDocument } from './tools/survey_hashes.ts';
+import { float32Rows, meshWorld, poseJump } from './src/core/hooks.ts';
+import {
+  canonicalJson,
+  compareSurveyHashes,
+  deformBlockOf,
+  HOOKS,
+  hookCensus,
+  structureCensus,
+  structureLines,
+  surveyComparisonLines,
+  SURVEY_HASHES_SPEC,
+  type Hook,
+  type HookCensus,
+  type SurveyHashesDocument,
+} from './tools/survey_hashes.ts';
 
 type DmObj = Record<string, unknown>;
 interface DmBinding { bone: string; x: number; y: number; w: number }
@@ -115382,7 +115632,7 @@ function runRenderHashesSuite(): number | null {
     if (build.status !== 0) probes.push(`the series probe did not build: ${build.stderr.trim().split('\n')[0]}`);
     else {
       const core = runCli(['render', '--candidate', series.dirs.outDir, '--geometry', '--out', join(work, 'rc05-core')]);
-      const spine = runCli(['render', '--candidate', series.dirs.outDir, '--geometry', '--out', join(work, 'rc05-spine'), '--poser', 'spine']);
+      runCli(['render', '--candidate', series.dirs.outDir, '--geometry', '--out', join(work, 'rc05-spine'), '--poser', 'spine']);
       const line = poserLine(core.stdout);
       const a = dirDigests(join(work, 'rc05-core'));
       const differ = digestDifferences(a, dirDigests(join(work, 'rc05-spine')));
@@ -124411,8 +124661,7 @@ function runBallotSuite(): number {
  * of it. LS03 is the case that would have caught the defect — two shipped
  * invocations were at rates that do not land, and both read 0 by luck.
  */
-import { PHYSICS_CLOCK_LEAD, physicsClockStep } from './src/render_core.ts';
-import { ENVIRONMENT_SPEC, type EnvironmentChange, type EnvironmentStep } from './src/environment.ts';
+import { ENVIRONMENT_SPEC, type EnvironmentChange, type EnvironmentStep, environmentResponse } from './src/environment.ts';
 
 /**
  * LS05–LS06 (issue #1380): a render's physics clock never ends a frame on a
@@ -126707,7 +126956,6 @@ function runRenderPrerollSuite(): number {
   return bad;
 }
 
-import { prerollStart, prerollTimes } from './src/render_shared.ts';
 
 /** The bones a Spine 4.3 skeleton's physics constraints drive, in declaration order, off its JSON. */
 function physicsBonesOf(skeletonText: string): string[] {
@@ -126720,9 +126968,6 @@ function physicsBonesOf(skeletonText: string): string[] {
 // ---------------------------------------------------------------------------
 // render's physics line (issue #1467)
 // ---------------------------------------------------------------------------
-import { physicsLine, PHYSICS_NONE_LINE, physicsSteppedOf } from './src/cli/core_commands.ts';
-import { bunFloorRefusal, emptyArgumentRefusal, spawnKeepsEmptyArguments } from './src/cli/core_commands.ts';
-import { environmentResponse } from './src/environment.ts';
 
 /**
  * `render` says whether the physics ran (issue #1467): one `physics:` line per
@@ -126974,7 +127219,6 @@ import {
   SheetUsageError,
   trimTransparentFrame,
 } from './src/sheet.ts';
-import { TRANSPARENT_BACKGROUND } from './src/render_shared.ts';
 
 function runSheetSuite(): number {
   console.log('\n── render --sheet: deterministic sprite sheets, shared JSON Hash & manifest (issue #1560) ──');
@@ -134010,7 +134254,7 @@ function runIngestSuite(): number {
     // The plant: `path` written onto the first mesh of the first export that has one.
     let meshPlantSaid = '';
     const meshPlantProbes: string[] = [];
-    const withMesh = sources.find((s, i) => meshReadings[i].meshes > 0);
+    const withMesh = sources.find((_s, i) => meshReadings[i].meshes > 0);
     if (withMesh === undefined) meshPlantProbes.push('no export carries a mesh, so nothing was planted');
     else {
       const planted = JSON.parse(JSON.stringify(withMesh.skeleton)) as Record<string, unknown>;
@@ -134070,7 +134314,7 @@ function runIngestSuite(): number {
     // The plant: the first slot of the first export renamed with U+3000 in it.
     let namePlantSaid = '';
     const namePlantProbes: string[] = [];
-    const withSlots = sources.find((s, i) => nameReadings[i].slots > 0);
+    const withSlots = sources.find((_s, i) => nameReadings[i].slots > 0);
     if (withSlots === undefined) namePlantProbes.push('no export carries a slot, so nothing was planted');
     else {
       const planted = JSON.parse(JSON.stringify(withSlots.skeleton)) as { slots: Array<{ name: string }> };
@@ -134685,7 +134929,6 @@ function runIngestSuite(): number {
       const entry = specEntries(rig).get('default/track/track');
       if (entry !== undefined) delete entry.lengths;
     });
-    const carriedRebuilt = carried.rebuilt === null ? null : (trackOf(carried.rebuilt).lengths as number[]);
     const plantedRebuilt = planted.rebuilt === null ? null : (trackOf(planted.rebuilt).lengths as number[]);
     const carriedProbes = [
       ...(carried.refusal === null ? [] : [`the rebuild was refused: ${carried.refusal}`]),
@@ -141853,7 +142096,6 @@ function sliderCombinationFixture(dir: string) {
 }
 
 // Issue #1039's controls read the rule the emitter keys an object by.
-import { keyedOrder } from './src/compile.ts';
 
 function runVerdictSuppliersSuite(): number {
   console.log("\n── verdict suppliers: each moved assertion's lines over spine-core and over the model with the core (issue #1025) ──");
@@ -144601,8 +144843,20 @@ function runRepackSuite(): number {
 // folds — which mesh triangles turn over against the setup pose (issue #1383)
 // ---------------------------------------------------------------------------
 
-import { DEGENERATE_SHARE, type FoldFrame, type FoldPlant, type FoldRest, FOLDS_FILE, type FoldsFile, foldsOf, type MeshFolds } from './src/folds.ts';
-import { FOLD_COLOUR, InspectError } from './src/inspect.ts';
+import {
+  FOLD_COLOUR,
+  InspectError,
+  AXIS_PIXELS,
+  DENSITY_RAMP,
+  GRID_MIN_PIXELS,
+  INSPECT_COLOURS,
+  inspectCandidate,
+  type InspectLegend,
+  type InspectPlant,
+  type InspectRequest,
+  legendText,
+  WEIGHT_RAMP,
+} from './src/inspect.ts';
 
 /**
  * The fold probe's chosen numbers, world units. Every bone sits at the origin,
@@ -147279,7 +147533,7 @@ import {
   PLATE_COLOURS,
   type PlateLabel,
 } from './src/overlaps.ts';
-import { viewportOfFramesFile } from './src/viewportpin.ts';
+import { viewportOfFramesFile, type OutsidePlant, type OutsideReading, outsideViewport, SIDES, type Side } from './src/viewportpin.ts';
 
 /** The overlap probe's sets and the arm's x at a time; every one is `OVERLAP_PLATE`'s numbers alone. */
 const OVERLAP_PROBE_SETS = {
@@ -148695,9 +148949,6 @@ function runSeamSuite(): number {
 // render-viewport — a box given rather than fitted (issue #1414)
 // ---------------------------------------------------------------------------
 
-import { type OutsidePlant, type OutsideReading, outsideViewport, SIDES, type Side } from './src/viewportpin.ts';
-import { frameSetDir, FrameSetDirError, frameSetDirs, frameSetSuffix, pathSegment, SEGMENT_MAX, SETUP_POSE_DIR } from './src/render_shared.ts';
-import { indexRuns } from './src/folds.ts';
 
 /**
  * The box the outside controls pin the pass-through probe to — chosen, world
@@ -150607,9 +150858,7 @@ function runLegStopSuite(): number {
 // inspect — a picture for an agent to read, and its legend (issue #1357)
 // ---------------------------------------------------------------------------
 
-import { AXIS_PIXELS, DENSITY_RAMP, GRID_MIN_PIXELS, INSPECT_COLOURS, inspectCandidate, type InspectLegend, type InspectPlant, type InspectRequest, legendText, WEIGHT_RAMP } from './src/inspect.ts';
 import { drawText as drawGlyphs } from './tools/font5x7.ts';
-import { loadCandidate } from './src/render_shared.ts';
 
 /**
  * The inspect probe's chosen numbers. Every pixel the controls below expect is
@@ -153625,16 +153874,6 @@ main();
 //
 // The imports are their own statement rather than additions to the block at the
 // top of the file, so this suite lands as one contiguous hunk.
-import {
-  FromRotate,
-  FromScaleX,
-  FromScaleY,
-  FromShearY,
-  FromX,
-  FromY,
-  MathUtils,
-  SliderData,
-} from '@esotericsoftware/spine-core';
 
 /**
  * The six property names the rig spec offers, in `RIG_FROM_PROPERTIES` order.

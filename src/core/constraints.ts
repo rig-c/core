@@ -1501,7 +1501,7 @@ export function frameUpdatedBefore(bones: readonly ModelBone[], active: Readonly
 }
 
 /** The frame an ik over an inactive bone reads (`frameUpdatedBefore`): zeros when the pass has not brought it up to date, null (the current one) otherwise. */
-function inactiveIkFrame(state: SolverState, c: CoreIkRecord, i: number, updated: ReadonlyMap<number, boolean>): CoreWorld | null {
+function inactiveIkFrame(state: SolverState, _c: CoreIkRecord, i: number, updated: ReadonlyMap<number, boolean>): CoreWorld | null {
   if (!state.rules.ikOverInactiveFresh || updated.get(i) !== false) return null;
   return { a: 0, b: 0, c: 0, d: 0, worldX: 0, worldY: 0 };
 }

@@ -9,7 +9,7 @@
  * runtime, and refuses these commands naming what each needs it for.
  */
 import { type BallotCandidateInput, type BallotInput, buildBallot, ledgerLineText, parseLedger, readBallotManifest, resultFilename, TIE, verifyResult, VOTE_RULES } from '../ballot.ts';
-import { boneDistance, boneDistLines, type BoneDistReport } from '../bonedist.ts';
+import { boneDistance, BoneDistError, boneDistLines, type BoneDistReport } from '../bonedist.ts';
 import { IDENTITY_CORRESPONDENCE } from '../correspondence.ts';
 import { checkLines, type CheckReport } from '../check.ts';
 import { compile } from '../compile.ts';
@@ -18,7 +18,6 @@ import { findRung, RUNG_IDS, type RungSkeleton } from '../ladder.ts';
 import { buildPreview, buildPreviewPanes, PLAYER_LINE, type PreviewGate, type PreviewInput, type PreviewPage } from '../preview.ts';
 import { atlasPageNames } from '../render.ts';
 import { atlasPagePath } from '../render_shared.ts';
-import { BoneDistError } from '../bonedist.ts';
 import { assertionCountForProfile, CLI_DEFAULT_PROFILE, reportLines, validate, type ValidateProfile } from '../validate.ts';
 import { failLine } from '../guide.ts';
 import { type CliRefusal, type CommandRun, DEFAULT_BALLOT, PACKAGE_ROOT, DEFAULT_LEDGER, parseJsonNamed, readAnimationFlag, readJsonFile, readPackageMeta, readSkeletonText, readVersion, requireBallotCandidates, resolveBuild, resolveCut, resolveViewable, runCheck, spinePairOf, type BuildGate, runBuild, readProfile, STAGELESS_FRAMING, UsageError, writeJson, modelTextBeside } from './shared.ts';

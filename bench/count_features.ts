@@ -67,10 +67,6 @@ function incr(rec: Record<string, number>, key: string, by = 1) {
 	rec[key] = (rec[key] ?? 0) + by;
 }
 
-function addToSet(set: Set<string>, key: string) {
-	set.add(key);
-}
-
 // Mirrors Utils.enumValue()'s normalization: only the first character is
 // capitalized before matching against the TS enum member name. So the JSON
 // string "noRotationOrReflection" matches Inherit.NoRotationOrReflection, and
@@ -419,9 +415,6 @@ function analyzeSkeletonJson(filePath: string, relPath: string): AnyMap {
 	const tl: Record<string, number> = {};
 	const curveStats = newCurveStats();
 	let animation_color_present = 0;
-	let deform_keys = 0;
-	let drawOrder_keys = 0;
-	let event_keys = 0;
 
 	for (const animName of animNames) {
 		const anim: AnyMap = animations[animName];

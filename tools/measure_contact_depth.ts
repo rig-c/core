@@ -24,7 +24,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { readPlate } from './plate.ts';
-import { BODY_ALPHA, measureContactDepth } from './contact.ts';
+import { measureContactDepth } from './contact.ts';
 
 interface Part {
   slot: string;

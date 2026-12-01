@@ -71,7 +71,6 @@ import {
   SHEET_GAP,
   SHEET_LABEL,
   SHEET_RULE,
-  type SkinRoster,
   throughPoser,
   type Viewport,
   viewportFor,

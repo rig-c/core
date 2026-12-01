@@ -4,7 +4,7 @@ import { attachmentSource } from './render_channels.ts';
 import { corePoser } from './render_core.ts';
 import { readModel, CoreInputError, underSkin, underNoSkin } from './core/index.ts';
 import { driveDial, planDialDrive, sliderRecordOf } from './core/hooks.ts';
-import { parallaxOf, type ParallaxMesh, type ParallaxReading } from './parallax.ts';
+import { parallaxOf, type ParallaxMesh } from './parallax.ts';
 import { renderFrame, TRANSPARENT_BACKGROUND, viewportFor, type Frame, type Posed } from './render_shared.ts';
 import { Plate } from '../tools/plate.ts';
 import { premultipliedDiff } from './extremes.ts';

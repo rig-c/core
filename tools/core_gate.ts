@@ -257,16 +257,14 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { activeBones, CORE_INHERIT_MODES, CoreInputError, foldInheritMode, readBlend, readModel, shownAttachment, shownRow } from '../src/core/index.ts';
+import { activeBones, CORE_CONSTRAINT_KINDS, CORE_INHERIT_MODES, CoreInputError, foldInheritMode, readBlend, readModel, shownAttachment, shownRow, type CompiledDocument, type CorePlant } from '../src/core/index.ts';
 import { BONE_TIMELINE_KINDS, sampleTime, SLOT_TIMELINE_KINDS, type TimelinePlant } from '../src/core/animation.ts';
 import { ADMITTED_CONSTRAINT_KINDS, TRANSFORM_PROPERTIES, type CoreConstraintRecord } from '../src/core/constraints.ts';
 import { slotBonePlan, type CorePathRecord } from '../src/core/constraints_path.ts';
 import { EVERY_GLOBAL_PHYSICS, PHYSICS_DEFAULTS, stepSchedule, type CorePhysicsRecord } from '../src/core/constraints_physics.ts';
-import { CORE_CONSTRAINT_KINDS, type CompiledDocument } from '../src/core/index.ts';
 import { MODEL_DOCUMENT_FILE, modelDocument } from '../src/model.ts';
 import { compile, editorAnimationOrder, headerBoxNumber } from '../src/compile.ts';
 import { setupBounds } from '../src/core/raw.ts';
-import type { CorePlant } from '../src/core/index.ts';
 import { ingest } from '../src/ingest.ts';
 import { CORE_DEFAULT_SKIN } from '../src/core/skins.ts';
 import { encodePng } from './plate.ts';
@@ -295,11 +293,13 @@ import {
   type WalkComparison,
   compareUnposed,
   ORACLE_NO_SKIN,
+  runtimeDump,
+  RUNTIME_NO_EVENTS_WHY,
+  type RuntimeDump,
   type SkinViewOf,
   spineSetupBounds,
 } from './pose_oracle.ts';
 import type { WalkPlant } from '../src/core/walk.ts';
-import { runtimeDump, RUNTIME_NO_EVENTS_WHY, type RuntimeDump } from './pose_oracle.ts';
 import { missingText, RuntimeRefusal, RUNTIME_STAGE, type RuntimeMissing, type RuntimePlant } from '../src/runtime/index.ts';
 
 /** The options both dumps are taken under: the oracle's defaults. */

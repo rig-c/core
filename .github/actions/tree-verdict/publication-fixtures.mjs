@@ -79,7 +79,7 @@ function wiredReleaseText(original, release, publishing, relay, proof, reader, p
   const stepHeader = target.indexOf('    steps:\n', target.indexOf('\n  release:\n'));
   const outputs = Bun.YAML.stringify({ outputs: release.outputs }, null, 2).trimEnd().split('\n').map(line => '    ' + line).join('\n') + '\n';
   target = target.slice(0, stepHeader) + outputs + target.slice(stepHeader);
-  const { steps, ...jobHeader } = publishing;
+  const { steps: _steps, ...jobHeader } = publishing;
   const header = Bun.YAML.stringify({ publish: jobHeader }, null, 2).trimEnd().split('\n').map(line => '  ' + line).join('\n');
   return target + header + '\n    steps:\n' + moved + original.slice(end);
 }

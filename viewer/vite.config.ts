@@ -19,8 +19,7 @@
 import path from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import { isServedRepoPath, REPO_MOUNT, scanInventory } from './inventory.ts';
 
 const viewerDir = path.dirname(fileURLToPath(import.meta.url));

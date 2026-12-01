@@ -71,7 +71,7 @@ export function seamContactControls(): { name: string; faults: string[]; detail:
   check('SE49_MULTI_FRAGMENT_CONTACT_IS_EXPLICITLY_UNAVAILABLE', [['fragments', fragmented, 'unavailable']]);
   // Project ONLY the new field away; every old field (including exposures,
   // owners, coverage, sparse summaries, status, opens/maxPx) must stay exact.
-  const legacy = ({ jointContact, ...old }: SeamPairReading): string => JSON.stringify(old);
+  const legacy = ({ jointContact: _jointContact, ...old }: SeamPairReading): string => JSON.stringify(old);
   const invariant: string[] = [];
   for (const removed of [false, true]) {
     const natural = contactReading(removed);

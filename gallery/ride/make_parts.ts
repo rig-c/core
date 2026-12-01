@@ -17,8 +17,7 @@
  * finish if they have drifted apart. A drift is otherwise invisible: the gate
  * has no opinion about where a rail was painted.
  */
-import { mkdirSync } from 'node:fs';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {

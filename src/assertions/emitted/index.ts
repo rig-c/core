@@ -24,9 +24,8 @@
  * Links nothing from the runtime.
  */
 import { ASSERTION_KIND, resolveProfile, type AssertionProfile } from '../kinds.ts';
-import { verdictHarness, type VerdictLists } from '../harness.ts';
+import { verdictHarness, type VerdictLists, type Verdicts } from '../harness.ts';
 import { MOVED_ASSERTIONS } from '../model/index.ts';
-import type { Verdicts } from '../harness.ts';
 import { isObj, type Json } from '../values.ts';
 import { a01NoLegacyToplevelConstraintArrays } from '../bodies/a01.ts';
 import { a02NoBoneTransformKey } from '../bodies/a02.ts';

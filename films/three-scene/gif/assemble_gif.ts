@@ -31,7 +31,7 @@ import { mkdirSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { $ } from 'bun';
 import {
-  GIF_W, GIF_H, BAND_H, STAGE_H, PANE_W, COL_X, COL_W, TEXT_X, TEXT_W,
+  GIF_W, GIF_H, STAGE_H, PANE_W, COL_X, COL_W, TEXT_X, TEXT_W,
   WIN_Y0, WIN_Y1, WIN_CX, YAW_AXIS_X,
   TEAL, HEAD, BODY, LABEL, CMD, DIM, PANEL, PANEL_EDGE,
 } from './layout';

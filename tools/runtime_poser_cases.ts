@@ -164,7 +164,6 @@ export function populationProbe(rnd: () => number): string {
     return false;
   };
   const names = bones.slice(1).map((b) => b.name as string);
-  const modeOf = (n: string): string => (bones.find((b) => b.name === n)?.inheritMode as string | undefined) ?? 'normal';
   const constraints: Obj[] = [];
   const count = 1 + Math.floor(rnd() * 4);
   for (let k = 0; k < count; k++) {

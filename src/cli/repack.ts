@@ -47,7 +47,7 @@
  * second copy of every texel beside the pages would be two records of one
  * thing that can disagree.
  */
-import { parseAtlasText } from '../atlas.ts';
+import { DEFAULT_PADDING, DEFAULT_PAGE_SIZE, parseAtlasText } from '../atlas.ts';
 import { relativeImagesPath } from '../compile.ts';
 import { CompileError } from '../errors.ts';
 import { findingLine, ingest, IngestError, type IngestFinding, type IngestOptions, IngestSpecRefused, type IngestStage } from '../ingest.ts';
@@ -73,7 +73,6 @@ import {
   UsageError,
   writeBuildReport,
 } from './shared.ts';
-import { DEFAULT_PADDING, DEFAULT_PAGE_SIZE } from '../atlas.ts';
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';

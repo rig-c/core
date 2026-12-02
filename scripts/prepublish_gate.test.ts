@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ROOT } from '../selftest/support/root.ts';
 import { MERGED_TALLY_SPEC, runPrepublish, selftestSourceDigest, tallyDecision } from './prepublish_gate.ts';
 import { selftestPopulationFaults, selftestSourcePaths } from './selftest_population.ts';
 
@@ -106,6 +107,53 @@ test('population rejects an imported suite missing its actual registration name'
     expect(selftestPopulationFaults(root, ['inline', 'extracted'])).toEqual([]);
     expect(selftestPopulationFaults(root, ['extracted', 'extracted'])).toEqual([
       'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 2',
+    ]);
+  });
+});
+
+test('population rejects all seven module-relative path forms in extracted selftests', () => {
+  expect(ROOT).toBe(dirname(import.meta.dir));
+  withPopulation((root, write) => {
+    const suite = 'selftest/suites/relocated.ts';
+    const otherRoot = 'selftest/support/nested/root.ts';
+    const safeLines = [
+      '// import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename',
+      'void "import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename";',
+      '/* import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename */',
+      'void `import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename`;',
+      'void import.meta.main;',
+      'void { __dirname: true }.__dirname;',
+    ];
+    write('selftest.ts', [
+      `import "./${suite}";`,
+      `import "./${otherRoot}";`,
+      'import "./selftest/helpers/allowed.ts";',
+      'import "./selftest_legacy.ts";',
+      'export { ROOT } from "./selftest/support/root.ts";',
+      'void import.meta.dir;',
+    ].join('\n'));
+    write('selftest_legacy.ts', 'void import.meta.dir;');
+    write('selftest/helpers/allowed.ts', 'void import.meta.dir;');
+    write('selftest/support/root.ts', 'export const ROOT = import.meta.dir;');
+    write(otherRoot, 'export {};');
+    write(suite, safeLines.join('\n'));
+    expect(selftestPopulationFaults(root, ['relocated'])).toEqual([]);
+
+    const plants = [
+      ['void import /* trivia */ . meta . dir;', 'import.meta.dir'],
+      ['void (import.meta).dirname;', 'import.meta.dirname'],
+      ['void import.meta.path;', 'import.meta.path'],
+      ['void import.meta.url;', 'import.meta.url'],
+      ['void import.meta.filename;', 'import.meta.filename'],
+      ['void { __dirname };', '__dirname'],
+      ['void `path: ${__filename}`;', '__filename'],
+    ];
+    write(otherRoot, 'void import.meta.dir;');
+    write(suite, [...safeLines, ...plants.map(([source]) => source)].join('\n'));
+    const useRoot = 'use ROOT from selftest/support/root.ts';
+    expect(selftestPopulationFaults(root, ['relocated'])).toEqual([
+      ...plants.map(([, spelling], i) => `SELFTEST_MODULE_PATH: ${suite}:${safeLines.length + i + 1} uses ${spelling}; ${useRoot}`),
+      `SELFTEST_MODULE_PATH: ${otherRoot}:1 uses import.meta.dir; ${useRoot}`,
     ]);
   });
 });

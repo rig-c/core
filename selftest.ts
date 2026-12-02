@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import './selftest/support/root.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';

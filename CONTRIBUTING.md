@@ -232,12 +232,11 @@ the tarball runs* is the argument.
 
 ## What a change has to clear
 
-- **No `any`, no `as any`, in `src/` or `cli.ts`.** `selftest.ts` is the one
-  exception and it is scoped: its mutants forge malformed skeleton JSON on
-  purpose, so the rule is switched off around the mutant tables and back on after.
-  The `eslint-disable` comments have to actually bracket every `any` in the file.
+- **No `any`, no `as any`, in `src/` or `cli.ts`.** Selftest mutants that
+  forge malformed skeleton JSON have a scoped exception. Switch the rule off
+  around the mutant tables and back on after in the file that declares them.
 - **A new assertion needs a mutant.** A gate nobody has seen fail is not a gate,
-  so every assertion needs a case in `selftest.ts` that makes it fire, and every
+  so every assertion needs a selftest case that makes it fire, and every
   suite needs a positive control. An assertion whose data is absent must report
   **SKIP** — never a pass. Folding vacuous checks into the pass count is how a
   gate comes to look kept while checking nothing.
@@ -290,8 +289,11 @@ when a release pull request is prepared, so write it for the person reading
 `CHANGELOG.md` six months from now. See [RELEASING.md](RELEASING.md).
 
 ⚠️ **A control that leaves has to be named by the change that removes it.** The
-`removals` job in the `squash-text` workflow reads the control names on your branch against the ones its
-merge base carried, and every name that went has to be declared. What counts as
+`removals` job in the `squash-text` workflow reads the control names on your
+branch and its merge base. On each revision it scans `cli.ts`, `src/**/*.ts`,
+the `selftest.ts` runner, its `selftest_*.ts` siblings, and the TypeScript
+sources under `selftest/`. A merge base from before the split has no
+`selftest/` sources. Every name that went has to be declared. What counts as
 a declaration is derived per run rather than listed: the code's **first
 segment** where that segment names one control in the base, and the **whole
 name** where it names several — the job prints which, and prints the name it

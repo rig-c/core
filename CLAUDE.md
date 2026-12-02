@@ -98,18 +98,18 @@ sincere about it. rigc exists to convert that silence into a named failure.
   second, independent compile byte for byte. Anything non-deterministic —
   iteration over an unordered set, a timestamp, a locale-sensitive format, floating
   noise — breaks it, and that is the point.
-- **A gate nobody has seen fail is not a gate.** Every assertion needs a mutant in
-  `selftest.ts` that makes it fire, and every suite needs a positive control. An
+- **A gate nobody has seen fail is not a gate.** Every assertion needs a selftest
+  mutant that makes it fire, and every suite needs a positive control. An
   assertion whose data is absent reports **SKIP**, never a pass — folding vacuous
   checks into the pass count is how a gate comes to look kept while checking
   nothing.
-- **No `any`, no `as any`, in `src/` or `cli.ts`.** `selftest.ts` is the one
-  exception and it is scoped: the mutants deliberately forge malformed skeleton
-  JSON, so they turn the rule off around the mutant tables and back on after.
+- **No `any`, no `as any`, in `src/` or `cli.ts`.** Selftest mutants that
+  deliberately forge malformed skeleton JSON have a scoped exception. They
+  turn the rule off around the mutant tables and back on after.
   Since 2026-08-22 `bun run lint` enforces `@typescript-eslint/no-explicit-any`
   (alongside unused-variable and duplicate-import rules) rather than a reader,
-  which is also what makes the scope of that exemption checkable — the file's
-  `eslint-disable` comments now have to actually bracket every `any` in it.
+  which is also what makes the scope of that exemption checkable. Each file's
+  `eslint-disable` comments have to bracket the uses they exempt.
 - **rigc compiles an object. The scene belongs to the consumer.** What the rig
   can *do* is ours — its angles, its jiggle, its expression axes, the sockets
   something attaches to, and the guarantee that its animations meet cleanly at
@@ -356,6 +356,12 @@ Anything touching an input format, an error message or an assertion also changes
 
 `bun run selftest` is **self-contained**. It needs no arguments, no art and no
 private repository — a fresh clone can run it, and CI does.
+
+`selftest.ts` is the entry point and owns suite registration order and the
+summary. Extracted suites live in `selftest/suites/<only-name>.ts`, shared
+helpers and state in `selftest/support/`, and existing `selftest_*.ts` suites
+stay beside the entry point. TypeScript explicitly includes all these sources.
+ESLint uses its repository-wide TypeScript glob.
 
 ⛔ **The editor round trip (`tools/editor_roundtrip.ts`) is not, and must not
 become, a selftest control.** CI has no editor; a control that needed one would

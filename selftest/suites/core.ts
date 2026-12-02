@@ -61,7 +61,7 @@ import { ingest } from '../../src/ingest.ts';
 import { UNSTATED_REFERENCE_SCALE } from '../../src/emit_spine.ts';
 import { MODEL_DOCUMENT_FILE, modelDocument, type ModelSlot, type ModelVertices } from '../../src/model.ts';
 import { computeWorldTransforms, toBoneLocal, type BoneTransform } from '../../src/transform.ts';
-import type { CompileResult } from './src/types.ts';
+import type { CompileResult } from '../../src/types.ts';
 import { triangleAreas } from '../../src/areaband.ts';
 import { parseAtlasText, atlasRegionLookup } from '../../src/atlas.ts';
 import { posableFromText } from '../../src/render.ts';

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { probeDetail, reportCase } from './selftest/support/report.ts';
+import { codeOnly } from './selftest/support/code-only.ts';
 import { raisedBy } from './selftest/support/plant-faults.ts';
 import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
 import { refusal, type ProbeDirs } from './selftest/support/probe-refusal.ts';
@@ -117678,11 +117679,6 @@ function bonesAsFileText(bones: SpineBone[]): string {
  */
 function gateTextsOf(result: CompileResult): { skeletonText: string; atlasText: string; modelText: string } {
   return { skeletonText: result.skeletonText, atlasText: result.atlasText, modelText: modelDocument(result.model, result.skeletonText, result.atlasText) };
-}
-
-/** `src/compile.ts` with its comments blanked, so a scan reads code only. */
-function codeOnly(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ');
 }
 
 /** The source rules `MB06` holds `compile.ts` to; each entry is a problem found. */

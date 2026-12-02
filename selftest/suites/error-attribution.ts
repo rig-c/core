@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compile, CompileError } from '../../src/compile.ts';
 import type { SpineSkeletonJson } from '../../src/types.ts';
-import { writeProbeRig } from '../../selftest.ts';
+import { writeProbeRig } from '../support/probe-rig.ts';
 import { refusal } from '../support/probe-refusal.ts';
 import { reportCase } from '../support/report.ts';
 

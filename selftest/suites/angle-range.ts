@@ -14,7 +14,7 @@ import { type BoneSnapshot, PROTOCOL_FPS, posableFromText, sampleAnimation, spin
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
 import { SPINE_PI_RELATIVE } from '../support/spine-pi-tolerance.ts';
-import { writeProbeRig } from '../../selftest.ts';
+import { writeProbeRig } from '../support/probe-rig.ts';
 
 // ---------------------------------------------------------------------------
 // angle-range — how far one bone turns against another (issue #1414)

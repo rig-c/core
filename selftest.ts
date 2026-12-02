@@ -6,6 +6,12 @@ import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
 import { refusal, type ProbeDirs } from './selftest/support/probe-refusal.ts';
 import { runCli } from './selftest/support/run-cli.ts';
 import { ROOT } from './selftest/support/root.ts';
+import { SYSTEM_TEMP, configureHarnessTemp, harnessTemp } from './selftest/support/harness-temp.ts';
+import { STALE_ROOT_AGE_HOURS, STALE_ROOT_NAME, sweepStaleRoots } from './selftest/support/stale-roots.ts';
+import { writeOverlayProbePng, writeProbeRig } from './selftest/support/probe-rig.ts';
+import { STATIC_MOTION, staticMotionIn } from './selftest/support/static-motion.ts';
+import { gateBase, runHashes, withoutAddedModelDocument, withoutAtlasRects, withoutPages, withoutStated } from './selftest/support/emit-hash-helpers.ts';
+import { ANIMATIONS_PROBE_IDLE, EVERY_GROUP_ANIMATION, writeModelRecordsProbe } from './selftest/support/model-fixtures.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -22,7 +28,6 @@ import { runAngleRangeSuite } from './selftest/suites/angle-range.ts';
 import { runRenderNamingSuite } from './selftest/suites/render-naming.ts';
 import { runModelBonesSuite } from './selftest/suites/model-bones.ts';
 import { overlapsFileOf, overlapsOf, overlapsText } from './src/overlaps.ts';
-export { harnessTemp, writeProbeRig, staticMotionIn, STATIC_MOTION, gateBase, runHashes, withoutAddedModelDocument };
 import { runParallaxSuite } from './selftest_parallax.ts';
 import * as poseSearch from './src/pose.ts';
 import { runExtremesSuite } from './selftest_extremes.ts';
@@ -294,7 +299,6 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1557,128 +1561,7 @@ delete process.env.RIGC_KEEP_TEMP;
   }
 }
 
-/** The system temp directory as this process found it — where the run root is made, and what `TY39` counts. */
-const SYSTEM_TEMP = tmpdir();
-let harnessTempRoot: string | null = null;
-
-/**
- * The name a run root has and nothing else directly under `tmpdir()` has
- * (issue #1156): `rigc-selftest-` and the six characters `mkdtemp` appends.
- * Exactly that shape rather than the prefix and anything after it, because a
- * `rigc-selftest-units-XXXXXX` directly under `tmpdir()` is not a directory
- * this harness makes there any more, and a sweep is only ever entitled to the
- * one name it makes — and to the name a sweep gives a root it has claimed
- * (`.swept-<pid>`, see `sweepStaleRoots`), so a sweeper killed halfway through
- * a removal leaves something the next sweep still finds.
- */
-const STALE_ROOT_NAME = /^rigc-selftest-[A-Za-z0-9]{6}(?:\.swept-\d+)?$/;
-
-/**
- * How long a run root must have gone untouched before a later run removes it
- * (issue #1156). A root's modification time moves when an entry directly
- * inside it is made or removed, so the age counts from the run's last direct
- * child, never from its start, and the gap it must outlast is the longest a
- * live run goes without making or removing one — at most the run itself, the
- * longest of which measured on one machine is 1,378 s (#1122). Read on a
- * `--only render-hashes,packer,core --jobs 2` run of 563 s at load 6 to 8, the
- * longest stretch any root went unmoved was 96 s (the parent's; a `--unit`
- * child's root that is never touched after it is made lived at most 39 s). 24 h
- * is the longest run 62 times over, which also covers a loaded machine and one
- * that slept through part of a run; a longer age costs one directory entry
- * per killed run for the extra time, a shorter one risks a live run's root.
- */
-const STALE_ROOT_AGE_HOURS = 24;
-
-/** What one sweep did: the roots it removed and the bytes of the files they held, and each it found stale and could not remove, with the reason. */
-interface StaleSweep {
-  removed: string[];
-  bytes: number;
-  failed: string[];
-}
-
-/**
- * The bytes of the files under `path`, read with `lstat` so a link is counted
- * as itself and never followed; an entry gone before it is read counts 0.
- * Walked before a stale root is removed because it is cheap beside the
- * removal: over a root a killed `--only path-slider` run left (985 entries),
- * 26 ms against the removal's 86 ms (medians of 9, issue #1156).
- */
-function treeBytes(path: string): number {
-  let stat: ReturnType<typeof lstatSync>;
-  try {
-    stat = lstatSync(path);
-  } catch {
-    return 0;
-  }
-  if (!stat.isDirectory()) return stat.size;
-  let entries: string[] = [];
-  try {
-    entries = readdirSync(path);
-  } catch {
-    return 0;
-  }
-  let bytes = 0;
-  for (const entry of entries) bytes += treeBytes(join(path, entry));
-  return bytes;
-}
-
-/**
- * Remove every directory directly in `dir` whose name `name` matches and whose
- * modification time is more than `ageMs` before `now` (issue #1156) — the roots
- * runs killed by a signal left. Pure of the clock: `now` and `ageMs` are
- * handed in, so `TY44` plants a sweep that ignores the age or widens the name
- * by calling this with another value rather than by editing it.
- *
- * Only real directories: an entry is read with `lstat`, so a symlink of a
- * root's name is neither followed nor removed — the harness makes directories
- * there and never links, so a link is something else's, and following it
- * would delete what it points to.
- *
- * Losing a race is not an error, and is made impossible to mistake for one: a
- * stale root is first CLAIMED by renaming it to `<name>.swept-<pid>`, which
- * succeeds for exactly one of n sweepers, and only the claimant walks and
- * removes it; a sweeper whose rename finds the root gone (`ENOENT`) skips it.
- * Measured without the claim, four sweepers over forty stale roots each
- * removed ten and three of them reported six roots "still present after
- * removal" — `rmSync` returned while another process was mid-way through the
- * same tree. A root still present after its claimant's removal is reported
- * with the error, never thrown: a sweep that cannot clean up after another run
- * has no reason to stop this one.
- */
-function sweepStaleRoots(dir: string, now: number, ageMs: number, name: RegExp = STALE_ROOT_NAME): StaleSweep {
-  const swept: StaleSweep = { removed: [], bytes: 0, failed: [] };
-  for (const entry of readdirSync(dir).sort()) {
-    if (!name.test(entry)) continue;
-    const path = join(dir, entry);
-    let stat: ReturnType<typeof lstatSync>;
-    try {
-      stat = lstatSync(path);
-    } catch {
-      continue;
-    }
-    if (!stat.isDirectory() || now - stat.mtimeMs <= ageMs) continue;
-    const claimed = join(dir, `${entry.replace(/\.swept-\d+$/, '')}.swept-${process.pid}`);
-    try {
-      renameSync(path, claimed);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') swept.failed.push(`${path}: ${(err as Error).message}`);
-      continue;
-    }
-    const bytes = treeBytes(claimed);
-    let error = '';
-    try {
-      rmSync(claimed, { recursive: true, force: true });
-    } catch (err) {
-      error = (err as Error).message;
-    }
-    if (existsSync(claimed)) swept.failed.push(`${claimed}: ${error || 'still present after removal'}`);
-    else {
-      swept.removed.push(entry);
-      swept.bytes += bytes;
-    }
-  }
-  return swept;
-}
+configureHarnessTemp(KEEP_TEMP, tmpdir());
 
 // Issue #1156: the one sweeper per run is a process that is not a `--unit`
 // child — a unit is a share of its parent's run, and the parent has swept.
@@ -1694,41 +1577,6 @@ if (UNIT === null) {
     );
   }
   for (const failure of swept.failed) console.error(`selftest: could not remove a stale rigc-selftest- root, ${failure}`);
-}
-
-/**
- * The one directory this process makes under `tmpdir()` (issue #1137):
- * `rigc-selftest-XXXXXX`, made on first use, and every temp directory the
- * harness makes is made inside it under its own prefix — so a path still
- * spells `rigc-static-XXXXXX` where a control reads it, and a site cannot leak
- * by forgetting its `rmSync`. Removed once, when the process exits, on every
- * way it exits: a return from `main`, every `process.exit` (the floor's 2, a
- * partial run's 2, a red run's 1, a refused flag after the root exists) and
- * an uncaught throw. `--keep-temp` keeps it and names it on stderr instead, so
- * stdout is the same text either way.
- *
- * ⚠️ A run killed by a signal leaves its root: one directory, where it used to
- * leave every site's. Catching the signal to remove it was measured and
- * rejected — `main` is synchronous, so a JavaScript handler runs only after it
- * returns: a `--only path-slider` run sent SIGTERM mid-suite went on to the
- * end of its suite and exited 2, where without the handler it stopped
- * at once (143).
- *
- * ⚠️ Only this process's own directories live here. A child it starts — a
- * tool, the CLI, another selftest — makes its directories where its own
- * `tmpdir()` says, which this process does not redirect: a child that leaks is
- * a fault of that command, and `TY39`'s count of a child run is how it shows.
- */
-function harnessTemp(): string {
-  if (harnessTempRoot === null) {
-    const root = mkdtempSync(join(SYSTEM_TEMP, 'rigc-selftest-'));
-    harnessTempRoot = root;
-    process.on('exit', () => {
-      if (KEEP_TEMP) console.error(`selftest: --keep-temp kept this process's temp root: ${root}`);
-      else rmSync(root, { recursive: true, force: true });
-    });
-  }
-  return harnessTempRoot;
 }
 
 /** The `rigc-*` entries directly inside `dir`, by prefix — the name less the six characters `mkdtemp` appends (issue #1137, `TY39`). */
@@ -2126,13 +1974,6 @@ function buildRootIn(artDir: string, prefix: string): string {
  */
 function buildRootFor(home: string | undefined, prefix: string): string {
   return home === undefined ? mkdtempSync(join(harnessTemp(), prefix)) : buildRootIn(home, prefix);
-}
-
-/** The static probe's motion spec (`STATIC_MOTION`) written beside a probe's rig, and its path — what `gateProbe` writes. */
-function staticMotionIn(dir: string): string {
-  const motionPath = join(dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(STATIC_MOTION, null, 2)}\n`);
-  return motionPath;
 }
 
 /** The four fields a setup stage is, as the editor and `compile` write them. */
@@ -17132,29 +16973,6 @@ function writeProbePng(path: string, width: number, height: number, colour: RGBA
 }
 
 /**
- * `writeProbePng` with its top-left texel clear: the art of a part that is drawn
- * OVER something. An overlay that is opaque in every texel paints a solid
- * rectangle, which is exactly what `A19` refuses — and since issue #777 it
- * refuses it on the loose route too, where the file's colour type alone used to
- * pass it. One texel is the smallest statement that the part can draw a
- * transparent pixel, and the corner is the one no probe here samples.
- */
-function writeOverlayProbePng(path: string, width: number, height: number, colour: RGBA): void {
-  const plate = new Plate(width, height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) plate.set(x, y, colour);
-  plate.set(0, 0, [colour[0], colour[1], colour[2], 0]);
-  plate.writePng(path);
-}
-
-/**
- * A two-slot rig spec plus its art, written fresh into a temp directory.
- *
- * `extra` is merged over the spec, so a suite that needs one more block — an
- * `events` table, an attachment the base probe does not carry — states just that
- * block instead of forking a second near-identical rig. The base spec stays the
- * one every other suite already runs against.
- */
-/**
  * The probe rig's two parts rewritten opaque in every texel — the art the
  * packer suite's A19 negatives name on a shared page. The rig's own art keeps
  * one clear texel each (`writeOverlayProbePng`), because a correct rig's
@@ -17163,38 +16981,6 @@ function writeOverlayProbePng(path: string, width: number, height: number, colou
 function writeOpaqueProbeArt(dirs: ProbeDirs): void {
   writeProbePng(join(dirs.dir, 'block.png'), 12, 8, [40, 60, 90, 255]);
   writeProbePng(join(dirs.dir, 'marker.png'), 6, 6, [180, 70, 50, 255]);
-}
-
-function writeProbeRig(extra: Record<string, unknown> = {}): ProbeDirs {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-static-'));
-  writeOverlayProbePng(join(dir, 'block.png'), 12, 8, [40, 60, 90, 255]);
-  writeOverlayProbePng(join(dir, 'marker.png'), 6, 6, [180, 70, 50, 255]);
-  const rigPath = join(dir, 'probe.rig.json');
-  writeFileSync(
-    rigPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-rig/1',
-        name: 'static_probe',
-        skeleton: { width: 64, height: 64 },
-        bones: [{ name: 'root' }, { name: 'block', parent: 'root', x: 0, y: 0, length: 12 }],
-        slots: [
-          { name: 'block', bone: 'block', attachment: 'block' },
-          { name: 'marker', bone: 'block', attachment: 'marker' },
-        ],
-        skins: {
-          default: {
-            block: { block: { image: 'block.png' } },
-            marker: { marker: { image: 'marker.png' } },
-          },
-        },
-        ...extra,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  return { dir, rigPath, outDir: join(dir, 'spine') };
 }
 
 /** How many frames the series probe draws — chosen, and every figure below is derived from it. */
@@ -17688,14 +17474,6 @@ function stepProbe(
   const posable = posableFromText(result.skeletonText, result.atlasText, opts.outDir);
   return sampleAnimation(posable.data, animation, fps);
 }
-
-const STATIC_MOTION = {
-  spec: 'rigc-motion/1',
-  archetype: 'static_probe',
-  cut: 'static_probe',
-  easings: {},
-  animations: {},
-};
 
 function runStaticRigSuite(): number {
   const dirs = writeProbeRig();
@@ -112366,12 +112144,6 @@ import { CeilingInputError, ceilingTable, measureBuild, regionWindow, rowOf, typ
 import { anchorMain, tracedInputs, tracedPack } from './tools/pack_anchor.ts';
 import { CONTOUR_GENERATOR_DEFAULTS, regionKindRegions, type Tightness } from './tools/trace_footprint.ts';
 
-/** The hashes command in a child process, as a caller runs it. */
-function runHashes(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, ['tools/emit_hashes.ts', ...args], { cwd: import.meta.dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-}
-
 /**
  * One hand-shaped run of a tool that builds into a work directory (issue
  * #1140): no `--work` unless `argv` names one, and a private `TMPDIR` of its
@@ -112475,151 +112247,6 @@ function workDirCases(tool: 'emit_hashes' | 'render_hashes', parent: string, inp
 }
 
 /**
- * `after` as a base taken before two cuts to the model document reads it: with
- * `skeleton.model.json` taken out of every row whose `base` row does not carry
- * it (issue #922 made `build` write it), and, on a row whose base DOES carry it
- * and whose document differs, the document re-hashed with every region's atlas
- * rectangle removed (`withoutAtlasRects`, issue #935), with its `pages`
- * section removed and its spec set back to `/1` (`withoutPages`, issue
- * #1016), or both — standing in for the written one only when a re-hash
- * equals the base's to the byte.
- *
- * ⚠️ This is what lets the step-1 byte-identity gates (`MB07`, `MV09`, `MS12`,
- * `MA12`) keep meaning "the Spine bytes did not move" against a base older
- * than the document, its rectangles or its pages. It excuses exactly those
- * three changes and nothing else: `MD07` holds that the difference from a base
- * without the document is EXACTLY that one file on every row, and a document
- * that differs in any other byte than the rectangles keeps its own hash here
- * and reads DIFF. (`MG07` held the transition itself — every row of a base
- * with the document differing by exactly the rectangles — until issue #952
- * retired it: the document has moved since #935 for other reasons, so no base
- * producible from the tree reads green on it, and a hash document cannot say
- * whether its base already carries the rectangles.)
- *
- * `gateWork` is the `--work` directory the `after` run was given: its
- * per-recipe directories are numbered in the order of the recipes file, which
- * every caller writes from `base`'s rows in `base`'s order — `after`'s order,
- * since both documents sort their recipes by name. A mapping that were wrong
- * would re-hash another row's document, which matches no base, so it cannot
- * excuse anything.
- */
-function withoutAddedModelDocument(base: HashesDocument, after: HashesDocument, gateWork: string): HashesDocument {
-  const baseDocument = new Map(base.recipes.map((r) => [r.name, r.files.find((f) => f.path === MODEL_DOCUMENT_FILE)] as const));
-  const dirs = existsSync(gateWork) ? readdirSync(gateWork).filter((d) => /^\d+$/.test(d)).sort() : [];
-  return {
-    ...after,
-    recipes: after.recipes.map((r, i) => {
-      if (!baseDocument.has(r.name)) return r;
-      const was = baseDocument.get(r.name);
-      if (was === undefined) return { ...r, files: r.files.filter((f) => f.path !== MODEL_DOCUMENT_FILE) };
-      const now = r.files.find((f) => f.path === MODEL_DOCUMENT_FILE);
-      if (now === undefined || now.sha256 === was.sha256 || dirs.length !== after.recipes.length) return r;
-      const written = join(gateWork, dirs[i], 'out', MODEL_DOCUMENT_FILE);
-      if (!existsSync(written)) return r;
-      // The three transitions excused, in the order they happened: #1026's stage, editor order and page flags (with its spec), then #1016's pages (with its), then #935's rectangles.
-      const text = readFileSync(written, 'utf8');
-      const unpaged = withoutPages(text);
-      const candidates = [withoutStated(text), unpaged, unpaged === null ? null : withoutAtlasRects(unpaged)];
-      for (const stripped of candidates) {
-        if (stripped === null) continue;
-        const bytes = Buffer.from(stripped, 'utf8');
-        const sha256 = createHash('sha256').update(bytes).digest('hex');
-        if (sha256 === was.sha256) return { ...r, files: r.files.map((f) => (f === now ? { path: f.path, size: bytes.length, sha256 } : f)) };
-      }
-      return r;
-    }),
-  };
-}
-
-/**
- * A `rigc-compiled/1` text with every region record's `atlas` and every region
- * sequence's `atlas` removed, spelled back the way `modelDocument` spells —
- * the document as it was before issue #935 added the rectangles — or `null`
- * when the text is not a document with skins to walk, or is not what it parses
- * to spelled back (`MD01` holds that every written document is), so that no
- * difference in spelling alone can be excused.
- */
-function withoutAtlasRects(text: string): string | null {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  // A text that is not its own spelling would be re-spelled below, and a difference in spelling alone excused.
-  if (`${JSON.stringify(doc, null, 2)}\n` !== text) return null;
-  const skins = (doc as { skins?: unknown }).skins;
-  if (!Array.isArray(skins)) return null;
-  for (const skin of skins as Array<{ attachments?: Record<string, Record<string, Record<string, unknown>>> }>) {
-    for (const table of Object.values(skin.attachments ?? {})) {
-      for (const record of Object.values(table)) {
-        if (record.kind !== 'region') continue;
-        delete record.atlas;
-        const sequence = record.sequence as Record<string, unknown> | undefined;
-        if (sequence !== undefined) delete sequence.atlas;
-      }
-    }
-  }
-  return `${JSON.stringify(doc, null, 2)}\n`;
-}
-
-/**
- * A `rigc-compiled/3` text with its `stage` and `editorOrder` sections and
- * every page's `pma` and `scale` removed and its `spec` set back to
- * `rigc-compiled/2`, spelled back the way `modelDocument` spells — the
- * document as it was before issue #1026 — or `null` when the text is not a
- * `/3` document carrying all of them, or is not what it parses to spelled back.
- */
-function withoutStated(text: string): string | null {
-  let doc: unknown;
-  try {
-    doc = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (`${JSON.stringify(doc, null, 2)}\n` !== text) return null;
-  const record = doc as Record<string, unknown>;
-  if (record.spec !== MODEL_DOCUMENT_SPEC || !('stage' in record) || !('editorOrder' in record) || !Array.isArray(record.pages)) return null;
-  const pages = record.pages as Array<Record<string, unknown>>;
-  if (pages.some((page) => !('pma' in page) || !('scale' in page))) return null;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (key === 'stage' || key === 'editorOrder') continue;
-    out[key] = key === 'spec' ? 'rigc-compiled/2' : key === 'pages' ? pages.map(({ pma: _pma, scale: _scale, ...page }) => page) : value;
-  }
-  return `${JSON.stringify(out, null, 2)}\n`;
-}
-
-/**
- * A `rigc-compiled/2` text — or a `/3` one, first taken back to `/2`
- * (`withoutStated`) — with its `pages` section removed and its `spec` set back
- * to `rigc-compiled/1`, spelled back the way `modelDocument` spells — the
- * document as it was before issue #1016 — or `null` when the text is not such
- * a document with a `pages` section, or is not what it parses to spelled back.
- */
-function withoutPages(given: string): string | null {
-  let text = given;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (`${JSON.stringify(doc, null, 2)}\n` !== text) return null;
-  if ((doc as Record<string, unknown>).spec === MODEL_DOCUMENT_SPEC) {
-    const v2 = withoutStated(text);
-    if (v2 === null) return null;
-    text = v2;
-    doc = JSON.parse(text);
-  }
-  const record = doc as Record<string, unknown>;
-  if (record.spec !== 'rigc-compiled/2' || !('pages' in record)) return null;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) if (key !== 'pages') out[key] = key === 'spec' ? 'rigc-compiled/1' : value;
-  return `${JSON.stringify(out, null, 2)}\n`;
-}
-
-/**
  * Every way a `rigc-compiled/3` document's stated fields differ from the
  * Spine files written beside it (issue #1026), each starting with the field's
  * name: `stage` against whether the header carries a box at all — since issue
@@ -112663,31 +112290,6 @@ function pageTrimLeaves(doc: unknown, name: string): string[] {
     if (j >= 0) return ['width', 'height', 'offsetX', 'offsetY'].map((k) => `.pages[${p}].regions[${j}].${k}`);
   }
   return [];
-}
-
-/**
- * The base hash document the step-1 gates (`MB07`, `MV09`, `MS12`, `MA12`,
- * `MD07`) hold this tree's builds to (issue #930): the one
- * `RIGC_EMIT_HASHES_BASE` names when it names one — a fuller document, the
- * fetched exports' rows included — else the tracked gallery base
- * `tools/emit_hashes.base.json`, else none, which each gate prints as a HOLE.
- *
- * ⚠️ Until #930 CI named none, so all five were a SKIP and a HOLE on every CI
- * run, and a HOLE on every run cannot be told from one that matters. The
- * tracked base carries the gallery's rows only, because `examples/` is not in
- * CI; `EH06` holds it to what `tools/emit_hashes.ts base` writes on this tree,
- * so a gate reading it reads this tree's own record, not a stale copy. It
- * carries the Spine files only (`skeleton.json` and the atlas), because the
- * model document was measured to differ across machines (the tool's `## base`
- * says where); `withoutAddedModelDocument` then holds the four identity gates
- * to the Spine files, and `MD07` reads it in its original sense — every row
- * differs by exactly the added document.
- */
-function gateBase(): { path: string; shown: string } | null {
-  const named = process.env.RIGC_EMIT_HASHES_BASE;
-  if (named !== undefined && named !== '') return { path: resolve(named), shown: named };
-  const tracked = resolve(import.meta.dir, BASE_FILE);
-  return existsSync(tracked) ? { path: tracked, shown: `${BASE_FILE} (the tracked gallery base; RIGC_EMIT_HASHES_BASE unset)` } : null;
 }
 
 /**
@@ -118447,125 +118049,6 @@ function compileRecordSourceProblems(text: string): string[] {
   return problems;
 }
 
-/**
- * The model-records probe (issue #919): one rig carrying every key a slot, a
- * region, a linked mesh, each constraint kind and an event can carry, three
- * named skins with member lists beside the default, and a motion spec whose
- * physics table states components at 0 and parameters at their defaults.
- * `anim` replaces the one animation's extra timelines.
- */
-function writeModelRecordsProbe(anim: Record<string, unknown> = {}): { dirs: ProbeDirs; motionPath: string } {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-model-records-'));
-  writeOverlayProbePng(join(dir, 'block.png'), 12, 8, [40, 60, 90, 255]);
-  writeOverlayProbePng(join(dir, 'marker.png'), 6, 6, [180, 70, 50, 255]);
-  writeOverlayProbePng(join(dir, 'marker2.png'), 6, 6, [80, 170, 50, 255]);
-  for (let i = 1; i <= 3; i++) writeOverlayProbePng(join(dir, `glint_${String(i).padStart(4, '0')}.png`), 8, 8, [40 * i, 60, 90, 255]);
-  const rigPath = join(dir, 'probe.rig.json');
-  writeFileSync(
-    rigPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-rig/1',
-        name: 'records',
-        skeleton: { width: 64, height: 64 },
-        bones: [
-          { name: 'root' },
-          { name: 'a', parent: 'root', x: 5, length: 10 },
-          { name: 'b', parent: 'root', x: -5, length: 10 },
-          { name: 'c', parent: 'root', y: 8, length: 6, skin: true },
-          { name: 'd', parent: 'root', y: -8, length: 6 },
-        ],
-        slots: [
-          { name: 'plain', bone: 'root', attachment: 'plain' },
-          { name: 'named', bone: 'a', attachment: 'r' },
-          { name: 'same', bone: 'a', attachment: 'marker' },
-          { name: 'dark', bone: 'b', attachment: 'marker', color: 'ff8800ff', dark: '102030', blend: 'additive' },
-          { name: 'tint', bone: 'b' },
-          { name: 'empty', bone: 'root' },
-          { name: 'meshslot', bone: 'root', attachment: 'm' },
-          { name: 'otherslot', bone: 'root' },
-          { name: 'seq', bone: 'root', attachment: 'glint_' },
-          { name: 'trackslot', bone: 'root', attachment: 'track' },
-        ],
-        skins: {
-          default: {
-            plain: { plain: { image: 'block.png' } },
-            named: {
-              r: { name: 'nm', image: 'marker.png', path: 'marker', x: 0, y: 2, rotation: 0, scaleX: 1.5, scaleY: 1, color: 'ff00ffff' },
-              r2: { image: 'marker2.png', path: 'marker2', x: 3, rotation: 15 },
-            },
-            same: { marker: { image: 'marker.png' }, m2: { name: 'marker2', image: 'marker2.png' }, marker2: { image: 'marker2.png', path: 'marker2' } },
-            dark: { marker: { image: 'marker.png' } },
-            tint: { t: { image: 'marker.png' } },
-            meshslot: {
-              m: { type: 'mesh', image: 'block.png', uvs: [0, 0, 1, 0, 1, 1, 0, 1], triangles: [0, 1, 2, 0, 2, 3], vertices: [-6, -4, 6, -4, 6, 4, -6, 4] },
-            },
-            seq: { glint_: { sequence: { count: 3, start: 1, digits: 4, setup: 0 }, x: 1, color: '80ff80ff' } },
-            trackslot: { track: { type: 'path', vertexCount: 6, vertices: [0, 0, 10, 10, 20, 10, 30, 0, 40, -10, 50, -10] } },
-          },
-          zeta: {
-            bones: ['c'],
-            attachments: { meshslot: { lz: { type: 'linkedmesh', source: 'm', skin: 'default', slot: 'meshslot', timelines: true, image: 'marker.png' } } },
-          },
-          alpha: {
-            ik: ['ikc'],
-            attachments: {
-              otherslot: {
-                l2: { type: 'linkedmesh', name: 'ln', source: 'm', skin: 'default', slot: 'meshslot', timelines: false, image: 'marker.png', path: 'marker2', color: '112233ff' },
-                l3: { type: 'mesh', source: 'm', skin: 'default', slot: 'meshslot', path: 'glint_', sequence: { count: 3, digits: 4 }, width: 8, height: 8 },
-              },
-            },
-          },
-          mid: { bones: ['c'], ik: ['ikc'], transform: ['tc'], path: ['pc'], physics: ['ph'], slider: ['sl'], attachments: {} },
-        },
-        constraints: [
-          { type: 'ik', name: 'ikc', bones: ['a'], target: 'c', scaleY: 'uniform', mix: 0.5, softness: 2, bendPositive: false, compress: true, stretch: true, skin: true },
-          {
-            type: 'transform', name: 'tc', bones: ['b'], source: 'd', properties: { rotate: { to: { rotate: { max: 10, scale: 1, offset: 0 } } } },
-            localSource: true, localTarget: true, additive: true, clamp: true, rotation: 10, x: 1, y: 2, scaleX: 0.1, scaleY: 0.2, shearY: 3,
-            mixRotate: 0.5, mixX: 0.5, mixY: 0.4, mixScaleX: 0.3, mixScaleY: 0.2, mixShearY: 0.1, skin: true,
-          },
-          {
-            type: 'path', name: 'pc', bones: ['b'], slot: 'trackslot', positionMode: 'fixed', spacingMode: 'fixed', rotateMode: 'chain',
-            rotation: 5, position: 3, spacing: 2, mixRotate: 0.5, mixX: 0.5, mixY: 0.5, skin: true,
-          },
-          { type: 'slider', name: 'sl', animation: 'idle', additive: true, loop: true, mix: 0.5, bone: 'd', property: 'x', from: 0, to: 0, scale: 2, max: 10, local: true, skin: true },
-          { type: 'slider', name: 'sl2', animation: 'idle', mix: 0.25, time: 0.25 },
-          {
-            type: 'physics', name: 'ph', bone: 'c', scaleY: 'volume', x: 0.5, y: 0, rotate: 0.3, scaleX: 0, shearX: 0.1, limit: 1000, fps: 30,
-            inertia: 0.4, strength: 90, damping: 0.8, mass: 2, wind: 1, gravity: 2, mix: 0.7, inertiaGlobal: true, strengthGlobal: true,
-            dampingGlobal: true, massGlobal: true, windGlobal: true, gravityGlobal: true, mixGlobal: true, skin: true,
-          },
-        ],
-        events: { hit: { int: 3, float: 1.5, string: 's', audio: 'a.ogg', volume: 0.5, balance: -0.5 }, bare: {}, zed: { float: 0.1 } },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  const motionPath = join(dir, 'probe.motion.json');
-  writeFileSync(
-    motionPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-motion/1',
-        archetype: 'records',
-        cut: 'records',
-        easings: {},
-        setup: { tint: { attachment: 't', color: [0.5, 0.25, 1, 0.8] }, otherslot: { attachment: null } },
-        physics: {
-          tp: { bone: 'a', x: 0.5, y: 0, rotate: 1, scaleX: 0, inertia: 0.5, limit: 4000, fps: 60, strength: 80, damping: 0.85, mass: 1, wind: 0, gravity: 1, mix: 1 },
-          tq: { bone: 'b', rotate: 2, inertia: 0.3, limit: 900, fps: 30 },
-        },
-        animations: { idle: { duration: 1, tracks: [{ bone: 'a', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 1, v: [5] }] }], ...anim } },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  return { dirs: { dir, rigPath, outDir: join(dir, 'spine') }, motionPath };
-}
-
 /** Compile the model-records probe; the refusal's message instead of a result when it is refused. */
 function compileModelRecordsProbe(anim: Record<string, unknown> = {}): { result: CompileResult | null; refusal: string } {
   const { dirs, motionPath } = writeModelRecordsProbe(anim);
@@ -119174,38 +118657,6 @@ function compileAnimationsProbe(
     rmSync(dirs.dir, { recursive: true, force: true });
   }
 }
-
-/** The records probe's own `idle`, which its sliders apply. */
-const ANIMATIONS_PROBE_IDLE = { duration: 1, tracks: [{ bone: 'a', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 1, v: [5] }] }] };
-
-/**
- * One animation of the records probe keying every group `readAnimation` reads,
- * the tracks in an order that is not the file's: a slot, a motion-table
- * physics constraint, a bone held under a named easing, the physics timeline
- * that names no constraint, a bone moving under the same easing, a rig physics
- * constraint, a path and a slider; an ik timeline that states no flag; a
- * transform, a deform, a sequence, a draw-order key whose moves are stated in
- * the reverse of setup order, and two events.
- */
-const EVERY_GROUP_ANIMATION = {
-  duration: 1,
-  tracks: [
-    { slot: 'tint', property: 'alpha', keys: [{ t: 0, v: [1] }, { t: 1, v: [0.5] }] },
-    { physics: 'tq', property: 'strength', keys: [{ t: 0, v: [100] }, { t: 1, v: [50] }] },
-    { bone: 'a', property: 'rotate', keys: [{ t: 0, v: [5], ease: 'glide' }, { t: 1, v: [5] }] },
-    { physics: '*', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 1, v: [0.5] }] },
-    { bone: 'b', property: 'rotate', keys: [{ t: 0, v: [0], ease: 'glide' }, { t: 1, v: [10] }] },
-    { physics: 'ph', property: 'wind', keys: [{ t: 0, v: [1] }, { t: 1, v: [3] }] },
-    { path: 'pc', property: 'position', keys: [{ t: 0, v: [0] }, { t: 1, v: [4] }] },
-    { slider: 'sl2', property: 'mix', keys: [{ t: 0, v: [1] }, { t: 1, v: [0.5] }] },
-  ],
-  ik: [{ constraint: 'ikc', keys: [{ t: 0, mix: 1 }, { t: 1, mix: 0.5 }] }],
-  transform: [{ constraint: 'tc', keys: [{ t: 0, mixRotate: 1 }, { t: 1, mixRotate: 0.5 }] }],
-  deform: [{ slot: 'meshslot', attachment: 'm', keys: [{ t: 0, vertices: [1, 1] }, { t: 1, vertices: [2, 2] }] }],
-  sequence: [{ slot: 'seq', attachment: 'glint_', keys: [{ t: 0, mode: 'loop', delay: 0.1 }] }],
-  drawOrder: [{ t: 0, offsets: [{ slot: 'trackslot', offset: -1 }, { slot: 'plain', offset: 1 }] }, { t: 1 }],
-  events: [{ t: 0, name: 'hit' }, { t: 1, name: 'bare' }],
-};
 
 /** The source rules `MA10` holds `compile.ts` to; each entry is a problem found. */
 function compileAnimationSourceProblems(text: string): string[] {
@@ -138524,6 +137975,47 @@ function runRunTallySuite(live: RunTally): number {
     },
     'ROOT resolves to the checkout, the safe fixture passes, and seven suite plants and one nested support plant fault at their exact source lines',
     'extracted suites and support modules resolve checkout paths through the shared ROOT',
+  );
+
+  checkPopulation(
+    'TY52_EXTRACTED_SELFTESTS_CANNOT_IMPORT_THE_RUNNER',
+    (write, expectFaults) => {
+      const suite = 'selftest/suites/runner-import.ts';
+      const suiteNested = 'selftest/suites/nested';
+      const support = 'selftest/support/nested';
+      const suiteRunner = '../../selftest.ts';
+      const nestedRunner = '../../../selftest.ts';
+      const quotedRunner = JSON.stringify(nestedRunner);
+      const suiteClean = [
+        'import "../support/nested/typed.ts";',
+        '// import "../../selftest.ts";',
+        '/* export type * from "../../selftest.ts"; */',
+        'void "require(\'../../selftest.ts\')";',
+        'void \x60import("../../selftest.ts")\x60;',
+        'void /import\\("\\.\\.\\/\\.\\.\\/selftest.ts"\\)/;',
+      ].join('\n');
+      const fixtures = [
+        { path: suite, clean: suiteClean, plant: 'import { runner } from "../../selftest.ts";', specifier: suiteRunner },
+        { path: suiteNested + '/dynamic.js', clean: 'export {};', plant: 'void import(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: suiteNested + '/reexport.mjs', clean: 'export {};', plant: 'export { runner } from ' + quotedRunner + ';', specifier: nestedRunner },
+        { path: suiteNested + '/view.jsx', clean: 'void <p>import("../../../selftest.ts")</p>;', plant: 'void import(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/bridge.cjs', clean: 'void 0;', plant: 'require(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/equals.cts', clean: 'export {};', plant: 'import type R = require(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/reexport.mts', clean: 'export {};', plant: 'export type { T } from ' + quotedRunner + ';', specifier: nestedRunner },
+        { path: support + '/typed.ts', clean: 'export {};', plant: 'import { type T } from "../../../selftest";', specifier: '../../../selftest' },
+        { path: support + '/view.tsx', clean: 'const count: number = 1; void <p>{count}</p>;', plant: 'import type { T } from ' + quotedRunner + ';', specifier: nestedRunner },
+      ];
+      write('selftest.ts', 'import "./' + suite + '";\nexport const runner = 1;\nexport type T = number;');
+      for (const fixture of fixtures) write(fixture.path, fixture.clean);
+      expectFaults(['runner-import'], []);
+
+      for (const fixture of fixtures) write(fixture.path, fixture.clean + '\n' + fixture.plant);
+      expectFaults(['runner-import'], fixtures.map(({ path, clean, specifier }) =>
+        'SELFTEST_RUNNER_IMPORT: ' + path + ':' + (clean.split('\n').length + 1) + ' imports ' + JSON.stringify(specifier),
+      ).sort());
+    },
+    'ordinary imports and decoys are clean, and nine suite and support plants across eight extensions are named by file and line',
+    'extracted modules may depend on support code without creating an import cycle through the runner',
   );
 
   // --- TY22: the core suite names an absent corpus as a HOLE, and a present corpus that reaches nothing stays a FAIL --

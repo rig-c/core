@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Expression, Node } from 'typescript';
 
 const ENTRY = 'selftest.ts';
@@ -34,6 +35,140 @@ export function selftestSourcePaths(root: string): string[] {
     }
   }
   return paths.sort();
+}
+
+// Find possible local string literals, including overlapping matches in source
+// trivia. The Bun parser, rather than this pattern, decides which are imports.
+const LOCAL_LITERALS = /(?=((["'\x60])(?=[./\\]|file:|[A-Za-z]:[\\/])(?:\\(?:\r\n|[\s\S])|(?!\2)[^\\\r\n\u2028\u2029])*\2))/g;
+const TRIVIA = '(?:\\s|//[^\\r\\n\\u2028\\u2029]*(?:\\r\\n|[\\r\\n\\u2028\\u2029])|/\\*(?:[^*]|\\*(?!/))*\\*/)*';
+const TYPE_PATH_PREFIX = new RegExp('(?<![$\\p{ID_Continue}])(?:(from)|(import|require)' + TRIVIA + '\\()' + TRIVIA + '$', 'u');
+const IMPORT_PROBE = '__rigc_selftest_runner_import_probe__';
+const RUNNER_IMPORT_LOADERS = new Map<string, 'js' | 'jsx' | 'ts' | 'tsx'>([
+  ['.js', 'js'], ['.mjs', 'js'], ['.cjs', 'js'], ['.jsx', 'jsx'],
+  ['.ts', 'ts'], ['.mts', 'ts'], ['.cts', 'ts'], ['.tsx', 'tsx'],
+]);
+
+function isRunnerPath(path: string, directory: string, runner: string): boolean {
+  if (!/^\.\.?(?:[\\/]|$)/.test(path) && !isAbsolute(path) && !path.startsWith('file:')) return false;
+  try {
+    if (path.startsWith('file:')) return realpathSync(fileURLToPath(path)) === runner;
+    const resolved = Bun.resolveSync(path, directory);
+    // Bun preserves the query in the resolved module identifier.
+    const queryAt = path.indexOf('?');
+    const query = queryAt < 0 ? '' : path.slice(queryAt);
+    const target = query && resolved.endsWith(query) ? resolved.slice(0, -query.length) : resolved;
+    return realpathSync(target) === runner;
+  } catch {
+    return false;
+  }
+}
+
+function needsStringAt(scanner: Bun.Transpiler, source: string, offset: number): boolean {
+  try {
+    scanner.scanImports(source);
+    return false;
+  } catch (error) {
+    if (!(error instanceof Error) || !('position' in error)) return false;
+    const position = error.position;
+    return error.message === 'Expected string but found "' + IMPORT_PROBE + '"' &&
+      typeof position === 'object' && position !== null && 'offset' in position &&
+      position.offset === Buffer.byteLength(source.slice(0, offset));
+  }
+}
+
+function isTypeOnlyPath(scanner: Bun.Transpiler, source: string, literal: string, offset: number): boolean {
+  const prefix = TYPE_PATH_PREFIX.exec(source.slice(0, offset));
+  if (prefix === null || literal.startsWith('\x60')) return false;
+  // Bun erases type-only edges from its result, but still parses their paths.
+  const afterLiteral = source.slice(offset + literal.length);
+  if (!needsStringAt(scanner, source.slice(0, offset) + IMPORT_PROBE + afterLiteral, offset)) return false;
+
+  // Prove that the prefix belongs to the grammar. E.g. a line comment ending
+  // in "from" can appear before an import attribute that also requires a string.
+  const keywordLength = (prefix[1] ?? prefix[2]).length;
+  try {
+    scanner.scanImports(source.slice(0, prefix.index) + '@' + source.slice(prefix.index + keywordLength));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Find direct imports of the runner without loading the dev dependencies. */
+export function selftestRunnerImportFaults(root: string): string[] {
+  const checkout = realpathSync(root);
+  const entry = join(checkout, ENTRY);
+  if (!lstatSync(entry).isFile()) {
+    throw new Error('SELFTEST_POPULATION_READ: ' + ENTRY + ' must be a regular file');
+  }
+  const runner = realpathSync(entry);
+  // This guard also checks modules outside the digest and static-closure population.
+  const extensions = [...RUNNER_IMPORT_LOADERS.keys()].map(ext => ext.slice(1)).join(',');
+  const glob = new Bun.Glob('selftest/{suites,support}/**/*.{' + extensions + '}');
+  const paths = Array.from(glob.scanSync({ cwd: checkout, dot: true }), path => path.split(sep).join('/')).sort();
+  const scanners = {
+    js: new Bun.Transpiler({ loader: 'js', trimUnusedImports: false }),
+    jsx: new Bun.Transpiler({ loader: 'jsx', trimUnusedImports: false }),
+    ts: new Bun.Transpiler({ loader: 'ts', trimUnusedImports: false }),
+    tsx: new Bun.Transpiler({ loader: 'tsx', trimUnusedImports: false }),
+  };
+  const probe = 'import type { T } from ';
+  for (const loader of ['ts', 'tsx'] as const) {
+    if (!needsStringAt(scanners[loader], probe + IMPORT_PROBE, probe.length)) {
+      throw new Error('SELFTEST_RUNNER_IMPORT_SCAN: Bun cannot locate a type-only ' + loader + ' import specifier');
+    }
+  }
+  const faults: string[] = [];
+  for (const path of paths) {
+    const loader = RUNNER_IMPORT_LOADERS.get(extname(path));
+    if (loader === undefined) continue;
+    const scanner = scanners[loader];
+    const file = join(checkout, path);
+    const directory = dirname(file);
+    const source = readFileSync(file, 'utf8').replace(/^#![^\r\n]*/, '');
+    const candidates = [...source.matchAll(LOCAL_LITERALS)];
+    if (candidates.length === 0) continue;
+
+    let imports: ReturnType<Bun.Transpiler['scanImports']>;
+    try {
+      imports = scanner.scanImports(source);
+    } catch (error) {
+      throw new Error('SELFTEST_RUNNER_IMPORT_SCAN: cannot scan ' + path, { cause: error });
+    }
+    const runtimePaths = new Set(imports.map(edge => edge.path));
+    let marker = IMPORT_PROBE;
+    while (runtimePaths.has(marker)) marker += '_';
+
+    for (const candidate of candidates) {
+      const literal = candidate[1];
+      const offset = candidate.index;
+      if (literal.startsWith('\x60') && /(?:^|[^\\])(?:\\\\)*\$\{/.test(literal)) continue;
+      let specifier: string | undefined;
+      try {
+        // Let Bun decode escapes without executing the import.
+        specifier = scanner.scanImports('import(' + literal + ')')[0]?.path;
+      } catch {
+        continue;
+      }
+      if (specifier === undefined || !isRunnerPath(specifier, directory, runner)) continue;
+
+      let runtime = false;
+      if (runtimePaths.has(specifier)) {
+        // Keep the delimiters. Only a real edge at this site acquires the marker.
+        const marked = source.slice(0, offset + 1) + marker + source.slice(offset + literal.length - 1);
+        try {
+          runtime = scanner.scanImports(marked).some(edge => edge.path === marker);
+        } catch {
+          // A candidate need not be a token boundary in the original source.
+        }
+      }
+      if (runtime || ((loader === 'ts' || loader === 'tsx') && isTypeOnlyPath(scanner, source, literal, offset))) {
+        const line = source.slice(0, offset).split(/\r\n|[\r\n\u2028\u2029]/).length;
+        faults.push('SELFTEST_RUNNER_IMPORT: ' + path + ':' + line + ' imports ' + JSON.stringify(specifier));
+      }
+    }
+  }
+  return faults;
 }
 
 function staticClosure(root: string): Set<string> {
@@ -112,6 +247,7 @@ function relocatedPathFaults(root: string, paths: readonly string[]): string[] {
  * expected name is registered. Inline suites and root siblings use their
  * existing names without any filename requirement. Files under selftest/suites/
  * and selftest/support/ use ROOT for checkout paths, with an exception for its definition.
+ * Suite and support modules may not import the runner.
  * A filesystem, resolution or scan error throws and must fail the check.
  */
 export function selftestPopulationFaults(root: string, registered: readonly string[]): string[] {
@@ -137,5 +273,6 @@ export function selftestPopulationFaults(root: string, registered: readonly stri
   const extracted = paths.filter((path) =>
     (path.startsWith('selftest/suites/') || path.startsWith('selftest/support/')) && path !== ROOT_SUPPORT);
   if (extracted.length > 0) faults.push(...relocatedPathFaults(checkout, extracted));
+  faults.push(...selftestRunnerImportFaults(checkout));
   return faults;
 }

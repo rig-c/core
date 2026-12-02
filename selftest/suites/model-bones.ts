@@ -18,7 +18,8 @@ import {
 import { codeOnly } from '../support/code-only.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
-import { harnessTemp, gateBase, runHashes, withoutAddedModelDocument } from '../../selftest.ts';
+import { harnessTemp } from '../support/harness-temp.ts';
+import { gateBase, runHashes, withoutAddedModelDocument } from '../support/emit-hash-helpers.ts';
 
 // ---------------------------------------------------------------------------
 // the compiled model's first record: bones, and the Spine emitter (issue #915, step 1b of #380)

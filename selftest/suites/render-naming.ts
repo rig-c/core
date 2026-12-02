@@ -13,7 +13,8 @@ import { FRAMES_SIDECAR, type FramesSidecar, GEOMETRY_FILE, PROTOCOL_FPS } from 
 import { raisedBy } from '../support/plant-faults.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
-import { writeProbeRig, staticMotionIn, STATIC_MOTION } from '../../selftest.ts';
+import { writeProbeRig } from '../support/probe-rig.ts';
+import { staticMotionIn, STATIC_MOTION } from '../support/static-motion.ts';
 import { ANGLE_PROBE, buildAngleProbe } from './angle-range.ts';
 import { ROOT } from '../support/root.ts';
 

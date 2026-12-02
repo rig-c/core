@@ -15,7 +15,7 @@ import { FOLD_COLOUR, InspectError, type InspectRequest, inspectCandidate } from
 import { GEOMETRY_FILE, type GeometryFile, PROTOCOL_FPS } from '../../src/render.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
-import { writeProbeRig } from '../../selftest.ts';
+import { writeProbeRig } from '../support/probe-rig.ts';
 import { inspectBuildView } from './inspect.ts';
 
 // ---------------------------------------------------------------------------

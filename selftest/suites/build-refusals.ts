@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { harnessTemp } from '../../selftest.ts';
+import { harnessTemp } from '../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
 

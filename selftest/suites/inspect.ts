@@ -18,7 +18,7 @@ import { drawText as drawGlyphs } from '../../tools/font5x7.ts';
 import { Plate, readPlate } from '../../tools/plate.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
-import { writeProbeRig } from '../../selftest.ts';
+import { writeProbeRig } from '../support/probe-rig.ts';
 
 // ---------------------------------------------------------------------------
 // inspect — a picture for an agent to read, and its legend (issue #1357)

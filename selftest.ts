@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { firstFew, probeDetail, reportCase } from './selftest/support/report.ts';
+import { checkSelftestStateSplit } from './selftest/support/state-split-evidence.ts';
 import { codeOnly } from './selftest/support/code-only.ts';
 import { raisedBy } from './selftest/support/plant-faults.ts';
 import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
@@ -38,6 +39,7 @@ import {
 } from './selftest/support/supplier-journal.ts';
 import { initializeSeededDraws, seededRandom, SEEDED_DRAWS, unrecordedRandom, XORSHIFT32_PERIOD } from './selftest/support/seeded-draws.ts';
 import { initializeLegacyFixtures, OVERLAY, ARTICULATED, CONTAINED, optsForFixture, type Options } from './selftest/support/legacy-fixtures.ts';
+import { buildRootIn, galleryExampleNames, omissionBuilds, type OmissionBuild } from './selftest/support/omission-builds.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -1895,31 +1897,6 @@ function optsForCut(dir: string, entry: CutEntry): Options {
   if (entry.manifest !== undefined) opts.manifestPath = resolve(dir, entry.manifest);
   if (entry.images !== undefined) opts.imagesDir = resolve(dir, entry.images);
   return opts;
-}
-
-/**
- * A fresh directory for a build to land in, made INSIDE the directory its art
- * lives in (issue #1127) — `<artDir>/<prefix>XXXXXX` — so a build of a fixture
- * or a probe never spells another temp directory's name.
- *
- * ⭐ Why it has to be inside, measured rather than tidy: a page name is the art's
- * path seen from the atlas file (`relative(outDir, …)` in `src/compile.ts`), and
- * so are `skeleton.images` and the model document's `pages`. A build whose
- * output directory sat in a temp directory of its own, beside the art's, wrote
- * `../../rigc-fixtures-XXXXXX/…` into all three — a name chosen at random by
- * whichever process made the directory. `VF09` keys a build on those texts, so
- * one set of inputs counted once per directory it was built from. From inside,
- * the spelling is `../../plates/x.png` wherever the fixture root is — the way
- * `tools/emit_hashes.ts` stages a recipe.
- *
- * 🔒 The prefix is a NAME, never a path: one carrying a separator could put the
- * root anywhere, and is refused by name before anything is made (`TY37`).
- */
-function buildRootIn(artDir: string, prefix: string): string {
-  if (prefix === '' || /[\\/]/.test(prefix)) {
-    throw new Error(`buildRootIn: the prefix ${JSON.stringify(prefix)} is not a plain directory name, so the build root it makes need not be inside ${artDir}`);
-  }
-  return mkdtempSync(join(artDir, prefix));
 }
 
 /**
@@ -19572,13 +19549,6 @@ function keyOrderReading(
 // what the 4.3 parser loads, whole — the oracle of issue #716's third tranche
 // ---------------------------------------------------------------------------
 
-/** One emitted skeleton the omission controls load: a label, its text and the atlas it resolves against. */
-interface OmissionBuild {
-  label: string;
-  skeletonText: string;
-  atlasText: string;
-}
-
 /**
  * Everything `SkeletonJson` loads from a skeleton, as one text: every own
  * field of the `SkeletonData` it returns, recursively and sorted by name, with
@@ -19642,39 +19612,6 @@ function loadedSkeletonForm(skeletonText: string, atlasText: string): string {
   };
   walk(data, '');
   return lines.join('\n');
-}
-
-/** The in-tree builds, compiled once per run: the three fixtures and every gallery example. */
-let omissionBuildsHeld: OmissionBuild[] | null = null;
-
-/**
- * The builds the omission controls read: every in-tree rig this repository can
- * compile with no corpus — the three generated fixtures and every gallery
- * example `galleryExampleNames` finds. Compiled once and kept, because `S101`
- * to `S103` and `IG82` all read them.
- */
-function omissionBuilds(): OmissionBuild[] {
-  if (omissionBuildsHeld !== null) return omissionBuildsHeld;
-  const root = mkdtempSync(join(harnessTemp(), 'rigc-omitdefaults-'));
-  const galleryRoot = resolve(import.meta.dir, 'gallery');
-  // A fixture builds inside its own directory (`buildRootIn`, issue #1127); a gallery example's art is the checkout's, which
-  // no build here writes into, so it builds under the one temp root and its page names spell the checkout's path.
-  const sources: Array<{ label: string; opts: Omit<Options, 'outDir'>; artDir: string | null }> = [
-    // Labelled by directory: two of the three fixtures share a rig `name`.
-    ...[OVERLAY, ARTICULATED, CONTAINED].map((fixture) => ({ label: basename(fixture.dir), opts: optsForFixture(fixture), artDir: fixture.dir })),
-    ...galleryExampleNames(galleryRoot).map((name) => ({
-      label: `gallery/${name}`,
-      opts: { rigPath: join(galleryRoot, name, 'rig.json'), motionPath: join(galleryRoot, name, 'motion.json') },
-      artDir: null,
-    })),
-  ];
-  omissionBuildsHeld = sources.map(({ label, opts, artDir }, i) => {
-    const outDir = join(artDir === null ? root : buildRootIn(artDir, 'rigc-omitdefaults-'), String(i));
-    mkdirSync(outDir, { recursive: true });
-    const built = compile({ ...opts, outDir });
-    return { label, skeletonText: built.skeletonText, atlasText: built.atlasText };
-  });
-  return omissionBuildsHeld;
 }
 
 /** The object of `skeleton` at a kinded `path`, as `forEachKindedObject` names it; null where there is none. */
@@ -77721,26 +77658,6 @@ const CURRENCY_RED_FIRST: Array<{ row: string; stale: string; clean: string }> =
   },
 ];
 
-/**
- * The gallery examples this run compiles and gates, derived once and read twice.
- *
- * 🔒 `runGallerySuite` and `CUR13`/`CUR14` below have to answer the same
- * question — *which examples does this repository have?* — and issue #520 is
- * what two answers cost. `README.md`'s table was a second, hand-kept copy of
- * this set and went one row short: `gallery/look`, the only example that stars a
- * `slider`, was compiled and gated by every run and named by the front page in
- * no row at all. One function, so the comparison below is against the set rather
- * than against a paraphrase of it.
- */
-function galleryExampleNames(galleryRoot: string): string[] {
-  if (!existsSync(galleryRoot)) return [];
-  return readdirSync(galleryRoot)
-    .filter(
-      (name) => existsSync(join(galleryRoot, name, 'rig.json')) && existsSync(join(galleryRoot, name, 'motion.json')),
-    )
-    .sort();
-}
-
 /** The constraint kinds one example's rig spec declares, wherever in it they are declared. */
 function galleryConstraintKinds(galleryRoot: string, example: string): string[] {
   const kinds = new Set<string>();
@@ -133514,6 +133431,25 @@ function runRunTallySuite(live: RunTally): number {
     'ordinary imports and decoys are clean, and nine suite and support plants across eight extensions are named by file and line',
     'extracted modules may depend on support code without creating an import cycle through the runner',
   );
+
+  {
+    const probes: string[] = [];
+    let detail = '';
+    try {
+      const result = checkSelftestStateSplit(harnessTemp());
+      detail = 'one attributed supplier call, three draws in one record, and ' +
+        result.builds + ' cached builds shared; a distinct writer path for each owner reports SELFTEST_STATE_SPLIT';
+    } catch (error) {
+      probes.push(error instanceof Error ? error.message : String(error));
+    }
+    const held = probes.length === 0;
+    say(
+      'TY53_EXTRACTED_SELFTEST_STATE_IS_SHARED_BY_PRODUCERS_AND_READERS',
+      held,
+      probeDetail(held, probes, detail),
+      'the extracted owner APIs share state across import sites in one process',
+    );
+  }
 
   // --- TY22: the core suite names an absent corpus as a HOLE, and a present corpus that reaches nothing stays a FAIL --
   //

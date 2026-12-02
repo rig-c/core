@@ -1,0 +1,3 @@
+const SPINE_PI_RELATIVE = 1e-7;
+
+export { SPINE_PI_RELATIVE };

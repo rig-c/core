@@ -202,7 +202,7 @@ jobs:
 
           # Where a control can be written, one pattern per place rather than one
           # alternation, so the floor below can be one ROW per place.
-          scopes='^cli\.ts$ ^selftest\.ts$ ^src/.*\.ts$'
+          scopes='^cli\.ts$ ^selftest\.ts$ ^selftest_.*\.ts$ ^src/.*\.ts$'
 
           # `-a` on the content scan, because a file that reads as binary to grep
           # answers an empty match with exit 0 and an absent one does the same
@@ -213,7 +213,9 @@ jobs:
             for pattern in $scopes; do
               git ls-tree -r --name-only "$1" |
                 grep -E "$pattern" |
-                while read -r f; do git show "$1:$f"; done |
+                while read -r f; do
+                  if [ "$f" != "${3:-}" ]; then git show "$1:$f"; fi
+                done |
                 grep -aoE '\b[A-Z][A-Za-z0-9]*(_[A-Za-z0-9]+){2,}\b' >> "$2"
             done
             sort -u -o "$2" "$2"
@@ -262,6 +264,18 @@ jobs:
             exit 1
           fi
           echo "control: $keep reported when planted, quiet when not"
+
+          # Model an empty source file by suppressing only that file's content
+          # in the real census. The runner and every other input are identical.
+          sibling=$(git ls-tree -r --name-only "$HEAD_SHA" | grep -E '^selftest_.*\.ts$' | sed -n '1p')
+          names "$HEAD_SHA" "$work/without-sibling-content" "$sibling"
+          comm -23 "$work/head" "$work/without-sibling-content" > "$work/sibling-only"
+          witness=$(head -n 1 "$work/sibling-only")
+          if [ -z "$witness" ]; then
+            echo "control: emptying $sibling did not remove any name from the census"
+            exit 1
+          fi
+          echo "control: emptying $sibling removes $witness with the root unchanged"
 
           # Which first segments name more than one control in the base, derived
           # rather than listed — the split the declaration rule turns on, and the

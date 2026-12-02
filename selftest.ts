@@ -807,7 +807,7 @@ import { modelRegionJoinsWith, type SlotKeyWalk } from './src/assertions/model/r
 import { modelSkeletonRoster } from './src/assertions/model/skeleton_roster.ts';
 import { modelBoneTimelines } from './src/assertions/model/bone_timelines.ts';
 import { modelEventKeys } from './src/assertions/model/event_keys.ts';
-import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, type MergedTally, type TallyTree, type TallyDecision } from './scripts/prepublish_gate.ts';
+import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, selftestSourceDigest, treeOf, type MergedTally, type TallyTree, type TallyDecision } from './scripts/prepublish_gate.ts';
 import { ALIASES } from './scripts/alias_tarball.ts';
 import { EXCLUDED_RECEIPT_KEYS, RECOGNISED_RECEIPT_SPECS } from './scripts/dependant_check.ts';
 import { VERIFY_NOVA_REMOTE, verifyNovaRemote } from './scripts/verify_nova.ts';
@@ -137175,7 +137175,7 @@ const SHARD_DOCUMENT_SPEC = 'selftest-shard/5';
 interface ShardDocument {
   spec: string;
   shard: ShardSpec;
-  /** sha256 of the `selftest.ts` that wrote it: a merge of two trees' shards is two runs, not one. */
+  /** Digest of the selftest sources that wrote it: a merge of two trees' shards is two runs, not one. */
   source: string;
   /** The commit its checkout was at, `git rev-parse HEAD`, or `null` where that could not be read (issue #1249). */
   commit: string | null;
@@ -137215,7 +137215,7 @@ function treeCommit(): string | null {
 
 /** sha256 of this file as it is on disk — what every shard document and the merge compare. */
 function selftestSource(): string {
-  return createHash('sha256').update(readFileSync(join(import.meta.dir, 'selftest.ts'))).digest('hex');
+  return selftestSourceDigest(import.meta.dir);
 }
 
 /** A shard's document, off the tally that ran it. */
@@ -137380,7 +137380,7 @@ function mergeRefusals(given: readonly GivenDocument[], source: string): string[
   }
   for (const g of given) {
     if (g.doc.source !== source) {
-      refusals.push(`${label(g)} was written by a selftest.ts whose sha256 is ${String(g.doc.source).slice(0, 12)}…, and this one's is ${source.slice(0, 12)}… — shards of two trees are two runs`);
+      refusals.push(`${label(g)} was written with selftest sources whose sha256 digest is ${String(g.doc.source).slice(0, 12)}…, and this one's is ${source.slice(0, 12)}… — shards of two trees are two runs`);
     }
   }
   const first = given[0];
@@ -141243,12 +141243,31 @@ function runRunTallySuite(live: RunTally): number {
           mkdirSync(workflowDir, { recursive: true });
           mkdirSync(bin);
           const generatedSource = '// generated TY46 validation input\n';
-          const sourceHash = createHash('sha256').update(generatedSource).digest('hex');
           writeFileSync(join(coverageRoot, 'selftest.ts'), generatedSource);
+          const sibling = join(coverageRoot, 'selftest_sibling.ts');
+          writeFileSync(sibling, '// generated TY46 sibling input\n');
+          const sourceHash = selftestSourceDigest(coverageRoot);
           const documents = Array.from({ length: genuine.n }, (_, index) => {
             const spec = { i: index + 1, n: genuine.n };
             return document(miniature({ shard: spec }), spec, `shard-${spec.i}.json`, sourceHash);
           });
+          const siblingBefore = readFileSync(sibling);
+          try {
+            writeFileSync(sibling, '// changed TY46 sibling input\n');
+            const changedTree = treeOf(coverageRoot);
+            const changed = tallyDecision({ ...genuine, source: sourceHash, shards: genuine.shards.map((shard) => ({ ...shard, source: sourceHash })) }, path, {
+              ...tree, source: changedTree.source,
+            });
+            const mixedSource = mergeRefusals(documents, changedTree.source);
+            if (changedTree.source !== selftestSourceDigest(coverageRoot) || changedTree.source === sourceHash ||
+              changed.accepted || !changed.reasons.some((reason) => reason.startsWith('TALLY_SOURCE:')) ||
+              !mixedSource.some((reason) => reason.includes('shards of two trees')) ||
+              readFileSync(join(coverageRoot, 'selftest.ts'), 'utf8') !== generatedSource) {
+              probes.push('editing only a sibling failed to invalidate both the merge and publish source binding');
+            } else read.push('editing only a sibling invalidates both the merge and publish source binding');
+          } finally {
+            writeFileSync(sibling, siblingBefore);
+          }
           const generatedMerge = miniature({ given: documents });
           if (generatedMerge.refusal !== null || generatedMerge.tally.replay === null) {
             throw new Error(`generated coverage merge failed: ${generatedMerge.refusal ?? 'no replay'}`);

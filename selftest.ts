@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 import { probeDetail, reportCase } from './selftest/support/report.ts';
 import './selftest/support/root.ts';
+import { raisedBy } from './selftest/support/plant-faults.ts';
+import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
+import { refusal, type ProbeDirs } from './selftest/support/probe-refusal.ts';
+import { runCli } from './selftest/support/run-cli.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -12567,31 +12571,6 @@ const RIG_MUTANTS: RigMutant[] = [
 ];
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-/**
- * An input file as the text an author could have written — `JSON.stringify` with
- * the three numbers it cannot spell spelled (issue #881). It writes `Infinity`
- * as `null` and `-0` as `0`, so a mutant planting either would test a
- * different file from the one it names; `1e309` is the literal JSON reads as
- * Infinity. NaN has no JSON spelling at all, so a mutant planting it is a
- * harness fault and is refused here rather than written as something else.
- */
-function writeJsonAsAuthored(path: string, spec: unknown): void {
-  const MARK = '__rigc_literal__';
-  const text = JSON.stringify(
-    spec,
-    (_key, value: unknown) => {
-      if (typeof value !== 'number') return value;
-      if (Number.isNaN(value)) throw new Error('a rig spec cannot state NaN: JSON has no spelling for it');
-      if (value === Infinity) return `${MARK}1e309`;
-      if (value === -Infinity) return `${MARK}-1e309`;
-      if (Object.is(value, -0)) return `${MARK}-0`;
-      return value;
-    },
-    2,
-  );
-  writeFileSync(path, `${text.replace(new RegExp(`"${MARK}([^"]*)"`, 'g'), '$1')}\n`);
-}
-
 function runRigSuite(): number {
   const opts = optsForFixture(ARTICULATED);
   const sourceText = readFileSync(opts.rigPath, 'utf8');
@@ -16034,59 +16013,6 @@ function floorProbes(rows: ReadonlyArray<readonly [number, number, string]>, bec
 }
 
 /**
- * How a plant's own fault is told apart from every other fault in the list.
- * At least one of the two is required, which is what makes the bare question
- * unwritable rather than merely discouraged: `{}` is assignable to neither
- * member, so `bun run typecheck` is the gate that refuses it.
- */
-type PlantMark = { was: readonly string[]; at?: string } | { was?: readonly string[]; at: string };
-
-/**
- * What a plant RAISED, as against what was already standing — the one question
- * every red-first clause in this file is asking, spelled once (issue #506).
- *
- * 🚨 **What it exists to make unwritable is a fault list compared against a
- * constant.** `rescan(planted).faults.length === 0` asks *did ANYTHING fault*
- * where the clause means *did MY plant fault*, so a fault standing anywhere
- * else decides it, and the clause stops testing its plant on exactly the run it
- * exists for: the one where the suite is not already green. Two sweeps found
- * that shape by what it LOOKS like and both under-counted — one swept for
- * `=== 0` while both of its own subjects were `!== 0` (issue #486), the other
- * named ten quiet sites where there were fourteen (issue #491) — which is the
- * general failure of defining a population by the token a defect happened to be
- * written with.
- *
- * ⭐ **The two ways of naming a plant's own fault are not interchangeable**, and
- * which one a site needs is decided by measurement rather than taste:
- *
- *  - `was` subtracts a baseline BY STRING. Exact where the plant rewrites in
- *    place and the judge is scoped to the object planted on; wrong the moment
- *    the plant MOVES LINES, because every fault below it comes back carrying a
- *    different line number and a subtraction reads it as newly raised.
- *  - `at` attributes to a name — the block, marker or page the plant is about,
- *    computed where the plant left it. Right across a move; wrong on its own
- *    wherever the object planted on can carry a fault of ITS OWN, because a
- *    fault already standing at that name satisfies it whatever the plant did.
- *
- * ⇒ Both together is what a plant that changes the POPULATION needs: moving a
- * seal marker UNSEALS its subtree, so every block it was holding out comes back
- * and may fault on its own account, and those are noise by construction.
- *
- * ⚠️ An `at` that is the empty string attributes NOTHING rather than
- * everything. A prefix every fault starts with is the bare comparison wearing
- * this helper's name, and the direction matters: returning the whole list there
- * would make the caller's clause pass, which is the quiet failure again, while
- * returning none makes it report the miss it is written to report.
- */
-function raisedBy(after: readonly string[], plant: PlantMark): string[] {
-  const at = plant.at;
-  const was = plant.was;
-  return after.filter(
-    (fault) => (at === undefined || (at !== '' && fault.startsWith(at))) && (was === undefined || !was.includes(fault)),
-  );
-}
-
-/**
  * What a row says when a plant was not caught. The population of the sweep
  * below is defined by this and by nothing else, which is a choice with a
  * measured cost: it is the only one of five rules issue #491's repair tried
@@ -17234,12 +17160,6 @@ function writeOverlayProbePng(path: string, width: number, height: number, colou
   plate.writePng(path);
 }
 
-interface ProbeDirs {
-  dir: string;
-  rigPath: string;
-  outDir: string;
-}
-
 /**
  * A two-slot rig spec plus its art, written fresh into a temp directory.
  *
@@ -17781,18 +17701,6 @@ function stepProbe(
   // back to the probe's own PNGs without anything having been written.
   const posable = posableFromText(result.skeletonText, result.atlasText, opts.outDir);
   return sampleAnimation(posable.data, animation, fps);
-}
-
-/** The message a compile was refused with, or null if it went through. */
-function refusal(dirs: ProbeDirs, motion: Record<string, unknown>): string | null {
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  try {
-    compile({ rigPath: dirs.rigPath, motionPath, outDir: dirs.outDir, imagesDir: dirs.dir });
-    return null;
-  } catch (err) {
-    return err instanceof CompileError ? err.message : `NOT a CompileError: ${(err as Error).message}`;
-  }
 }
 
 const STATIC_MOTION = {
@@ -67076,15 +66984,6 @@ function runMotionParseSuite(): { failures: number; cases: number; specs: number
 // export. A default is a claim about what happens when the caller says nothing,
 // so the only honest way to test one is to say nothing.
 // ---------------------------------------------------------------------------
-
-/** Run `bun cli.ts <args>` as a real subprocess, from the repository root. */
-function runCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, ['cli.ts', ...args], {
-    cwd: import.meta.dir,
-    encoding: 'utf8',
-  });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-}
 
 /**
  * One page of three mesh parts whose figures come off their texels, packed and

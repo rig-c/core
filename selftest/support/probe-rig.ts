@@ -4,6 +4,13 @@ import { Plate, type RGBA } from '../../tools/plate.ts';
 import { harnessTemp } from './harness-temp.ts';
 import type { ProbeDirs } from './probe-refusal.ts';
 
+/** A tiny opaque PNG. Size and colour are arbitrary; only "it is a real file" is load-bearing. */
+function writeProbePng(path: string, width: number, height: number, colour: RGBA): void {
+  const plate = new Plate(width, height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) plate.set(x, y, colour);
+  plate.writePng(path);
+}
+
 /**
  * `writeProbePng` with its top-left texel clear: the art of a part that is drawn
  * OVER something. An overlay that is opaque in every texel paints a solid
@@ -59,4 +66,4 @@ function writeProbeRig(extra: Record<string, unknown> = {}): ProbeDirs {
   return { dir, rigPath, outDir: join(dir, 'spine') };
 }
 
-export { writeOverlayProbePng, writeProbeRig };
+export { writeOverlayProbePng, writeProbeRig, writeProbePng };

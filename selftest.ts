@@ -4,6 +4,7 @@ import { raisedBy } from './selftest/support/plant-faults.ts';
 import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
 import { refusal, type ProbeDirs } from './selftest/support/probe-refusal.ts';
 import { runCli } from './selftest/support/run-cli.ts';
+import { ROOT } from './selftest/support/root.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -138849,6 +138850,102 @@ function runRunTallySuite(live: RunTally): number {
       'name, and a scan reading characters would enrol every suite that calls it. The constant case is the hop the ' +
       'real tree needs: most of the corpus suites hold the path in a constant declared nowhere near the body ' +
       'that reads it, so a walk stopping at the body would see almost none of them',
+  );
+
+  // --- TY50–TY51: the extracted selftest population's registration and checkout paths -------------------------
+  const checkPopulation = (
+    name: string,
+    check: (write: (path: string, source: string) => void, expectFaults: (registered: readonly string[], expected: readonly string[]) => void) => void,
+    detail: string,
+    why: string,
+  ): void => {
+    const root = mkdtempSync(join(harnessTemp(), 'rigc-selftest-population-'));
+    const probes: string[] = [];
+    try {
+      check((path, source) => {
+        const target = join(root, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, source);
+      }, (registered, expected) => {
+        const actual = selftestPopulationFaults(root, registered);
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+          probes.push(`registrations ${JSON.stringify(registered)}: expected ${JSON.stringify(expected)}, read ${JSON.stringify(actual)}`);
+        }
+      });
+    } catch (error) {
+      probes.push(error instanceof Error ? error.message : String(error));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    const held = probes.length === 0;
+    say(name, held, probeDetail(held, probes, detail), why);
+  };
+
+  checkPopulation(
+    'TY50_EXTRACTED_SUITES_REQUIRE_EXACTLY_ONE_REGISTRATION_BY_FILENAME',
+    (write, expectFaults) => {
+      write('selftest.ts', 'import "./selftest/suites/extracted.ts";');
+      write('selftest/suites/extracted.ts', 'export function runExtracted() {}');
+      expectFaults(['inline'], [
+        'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 0',
+      ]);
+      expectFaults(['inline', 'extracted'], []);
+      expectFaults(['extracted', 'extracted'], [
+        'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 2',
+      ]);
+    },
+    'the extracted suite faults at zero and two registrations and passes with one registration beside an inline suite',
+    'an import brings the file into the source population, and the registration is what makes its cases run',
+  );
+
+  checkPopulation(
+    'TY51_EXTRACTED_SELFTESTS_REFUSE_ALL_SEVEN_MODULE_RELATIVE_PATH_FORMS',
+    (write, expectFaults) => {
+      if (ROOT !== import.meta.dir) throw new Error(`ROOT resolves to ${ROOT}, expected ${import.meta.dir}`);
+      const suite = 'selftest/suites/relocated.ts';
+      const otherRoot = 'selftest/support/nested/root.ts';
+      const safeLines = [
+        '// import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename',
+        'void "import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename";',
+        '/* import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename */',
+        'void `import.meta.dir import.meta.dirname import.meta.path import.meta.url import.meta.filename __dirname __filename`;',
+        'void import.meta.main;',
+        'void { __dirname: true }.__dirname;',
+      ];
+      write('selftest.ts', [
+        `import "./${suite}";`,
+        `import "./${otherRoot}";`,
+        'import "./selftest/helpers/allowed.ts";',
+        'import "./selftest_legacy.ts";',
+        'export { ROOT } from "./selftest/support/root.ts";',
+        'void import.meta.dir;',
+      ].join('\n'));
+      write('selftest_legacy.ts', 'void import.meta.dir;');
+      write('selftest/helpers/allowed.ts', 'void import.meta.dir;');
+      write('selftest/support/root.ts', 'export const ROOT = import.meta.dir;');
+      write(otherRoot, 'export {};');
+      write(suite, safeLines.join('\n'));
+      expectFaults(['relocated'], []);
+
+      const plants = [
+        ['void import /* trivia */ . meta . dir;', 'import.meta.dir'],
+        ['void (import.meta).dirname;', 'import.meta.dirname'],
+        ['void import.meta.path;', 'import.meta.path'],
+        ['void import.meta.url;', 'import.meta.url'],
+        ['void import.meta.filename;', 'import.meta.filename'],
+        ['void { __dirname };', '__dirname'],
+        ['void `path: ${__filename}`;', '__filename'],
+      ];
+      write(otherRoot, 'void import.meta.dir;');
+      write(suite, [...safeLines, ...plants.map(([source]) => source)].join('\n'));
+      const useRoot = 'use ROOT from selftest/support/root.ts';
+      expectFaults(['relocated'], [
+        ...plants.map(([, spelling], i) => `SELFTEST_MODULE_PATH: ${suite}:${safeLines.length + i + 1} uses ${spelling}; ${useRoot}`),
+        `SELFTEST_MODULE_PATH: ${otherRoot}:1 uses import.meta.dir; ${useRoot}`,
+      ]);
+    },
+    'ROOT resolves to the checkout, the safe fixture passes, and seven suite plants and one nested support plant fault at their exact source lines',
+    'extracted suites and support modules resolve checkout paths through the shared ROOT',
   );
 
   // --- TY22: the core suite names an absent corpus as a HOLE, and a present corpus that reaches nothing stays a FAIL --

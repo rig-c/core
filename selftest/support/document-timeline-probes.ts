@@ -74,3 +74,12 @@ const ANIMATION_ROSTER_ONLY: SingleTwin = {
 
 export { ANIMATION_ROSTER_ONLY, BLANK_LINE_LAYOUT_ONLY, docDropSlot, docKeys, docSlotKeysTwin, docSlotTimelines };
 export type { DocTimeline };
+
+/** One animation's constraint timelines, as the document groups them (`ik`, `transform`, `path`, `physics`, `slider`). */
+function docAnimationConstraints(doc: Record<string, unknown>, animation: string): Record<string, unknown[]> {
+  const found = (doc.animations as Array<{ name: string; constraints: Record<string, unknown[]> }>).find((a) => a.name === animation);
+  if (found === undefined) throw new Error(`the document has no animation "${animation}"`);
+  return found.constraints;
+}
+
+export { docAnimationConstraints };

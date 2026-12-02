@@ -1,8 +1,9 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { runPrepublish } from './prepublish_gate.ts';
+import { dirname, join } from 'node:path';
+import { MERGED_TALLY_SPEC, runPrepublish, selftestSourceDigest, tallyDecision } from './prepublish_gate.ts';
+import { selftestPopulationFaults, selftestSourcePaths } from './selftest_population.ts';
 
 const releaseEnvironment: NodeJS.ProcessEnv = {
   GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'sample/core', GITHUB_EVENT_NAME: 'push',
@@ -40,4 +41,89 @@ test('ordinary local entry retains its original typecheck, lint and unset-tally 
   const commands: string[] = [];
   expect(await runPrepublish('.', {}, { run: (_root, script) => { commands.push(script); return 0; } })).toBe(0);
   expect(commands).toEqual(['typecheck', 'lint', 'selftest']);
+});
+
+function withPopulation(check: (root: string, write: (path: string, source: string) => void) => void): void {
+  const root = mkdtempSync(join(tmpdir(), 'selftest-population-'));
+  try {
+    check(root, (path, source) => {
+      const target = join(root, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, source);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('selftest discovery sorts all three patterns and the digest binds nested paths and bytes', () => {
+  withPopulation((root, write) => {
+    write('selftest_z.ts', 'export {};');
+    write('selftest.ts', 'export {};');
+    write('selftest/deep/z.ts', 'export const value = 1;');
+    write('selftest/deep/a.ts', 'export {};');
+    write('other/selftest_omitted.ts', 'export {};');
+    write('selftest/deep/notes.md', 'ignored');
+    expect(selftestSourcePaths(root)).toEqual([
+      'selftest.ts', 'selftest/deep/a.ts', 'selftest/deep/z.ts', 'selftest_z.ts',
+    ]);
+    const before = selftestSourceDigest(root);
+    write('selftest/deep/notes.md', 'still ignored');
+    expect(selftestSourceDigest(root)).toBe(before);
+    write('selftest/deep/z.ts', 'export const value = 2;');
+    const edited = selftestSourceDigest(root);
+    expect(edited).not.toBe(before);
+    rmSync(join(root, 'selftest/deep/z.ts'));
+    write('selftest/deep/renamed.ts', 'export const value = 2;');
+    expect(selftestSourceDigest(root)).not.toBe(edited);
+  });
+});
+
+test('population rejects a file outside the static closure and follows transitive re-exports', () => {
+  withPopulation((root, write) => {
+    write('selftest.ts', '#!/usr/bin/env bun\nimport "./bridge.ts";\nimport "./selftest_legacy.ts";');
+    write('bridge.ts', 'export * from "./selftest/helpers/transitive.ts";');
+    write('selftest/helpers/transitive.ts', 'export const first = 1;');
+    write('selftest_legacy.ts', 'export {};');
+    expect(selftestPopulationFaults(root, [])).toEqual([]);
+    write('selftest/helpers/orphan.ts', 'export const second = 2;');
+    write('selftest/helpers/transitive.ts', 'export const first = 1;\nvoid import("./orphan.ts");');
+    expect(selftestPopulationFaults(root, [])).toEqual([
+      'SELFTEST_IMPORT_CLOSURE: selftest/helpers/orphan.ts is unreachable from selftest.ts by local static imports or re-exports',
+    ]);
+    write('selftest/helpers/transitive.ts', 'export const first = 1;\nexport * from "./orphan.ts";');
+    expect(selftestPopulationFaults(root, [])).toEqual([]);
+  });
+});
+
+test('population rejects an imported suite missing its actual registration name', () => {
+  withPopulation((root, write) => {
+    write('selftest.ts', 'import "./selftest/suites/extracted.ts";');
+    write('selftest/suites/extracted.ts', 'export function runExtracted() {}');
+    expect(selftestPopulationFaults(root, ['inline'])).toEqual([
+      'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 0',
+    ]);
+    expect(selftestPopulationFaults(root, ['inline', 'extracted'])).toEqual([]);
+    expect(selftestPopulationFaults(root, ['extracted', 'extracted'])).toEqual([
+      'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 2',
+    ]);
+  });
+});
+
+test('a missing or malformed harness cannot supply a digest or validate a tally', () => {
+  withPopulation((root, write) => {
+    expect(() => selftestSourceDigest(root)).toThrow('selftest.ts');
+    write('selftest.ts', 'export {};');
+    write('selftest', 'a file where the population directory should be');
+    const sourceFault = 'SELFTEST_POPULATION_READ: selftest/ must be a directory';
+    expect(() => selftestSourceDigest(root)).toThrow(sourceFault);
+    const head = 'a'.repeat(40);
+    const decision = tallyDecision({ spec: MERGED_TALLY_SPEC, commit: head, source: '' }, 'tally.json', {
+      head, dirty: [], source: '', sourceFault,
+    });
+    expect(decision.accepted).toBe(false);
+    if (!decision.accepted) {
+      expect(decision.reasons).toContain(`TALLY_SOURCE: this tree's selftest source digest could not be read (${sourceFault})`);
+    }
+  });
 });

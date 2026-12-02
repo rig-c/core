@@ -41,9 +41,12 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { selftestSourcePaths } from './selftest_population.ts';
+
+export { selftestSourcePaths };
 
 /** The merged tally document's format word. */
 export const MERGED_TALLY_SPEC = 'selftest-merged/1';
@@ -105,6 +108,7 @@ export interface TallyTree {
   /** `git status --porcelain` lines: anything here is a tree that is not the commit. */
   dirty: string[];
   source: string;
+  sourceFault?: string;
 }
 
 export type TallyDecision = { accepted: true; line: string } | { accepted: false; reasons: string[] };
@@ -114,12 +118,6 @@ export function treeHead(root: string): string | null {
   const read = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
   const sha = read.status === 0 ? read.stdout.trim() : '';
   return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
-}
-
-/** The checkout-local harness sources that write and replay a tally. */
-export function selftestSourcePaths(root: string): string[] {
-  const siblings = readdirSync(root).filter((name) => /^selftest_.*\.ts$/.test(name));
-  return ['selftest.ts', ...siblings].sort();
 }
 
 /** Bind each path to the exact bytes read, in a machine-independent order. */
@@ -134,9 +132,12 @@ export function selftestSourceDigest(root: string): string {
 export function treeOf(root: string): TallyTree {
   const status = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
   const dirty = status.status === 0 ? status.stdout.split('\n').filter((line) => line.trim() !== '') : ['`git status` could not be read'];
-  const selftest = join(root, 'selftest.ts');
-  const source = existsSync(selftest) ? selftestSourceDigest(root) : '';
-  return { head: treeHead(root), dirty, source };
+  const head = treeHead(root);
+  try {
+    return { head, dirty, source: selftestSourceDigest(root) };
+  } catch (error) {
+    return { head, dirty, source: '', sourceFault: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -162,7 +163,11 @@ export function tallyDecision(parsed: unknown, path: string, tree: TallyTree): T
   if (tree.dirty.length > 0) {
     reasons.push(`TALLY_DIRTY: the tree being published differs from its commit in ${tree.dirty.length} path(s) — ${tree.dirty.slice(0, 3).join('; ')} — so a tally of the commit is not a tally of it`);
   }
-  if (doc.source !== tree.source) reasons.push(`TALLY_SOURCE: the tally was written with selftest sources whose sha256 digest is ${short(doc.source)}, and this tree's is ${short(tree.source)}`);
+  if (tree.source === '') {
+    reasons.push(`TALLY_SOURCE: this tree's selftest source digest could not be read${tree.sourceFault ? ` (${tree.sourceFault})` : ''}`);
+  } else if (doc.source !== tree.source) {
+    reasons.push(`TALLY_SOURCE: the tally was written with selftest sources whose sha256 digest is ${short(doc.source)}, and this tree's is ${short(tree.source)}`);
+  }
 
   // The shards: one per index of the declared count, each green on its own record.
   const n = doc.n;

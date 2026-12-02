@@ -811,6 +811,7 @@ import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, 
 import { ALIASES } from './scripts/alias_tarball.ts';
 import { EXCLUDED_RECEIPT_KEYS, RECOGNISED_RECEIPT_SPECS } from './scripts/dependant_check.ts';
 import { VERIFY_NOVA_REMOTE, verifyNovaRemote } from './scripts/verify_nova.ts';
+import { selftestPopulationFaults } from './scripts/selftest_population.ts';
 import { judgeSquash, parseFaults, squashSubject, squashText } from './scripts/commit_parse.ts';
 import { rigFactsDerivationsOf, modelRigFacts, RIG_FACT_FAMILIES, rigFactsDerivations, rigFactsSpelling, sumTallies, type DerivationTally, type RigFactFamily, type RigFacts } from './tools/rig_facts.ts';
 import {
@@ -152798,6 +152799,15 @@ function main(): void {
     ...originDurationFaults(tally, wallSeconds),
     ...(tally.replay === null ? [] : replayFaults(tally.replay)),
   ];
+  if (SHARD === null && tally.skipped.length === 0) {
+    // A full verdict accounts for the runner's actual registration and every
+    // harness source it claims. A shard leaves this check to its merge.
+    try {
+      floorFaults.push(...selftestPopulationFaults(import.meta.dir, tally.registered));
+    } catch (error) {
+      floorFaults.push(error instanceof Error ? error.message : String(error));
+    }
+  }
   if (floorFaults.length > 0) {
     console.error('rigc selftest: this run cannot account for itself — that is not a pass, it is an empty gate');
     for (const fault of floorFaults) console.error(`  ${fault}`);

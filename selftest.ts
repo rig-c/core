@@ -842,6 +842,8 @@ import {
   type Fixture,
   writePlate,
 } from './fixtures/public.ts';
+import { PASS_PROBE_SETS, PASS_PROBE_DURATIONS } from './selftest/support/pass-probe-poses.ts';
+import { SPINE_PI_RELATIVE } from './selftest/support/spine-pi-tolerance.ts';
 import { axisTurn, freshTurnRecord, leverFractionWhy, leverHeader, leverLines, type LeverPlant, type LeverRead, leverReading, type LeverReading, recordTurn, type TurnRecord, WHIRL_HEADER, WHIRL_HZ, whirlLines, whirlReading, type WhirlAnimation, type WhirlPlant } from './src/whirl.ts';
 import { BLINK, BLINK_BOUND, BLINK_T, blinkAlpha, blinkEdgeSamples, blinkReductionInput, blinkShare, blinkSource, carriedShare as blinkCarriedShare, edgeDisplacement as blinkEdgeDisplacement, simplifiedLine } from './fixtures/blink.ts';
 import { exactDecimal, landingRates, maxSideOf, samplingOf } from './gallery/loop_seam.ts';
@@ -146608,15 +146610,6 @@ const PASS_PROBE_PAIRS: readonly PassPair[] = [
  */
 const PASS_PROBE_EPSILON = 0.01;
 
-/** The probe's sets: their frame count at `fps`, and the hip's pose at a time — angle (degrees, CCW), x scale, x shift. */
-const PASS_PROBE_SETS = {
-  swing: (t: number) => ({ theta: PASS_PLATE.swing * (t <= PASS_PLATE.duration / 2 ? t : PASS_PLATE.duration - t) / (PASS_PLATE.duration / 2), sx: 1, tx: 0 }),
-  swing_behind: (t: number) => ({ theta: PASS_PLATE.swing * (t <= PASS_PLATE.duration / 2 ? t : PASS_PLATE.duration - t) / (PASS_PLATE.duration / 2), sx: 1, tx: 0 }),
-  rest: (_t: number) => ({ theta: 0, sx: 1, tx: 0 }),
-  squash: (_t: number) => ({ theta: 0, sx: PASS_PLATE.squash.scale, tx: PASS_PLATE.squash.shift }),
-} as const;
-const PASS_PROBE_DURATIONS: Record<keyof typeof PASS_PROBE_SETS, number> = { swing: PASS_PLATE.duration, swing_behind: PASS_PLATE.duration, rest: 1, squash: 1 };
-
 /**
  * The longest run on one frame of the probe, derived from `PASS_PLATE` alone —
  * never read off a run. Every plate is drawn one texel to a unit inside its
@@ -148597,7 +148590,6 @@ function viewportProbeOutside(fps: number): DerivedOutside {
  * are compared exactly.
  */
 const SPINE_PI_UNITS = 1e-5;
-const SPINE_PI_RELATIVE = 1e-7;
 
 /** A reading of what reaches past the pin against the derived one — frames always; the overhang and sides where the reading carries them. */
 function viewportOutsideFaults(read: ReadonlyArray<{ set: string; slot: string; frames: number[]; most?: number; sides?: readonly Side[] }>, fps: number): string[] {

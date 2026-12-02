@@ -1922,7 +1922,7 @@ function runPoseSuite(): number {
   {
     const page = readFileSync(resolve(ROOT, 'docs/MOTION.md'), 'utf8');
     const fence = (name: string): Buffer | null => {
-      const m = page.match(new RegExp(`"${name.replace(/[.]/g, '\\.')}": "([A-Za-z0-9+/=]+)"`));
+      const m = page.match(new RegExp(`"${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}": "([A-Za-z0-9+/=]+)"`));
       return m === null ? null : Buffer.from(m[1], 'base64');
     };
     const files = ['parts/post.png', 'parts/arm.png', 'parts/flag.png', 'poseA.png'];

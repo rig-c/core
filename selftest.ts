@@ -1866,22 +1866,6 @@ function optsForCut(dir: string, entry: CutEntry): Options {
 
 
 
-/**
- * A fixture's options with its rig spec copied into `root` stating that the
- * skeleton declares no stage — `"width": null, "height": null` — and nothing
- * else changed. The manifest stays where it is, so every part resolves exactly
- * as the fixture's own build does and the crop is still there to be beaten.
- */
-function stagelessOptionsFor(fixture: Fixture, root: string, outName: string): Options {
-  const rig = JSON.parse(readFileSync(fixture.rigPath, 'utf8')) as Record<string, unknown>;
-  const header = (rig.skeleton ?? {}) as Record<string, unknown>;
-  rig.skeleton = { ...header, width: null, height: null };
-  const rigPath = join(root, `${basename(fixture.rigPath, '.rig.json')}.stageless.rig.json`);
-  writeFileSync(rigPath, `${JSON.stringify(rig, null, 2)}\n`);
-  const outDir = join(root, outName);
-  mkdirSync(outDir, { recursive: true });
-  return { ...optsForFixture(fixture), rigPath, outDir };
-}
 
 
 
@@ -2274,24 +2258,6 @@ function docKeys(timelines: DocTimeline[], name: string): Array<Record<string, u
   return found.keys;
 }
 
-/** A twin's way into a document's skin entry (issue #1025, cut 4c-2): one record of one skin's table, as the document spells it. */
-type DocRecord = Record<string, unknown>;
-function docSkinTable(doc: Record<string, unknown>, skin = 'default'): Record<string, Record<string, DocRecord>> {
-  const found = (doc.skins as Array<{ name: string; attachments: Record<string, Record<string, DocRecord>> }>).find((s) => s.name === skin);
-  if (found === undefined) throw new Error(`the document has no skin "${skin}"`);
-  return found.attachments;
-}
-function docRecord(doc: Record<string, unknown>, slot: string, placeholder: string, skin = 'default'): DocRecord {
-  const record = docSkinTable(doc, skin)[slot]?.[placeholder];
-  if (record === undefined) throw new Error(`the document's skin "${skin}" has no record "${placeholder}" on slot "${slot}"`);
-  return record;
-}
-/** A weighted record's bindings, per vertex, as the document states them. */
-function docBindings(record: DocRecord): Array<Array<{ bone: string; x: number; y: number; weight: number }>> {
-  const vertices = record.vertices as { weighted: boolean; bindings?: Array<Array<{ bone: string; x: number; y: number; weight: number }>> };
-  if (!vertices.weighted || vertices.bindings === undefined) throw new Error('the record is not weighted');
-  return vertices.bindings;
-}
 /** The first constraint of `kind` the document declares. */
 function docConstraint(doc: Record<string, unknown>, kind: string): DocRecord {
   const found = (doc.constraints as DocRecord[]).find((c) => c.kind === kind);
@@ -15480,34 +15446,6 @@ function shownRegion(skeletonText: string, atlasText: string, animation: string,
   return (shown.sequence.regions[shown.sequence.resolveIndex(pose)] as TextureAtlasRegion | null)?.name ?? null;
 }
 
-/**
- * Compile one motion spec against the probe rig and gate the result.
- *
- * ⚠️ The profile is a parameter and it matters. Under `spine` the renderer-policy
- * assertions do not run AT ALL — they are reported on a third channel,
- * `profileSkipped`, which is neither a pass nor a skip — so a control that wants
- * to see one of them SKIP has to ask for the profile that runs it. Reading
- * `skipped` alone under the wrong profile produces a confident, wrong answer.
- */
-function gateProbe(
-  dirs: ProbeDirs,
-  motion: Record<string, unknown>,
-  profile: ValidateProfile = 'spine',
-): ReturnType<typeof validate> {
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  const opts: Options = { rigPath: dirs.rigPath, motionPath, outDir: dirs.outDir, imagesDir: dirs.dir };
-  const result = compile(opts);
-  return validate({
-    skeletonText: result.skeletonText,
-    atlasText: result.atlasText,
-    atlasDir: opts.outDir,
-    declaredDurations: result.declaredDurations,
-    modelText: threadedModel(result, result.atlasText),
-    rig: result.rig,
-    profile,
-  });
-}
 
 
 /**
@@ -18938,123 +18876,9 @@ function withParserDefaultsWrittenBack(skeleton: object, table: ParserDefaultTab
 // type 4 from the same tool in the same command and sailed through, which is why
 // the author could not see any property of their own that explained the split.
 
-/** Palette and pixel plan for one synthetic part, in a colour type `Plate` cannot write. */
-interface TypedPng {
-  /** 0 greyscale, 2 truecolour, 3 indexed. Types 4 and 6 come from `Plate` instead. */
-  colourType: 0 | 2 | 3;
-  /** Emit a `tRNS` chunk: a palette alpha table for type 3, one invisible colour for 0 and 2. */
-  trns: boolean;
-}
 
-/**
- * Write an 8-bit PNG in a colour type `tools/plate.ts` does not produce.
- *
- * The pixels are a checkerboard for the same reason every other fixture's are —
- * a flat fill hides a wrong mapping — but nothing here is measured. The only
- * load-bearing property is the chunk list: which colour type the IHDR declares,
- * and whether a `tRNS` chunk sits between `PLTE` and `IDAT` where the spec puts
- * it. That is exactly the surface `readPngInfo` reads and A19 judges.
- */
-function writeTypedPng(path: string, width: number, height: number, spec: TypedPng): void {
-  const samples = spec.colourType === 2 ? 3 : 1;
-  const stride = width * samples + 1;
-  const raw = new Uint8Array(height * stride);
-  for (let y = 0; y < height; y++) {
-    raw[y * stride] = 0; // filter: none, as `encodePng` does
-    for (let x = 0; x < width; x++) {
-      const on = (Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0;
-      const at = y * stride + 1 + x * samples;
-      if (spec.colourType === 3) {
-        // Palette index 0 is the entry `tRNS` makes invisible, so the "off"
-        // squares are the transparent ones when a tRNS chunk is present.
-        raw[at] = on ? 1 : 0;
-      } else if (spec.colourType === 0) {
-        raw[at] = on ? 220 : 30;
-      } else {
-        raw[at] = on ? 220 : 30;
-        raw[at + 1] = on ? 210 : 40;
-        raw[at + 2] = on ? 200 : 50;
-      }
-    }
-  }
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = spec.colourType;
-  const parts: Uint8Array[] = [PNG_SIGNATURE, pngChunk('IHDR', ihdr)];
-  if (spec.colourType === 3) {
-    parts.push(pngChunk('PLTE', new Uint8Array([30, 40, 50, 220, 210, 200])));
-    // One alpha byte per palette entry, shortest-first: entry 0 invisible.
-    if (spec.trns) parts.push(pngChunk('tRNS', new Uint8Array([0])));
-  } else if (spec.trns) {
-    // One colour declared invisible: a 16-bit sample per channel, big-endian.
-    parts.push(
-      pngChunk('tRNS', spec.colourType === 0 ? new Uint8Array([0, 30]) : new Uint8Array([0, 30, 0, 40, 0, 50])),
-    );
-  }
-  parts.push(pngChunk('IDAT', new Uint8Array(deflateSync(raw, { level: 9 }))));
-  parts.push(pngChunk('IEND', new Uint8Array(0)));
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  writeFileSync(path, out);
-}
 
-/**
- * Write a greyscale+alpha (colour type 4) PNG — the file that always passed.
- *
- * `Plate` cannot write this one either, and it is not a `TypedPng`: it carries a
- * real per-pixel alpha channel rather than a `tRNS` chunk, which is the whole
- * point of having it here.
- */
-function writeGreyAlphaPng(path: string, width: number, height: number): void {
-  const stride = width * 2 + 1;
-  const raw = new Uint8Array(height * stride);
-  for (let y = 0; y < height; y++) {
-    raw[y * stride] = 0;
-    for (let x = 0; x < width; x++) {
-      const at = y * stride + 1 + x * 2;
-      raw[at] = (Math.floor(x / 4) + Math.floor(y / 4)) % 2 === 0 ? 220 : 30;
-      raw[at + 1] = x < 2 || y < 2 || x >= width - 2 || y >= height - 2 ? 0 : 255;
-    }
-  }
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
-  ihdr[8] = 8;
-  ihdr[9] = 4;
-  const parts = [
-    PNG_SIGNATURE,
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', new Uint8Array(deflateSync(raw, { level: 9 }))),
-    pngChunk('IEND', new Uint8Array(0)),
-  ];
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  writeFileSync(path, out);
-}
 
-/**
- * An RGBA file (colour type 6) at full alpha everywhere except the one texel
- * `clearAt` names, which is alpha 0; `null` names none. The header of every such
- * file says "can be transparent" — the texels are what differ.
- */
-function writeSolidRgbaPng(path: string, width: number, height: number, clearAt: [number, number] | null): void {
-  const plate = new Plate(width, height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) plate.set(x, y, [120, 90, 60, 255]);
-  if (clearAt !== null) plate.set(clearAt[0], clearAt[1], [120, 90, 60, 0]);
-  plate.writePng(path);
-}
 
 /**
  * A truecolour file (colour type 2) with no `tRNS` whose chunk list is whole and
@@ -19083,7 +18907,6 @@ function writeUndecodableTruecolourPng(path: string, width: number, height: numb
   writeFileSync(path, out);
 }
 
-const A19 = 'A19_OVERLAY_PNGS_HAVE_ALPHA';
 
 /**
  * Replace the probe rig's `block.png` with one of these files and gate the rig.
@@ -19103,103 +18926,9 @@ function gatePartImage(write: (path: string) => void): ReturnType<typeof validat
   return gateProbe(dirs, STATIC_MOTION, 'rig-play');
 }
 
-/**
- * A private copy of a generated fixture, so a case can rewrite its art.
- *
- * ⚠️ Not a second call to the fixture's builder: every builder writes into the
- * one per-run root (`fixtureRoot` in `fixtures/public.ts`), so calling it again
- * rewrites the directory every other suite is reading.
- */
-function privateFixtureCopy(fixture: Fixture, prefix: string): Fixture {
-  const dir = join(mkdtempSync(join(harnessTemp(), prefix)), basename(fixture.dir));
-  cpSync(fixture.dir, dir, { recursive: true });
-  const moved = (path: string): string => join(dir, relative(fixture.dir, path));
-  return {
-    ...fixture,
-    dir,
-    rigPath: moved(fixture.rigPath),
-    motionPath: moved(fixture.motionPath),
-    manifestPath: moved(fixture.manifestPath),
-    outDir: moved(fixture.outDir),
-  };
-}
 
-interface ManifestPartWindow {
-  slot: string;
-  image: string;
-  w: number;
-  h: number;
-}
 
-/**
- * Read off a fixture's manifest: its base plate — the part whose window IS the
- * crop — and its first plain overlay, a part with an `image`, no mesh and a
- * window that is not the crop.
- *
- * Read from the manifest rather than from the compiled rig on purpose: the
- * controls below measure the channel that carries the base plate to `A19`, so
- * they must not learn which part it is from that same channel.
- */
-function manifestBaseAndOverlay(fixture: Fixture): { base: ManifestPartWindow; overlay: ManifestPartWindow } {
-  const manifest = JSON.parse(readFileSync(fixture.manifestPath, 'utf8')) as {
-    crop: { w: number; h: number };
-    parts: Array<{ slot: string; image?: string | null; offset: [number, number]; size?: [number, number]; mesh?: unknown }>;
-  };
-  const windowOf = (part: (typeof manifest.parts)[number]): ManifestPartWindow => {
-    const [w, h] = part.size ?? [manifest.crop.w, manifest.crop.h];
-    return { slot: part.slot, image: part.image ?? '', w, h };
-  };
-  const isCrop = (part: (typeof manifest.parts)[number]): boolean => {
-    const win = windowOf(part);
-    return part.offset[0] === 0 && part.offset[1] === 0 && win.w === manifest.crop.w && win.h === manifest.crop.h;
-  };
-  const base = manifest.parts.find((part) => part.image && isCrop(part));
-  const overlay = manifest.parts.find((part) => part.image && !part.mesh && !isCrop(part));
-  if (!base || !overlay) throw new Error(`the fixture manifest at ${fixture.manifestPath} has no base plate or no plain overlay`);
-  return { base: windowOf(base), overlay: windowOf(overlay) };
-}
 
-/**
- * Compile `opts`, then gate the build twice under `profile`: as compiled (one
- * part per page) and packed onto shared pages, the pair `build --pack` gates.
- * The packed pair is written into `<outDir>/packed` as `skeleton.json` and
- * `skeleton.atlas`, so `rigc validate <dir>` can be pointed at it.
- */
-function gateLooseAndPacked(
-  opts: Options,
-  profile: ValidateProfile,
-): {
-  result: CompileResult;
-  loose: ReturnType<typeof validate>;
-  packed: ReturnType<typeof validate>;
-  packedDir: string;
-  packedAtlas: string;
-} {
-  const result = compile(opts);
-  const gate = (atlasText: string, atlasDir: string): ReturnType<typeof validate> =>
-    validate({
-      skeletonText: result.skeletonText,
-      atlasText,
-      atlasDir,
-      declaredDurations: result.declaredDurations,
-      modelText: threadedModel(result, atlasText),
-      rig: result.rig,
-      profile,
-    });
-  const packedDir = join(opts.outDir, 'packed');
-  mkdirSync(packedDir, { recursive: true });
-  const pack = packAtlas(packInputsOf(result.images), { padding: DEFAULT_PADDING });
-  for (const page of pack.pages) page.plate.writePng(join(packedDir, page.name));
-  writeFileSync(join(packedDir, 'skeleton.atlas'), pack.atlasText);
-  writeFileSync(join(packedDir, 'skeleton.json'), result.skeletonText);
-  return {
-    result,
-    loose: gate(result.atlasText, opts.outDir),
-    packed: gate(pack.atlasText, packedDir),
-    packedDir,
-    packedAtlas: pack.atlasText,
-  };
-}
 
 /**
  * The static probe with no stage and one opaque RGBA backdrop as big as the
@@ -20624,127 +20353,9 @@ function runEventSuite(): number {
 // controls assert the mix the runtime applied, the rotation the constrained bone
 // actually took, and the world position the deformed vertex actually moved to.
 
-/**
- * A rig with the three things the families need: an IK chain with a target, a
- * transform constraint whose mixes are all off at setup, an UNWEIGHTED mesh and
- * a WEIGHTED one whose third vertex deliberately carries two bones.
- *
- * The two meshes are the point of the deform half. A deform array is one `x, y`
- * pair per vertex on the first and one pair per bone INFLUENCE on the second, so
- * a suite with only one of them would prove the emitter right about half the
- * meshes in the world and say nothing about the other half.
- */
-const TIMELINE_RIG = {
-  bones: [
-    { name: 'root' },
-    { name: 'thigh', parent: 'root', x: 0, y: 0, length: 20 },
-    { name: 'shin', parent: 'thigh', x: 20, y: 0, length: 20 },
-    { name: 'foot-target', parent: 'root', x: 30, y: -10 },
-    { name: 'aim', parent: 'root', x: 0, y: 30, rotation: 40 },
-  ],
-  slots: [
-    // `flat` hangs off the ROOT on purpose: T04 measures a world vertex, and a
-    // slot on a constrained bone would move for two reasons at once — the IK
-    // swinging the chain and the deform — which is a measurement of neither.
-    { name: 'flat', bone: 'root', attachment: 'flat' },
-    { name: 'bound', bone: 'thigh', attachment: 'bound' },
-  ],
-  skins: {
-    default: {
-      flat: {
-        flat: {
-          type: 'mesh',
-          image: 'block.png',
-          path: 'block',
-          uvs: [0, 0, 1, 0, 1, 1, 0, 1],
-          triangles: [0, 1, 2, 0, 2, 3],
-          // Unweighted: one x, y per uv pair, so `vertices.length === uvs.length`
-          // and the deform array is 8 long — one pair per vertex.
-          vertices: [0, 0, 12, 0, 12, 8, 0, 8],
-          hull: 4,
-          width: 12,
-          height: 8,
-        },
-      },
-      bound: {
-        bound: {
-          type: 'mesh',
-          image: 'marker.png',
-          path: 'marker',
-          uvs: [0, 0, 1, 0, 1, 1, 0, 1],
-          triangles: [0, 1, 2, 0, 2, 3],
-          // Weighted, bound by name. Vertex 2 carries two bones on purpose: it is
-          // the vertex `fromVertex` must refuse, and the reason the deform array
-          // is 10 long (5 influences) rather than 8.
-          weights: [
-            [{ bone: 'thigh', x: 0, y: 0, weight: 1 }],
-            [{ bone: 'thigh', x: 6, y: 0, weight: 1 }],
-            [
-              { bone: 'thigh', x: 6, y: 6, weight: 0.5 },
-              { bone: 'shin', x: -14, y: 6, weight: 0.5 },
-            ],
-            [{ bone: 'thigh', x: 0, y: 6, weight: 1 }],
-          ],
-          hull: 4,
-          width: 6,
-          height: 6,
-        },
-      },
-    },
-  },
-  constraints: [
-    // Both start muted, so "the animation turned it on" is a measurable event
-    // rather than a value that was already there — which is exactly the idiom
-    // issue #88 found in spineboy's aim rig.
-    { name: 'leg-ik', type: 'ik', bones: ['thigh', 'shin'], target: 'foot-target', mix: 0 },
-    {
-      name: 'aim-shin',
-      type: 'transform',
-      bones: ['shin'],
-      source: 'aim',
-      properties: { rotate: { to: { rotate: {} } } },
-      mixRotate: 0,
-    },
-  ],
-};
 
 
-/** Compile the timeline probe and load the result through spine-core. */
-function timelinePosable(dirs: ProbeDirs, motion: Record<string, unknown>): Posable {
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  const built = compile({ rigPath: dirs.rigPath, motionPath, outDir: dirs.outDir, imagesDir: dirs.dir });
-  return posableFromText(built.skeletonText, built.atlasText, dirs.outDir);
-}
 
-/**
- * Pose the skeleton at one time the way `sampleAnimation` does — by accumulating
- * `1/fps`, not by seeking.
- *
- * ⚠️ Seeking (`state.update(t)` once) and accumulating do not land on the same
- * number, and the difference is the whole subject of AUTHORING §10.3: a player
- * reaches sample *i* by adding `1/fps` *i* times, which for many *i* lands a few
- * ULPs BELOW `i/fps`. A stepped key written at exactly that time is then never
- * seen. So the sampler here has to accumulate or it would test a thing no runtime
- * does.
- */
-function poseAtSample(data: SkeletonData, animation: string, fps: number, sample: number): Skeleton {
-  const skeleton = new Skeleton(data);
-  const state = new AnimationState(new AnimationStateData(data));
-  state.setAnimation(0, animation, false);
-  skeleton.setupPose();
-  state.apply(skeleton);
-  skeleton.update(0);
-  skeleton.updateWorldTransform(Physics.reset);
-  const step = 1 / fps;
-  for (let i = 0; i < sample; i++) {
-    state.update(step);
-    state.apply(skeleton);
-    skeleton.update(step);
-    skeleton.updateWorldTransform(Physics.update);
-  }
-  return skeleton;
-}
 
 
 function runConstraintAndDeformSuite(): number {
@@ -23901,11 +23512,6 @@ function emittedPhysicsTimelines(skeleton: Record<string, unknown> | undefined):
 
 
 
-/** The `deform` key array of one slot in an emitted animation, for a mutant to edit. */
-function deformKeysOf(animation: Record<string, unknown>, slot: string): Array<Record<string, unknown>> {
-  const attachments = animation.attachments as Record<string, Record<string, Record<string, Record<string, unknown>>>>;
-  return attachments.default[slot][slot].deform as Array<Record<string, unknown>>;
-}
 
 /**
  * `gateProbeArtifacts`, but a refusal comes back as a string instead of taking
@@ -24266,17 +23872,6 @@ const PROBE_DEFAULT_SKIN = {
   marker: { marker: { image: 'marker.png' } },
 };
 
-/**
- * The same default skin with slot `marker` left EMPTY, for every control whose
- * named skins fill that slot.
- *
- * 🚨 Issue #567: a placeholder the default skin and a named skin both fill is
- * refused, because two editor round trips showed the editor holds no such shape.
- * So a control about per-skin art puts the shared entry in a NAMED skin (`base`)
- * or leaves it out — which is what the refusal's own remedy tells an author to
- * do, and a fixture that could not follow its own message would be a poor one.
- */
-const PROBE_BLOCK_ONLY_SKIN = { block: { block: { image: 'block.png' } } };
 
 /** One slider on one dial, with whatever flags the case is about. */
 function pairSlider(name: string, animation: string, bone: string, patch: Record<string, unknown> = {}): Record<string, unknown> {
@@ -34858,423 +34453,14 @@ function runAxesCases(sayHere: (name: string, ok: boolean, detail: string, why: 
 // not one (issue #296)
 // ---------------------------------------------------------------------------
 
-/**
- * The half-width of the turn probe's plate, which IS the sphere radius the
- * projection is derived on: a column at `x` sits at depth `z = √(R² − x²)`.
- * docs/FACE.md §1 derives that and §4.2 the fold it implies.
- */
-const TURN_R = 170;
-/** Column positions, and the shipped `gallery/portrait` grid's own five. */
-const TURN_COLUMNS = [-162, -120, 0, 120, 162];
-/** Row positions. Five rows over a 380-tall plate, as the portrait grid has. */
-const TURN_ROWS = [180, 90, 0, -90, -180];
 
-/**
- * The order the fixture lists its grid in: the perimeter first — top row, right
- * column, bottom row, left column — then the interior, row-major. Each entry is
- * the row-major id `row · columns + column` of the vertex at that position.
- *
- * Spine's `hull` is the first `hull` vertices of the list in order, and rigc
- * derives it from the triangles and refuses a list arranged any other way
- * (issue #368) — a row-major grid's perimeter is interleaved with its interior
- * and is refused by name. This is the order `gallery/portrait` ships in, so a
- * flipped triangle's index means the same thing in both, and `turnColumn` is
- * how a case reads an emitted vertex index back to its column.
- */
-const TURN_ORDER: number[] = (() => {
-  const cols = TURN_COLUMNS.length;
-  const rows = TURN_ROWS.length;
-  const id = (c: number, r: number): number => r * cols + c;
-  const perimeter: number[] = [];
-  for (let c = 0; c < cols; c++) perimeter.push(id(c, 0));
-  for (let r = 1; r < rows; r++) perimeter.push(id(cols - 1, r));
-  for (let c = cols - 2; c >= 0; c--) perimeter.push(id(c, rows - 1));
-  for (let r = rows - 2; r >= 1; r--) perimeter.push(id(0, r));
-  const seen = new Set(perimeter);
-  return [...perimeter, ...[...Array(cols * rows).keys()].filter((v) => !seen.has(v))];
-})();
 
-/** The column an emitted vertex index sits in. */
-function turnColumn(vertex: number): number {
-  return TURN_ORDER[vertex] % TURN_COLUMNS.length;
-}
 
-/**
- * The angle at which THIS column table folds, from the closed form rather than
- * from a search: `tan θ = Δx/Δz` over adjacent columns, minimised over the pairs
- * (docs/FACE.md §4.2). Turning one way, only one side's pairs can cross, which
- * is what the positive filter is.
- *
- * ⚠️ Derived at run time on purpose. A literal `31.372` here would be a measured
- * number hardcoded into a mutant — the thing `CLAUDE.md`'s selftest rules forbid
- * — and it would stop agreeing the moment somebody edited `TURN_COLUMNS`.
- */
-function foldAngleDegrees(columns: number[], radius: number): number {
-  const z = (x: number): number => Math.sqrt(radius * radius - x * x);
-  let best = Infinity;
-  for (let i = 0; i + 1 < columns.length; i++) {
-    const dx = columns[i] - columns[i + 1];
-    const dz = z(columns[i]) - z(columns[i + 1]);
-    const angle = (Math.atan(dx / dz) * 180) / Math.PI;
-    if (angle > 0) best = Math.min(best, angle);
-  }
-  return best;
-}
 
-/**
- * One row of the deform run: the x shift each column takes when the sphere turns
- * by `degrees`, from the same closed form.
- *
- * `x·(cos t − 1) − z·sin t` is the projected displacement, and the `y` of every
- * pair is 0 — a yaw moves nothing vertically.
- */
-/**
- * Six decimals, which is the grid the compiler writes every emitted number on.
- * Local rather than imported because `r6` is private to three modules in `src/`
- * and this file is not the place to widen any of their surfaces.
- */
-function round6(n: number): number {
-  return Math.round(n * 1e6) / 1e6;
-}
 
-function turnRow(degrees: number): number[] {
-  const t = (degrees * Math.PI) / 180;
-  return TURN_COLUMNS.flatMap((x) => {
-    const z = Math.sqrt(TURN_R * TURN_R - x * x);
-    return [round6(x * (Math.cos(t) - 1) - z * Math.sin(t)), 0];
-  });
-}
 
-interface TurnBuild {
-  dir: string;
-  opts: Options;
-  result: CompileResult;
-  /**
-   * The deform run this build wrote into its own motion spec, so a case can
-   * derive a bound from the INPUT instead of typing one beside the output.
-   *
-   * ⭐ The input half specifically. `DW08` compares the report block against the
-   * number of keys that carry no offsets, and both the block and the emitted
-   * skeleton come out of the same compile — so a bound read off either would
-   * move with the defect and agree with itself. This does not.
-   */
-  deformKeys: ReadonlyArray<Record<string, unknown>>;
-}
 
-/**
- * A 5×5 grid mesh over its own plate, with one deform key generated from the
- * projection above — the smallest rig that can carry the failure #296 is about.
- *
- * The mesh is AUTHORED and unweighted, which is what `gallery/portrait`'s head
- * is: an authored grid takes its pose from the slot bone, and the deform array
- * is then one `x, y` pair per vertex in that bone's own space. That is also the
- * shape in which the projection above is the whole of the geometry, so a reader
- * can check the numbers against the columns.
- */
-function buildTurnRig(
-  row: number[],
-  extra: {
-    invariants?: Record<string, unknown>;
-    slots?: Array<Record<string, unknown>>;
-    skins?: Record<string, unknown>;
-    /** State the model on the key instead of transcribing `row` (issue #294). */
-    transform?: Record<string, unknown>;
-    /**
-     * The moving key's time. `0.5` by default because it is exact in float32 and
-     * the DW/DT cases quote it; #316's cases pass `0.62` — `gallery/portrait`'s
-     * own time, and one that is NOT exact in float32, so a report matching a
-     * compiled `transform` to a loaded key has to tolerate the rounding.
-     */
-    time?: number;
-    /**
-     * Slot tracks alongside the deform — an `rgba` fade or an `attachment` swap,
-     * which is how a face gets past its own turn ceiling (issue #401) and
-     * therefore how the DW06+ cases put the mesh out of sight at the key that
-     * folds.
-     */
-    tracks?: Array<Record<string, unknown>>;
-    /**
-     * A second attachment in the same slot's skin, with a plate of its own, so a
-     * case can key `attachment` to something OTHER than null. "Shows nothing" and
-     * "shows another part" reach A39 down different branches and the second is
-     * the one a real crossfade uses.
-     */
-    swapTo?: string;
-    /**
-     * A second animation carrying the SAME deform timeline under its own name and
-     * its own tracks. The loophole control: an exemption earned in one animation
-     * must not travel to another.
-     */
-    also?: { name: string; tracks?: Array<Record<string, unknown>> };
-    /**
-     * The deform run written out in full, in place of the three-key `{ t } ->
-     * row -> { t }` shape above (issue #403).
-     *
-     * The between-keys cases need to state what happens BETWEEN two keys, which
-     * means writing both of them: a table that is not `row`, or a curve on the
-     * segment. `{ mid: true }` in an entry is replaced by the transcribed `row`,
-     * so a case that only wants a curve on the usual fold does not restate the
-     * table.
-     */
-    deformKeys?: Array<Record<string, unknown>>;
-    /**
-     * Slider constraints applying the deform animation (issue #407).
-     *
-     * ⭐ The whole of #407 is that an animation a slider applies is never played
-     * on a track, so the only way to build the case is to put one here: each
-     * entry is a rig-spec `slider` minus its `type`, and every `bone` it names
-     * that the rig does not already have is added as a child of `root` at the
-     * origin — a dial, which is what a driving bone is.
-     */
-    sliders?: Array<Record<string, unknown>>;
-    /**
-     * Put the slot's attachments in a NAMED skin of this name instead of in the
-     * default one, and key the deform timeline on it (issue #583).
-     *
-     * ⭐ One option rather than two, because the format does not let them come
-     * apart: a deform timeline is keyed on a `skin / slot / attachment` triple,
-     * so moving the mesh moves the timeline with it. The default skin is then
-     * left EMPTY, which is what makes the case sharp — a pose that wears nothing
-     * resolves the slot through `defaultSkin` alone and finds no attachment at
-     * all, which is exactly the SKIP #583 is about.
-     */
-    meshSkin?: string;
-    /**
-     * `"skin": true` on every dial bone and on every slider in `sliders`, with
-     * `meshSkin` activating them (issue #583).
-     *
-     * The other two thirds of what `Skeleton.setSkin` does: `updateCache` leaves
-     * a `skinRequired` bone inactive and a `skinRequired` constraint out of the
-     * cache under any skin that does not list them, so a pose that wears nothing
-     * has the slider switched off rather than merely undressed.
-     */
-    skinRequiredDials?: boolean;
-    /**
-     * A second deform timeline in the same animation, on a `path` attachment
-     * (issue #696).
-     *
-     * ⭐ The mesh is what this fixture is for, and that is the point: a path has
-     * a vertex array and NO triangles, so the survey passes over it — and the
-     * one thing that has to stay true is that passing over it does not cost the
-     * MESH its measurement. No rig in this tree keys both, so the interaction
-     * could not be stated without a rig that does.
-     *
-     * The curve is `PATH_RIG`'s own straight track, on `root` rather than on the
-     * head, so nothing about the grid moves.
-     */
-    pathDeform?: Array<Record<string, unknown>>;
-    /**
-     * A rotation on `root`, which every dial above hangs off (issue #419).
-     *
-     * ⭐ The only way to reach a case where the field that drives a slider is not
-     * the one its `property` names. `FromX.value` under `local: false` returns
-     * `parent.a·x + parent.b·y + parent.worldX`, so what moves a world reading is
-     * the PARENT's business: at 45° local `x` and local `y` move it equally, at
-     * 90° local `x` does not move it at all. Nothing on the slider can express
-     * that, and turning the driving bone itself cannot either.
-     */
-    rootRotation?: number;
-  } = {},
-): TurnBuild {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-turn-'));
-  const width = TURN_R * 2;
-  const height = 380;
-  writeOverlayProbePng(join(dir, 'head.png'), width, height, [200, 170, 150, 255]);
-  const uvs: number[] = [];
-  const vertices: number[] = [];
-  for (const id of TURN_ORDER) {
-    const x = TURN_COLUMNS[id % TURN_COLUMNS.length];
-    const y = TURN_ROWS[Math.floor(id / TURN_COLUMNS.length)];
-    uvs.push(round6(x / width + 0.5), round6(0.5 - y / height));
-    vertices.push(x, y);
-  }
-  // The quads in row-major ids, each split into the two triangles
-  // `gallery/portrait` declares, then each id mapped to its place in the
-  // perimeter-first list — so a flipped triangle's index means the same thing
-  // in both.
-  const position = new Map(TURN_ORDER.map((id, i) => [id, i]));
-  const triangles: number[] = [];
-  for (let r = 0; r + 1 < TURN_ROWS.length; r++) {
-    for (let c = 0; c + 1 < TURN_COLUMNS.length; c++) {
-      const tl = r * TURN_COLUMNS.length + c;
-      const tr = tl + 1;
-      const bl = tl + TURN_COLUMNS.length;
-      const br = bl + 1;
-      triangles.push(...[tl, bl, br, tl, br, tr].map((id) => position.get(id)!));
-    }
-  }
-  const attachments: Record<string, unknown> = {
-    head: { type: 'mesh', image: 'head.png', width, height, uvs, triangles, vertices },
-  };
-  if (extra.swapTo !== undefined) {
-    writeOverlayProbePng(join(dir, `${extra.swapTo}.png`), 20, 20, [90, 60, 40, 255]);
-    attachments[extra.swapTo] = { type: 'region', image: `${extra.swapTo}.png`, width: 20, height: 20 };
-  }
-  const rigPath = join(dir, 'turn.rig.json');
-  // A dial for every driving bone a slider names, so a case states the mapping
-  // and nothing else (issue #407).
-  const dials = [
-    ...new Set((extra.sliders ?? []).map((s) => String(s.bone ?? '')).filter((name) => name.length > 0)),
-  ].map((name) => ({ name, parent: 'root', x: 400, y: 400, ...(extra.skinRequiredDials ? { skin: true } : {}) }));
-  // The skin table. `meshSkin` moves the whole attachment table into a named
-  // skin and leaves the default one empty; `skinRequiredDials` adds the member
-  // lists that switch the dial bones and their sliders on under it, which is the
-  // long form (`{ attachments, bones, slider }`) rather than the short one.
-  // The path, its slot and the bone it carries — present only when a case asked
-  // for one, so every rig built without `pathDeform` is the file it always was.
-  const pathSlot = extra.pathDeform === undefined ? [] : [{ name: 'track', bone: 'root', attachment: 'track' }];
-  const pathAttachments =
-    extra.pathDeform === undefined
-      ? {}
-      : { track: { track: { type: 'path', vertexCount: PATH_TRACK.vertexCount, vertices: PATH_TRACK.vertices } } };
-  const skinTable: Record<string, unknown> =
-    extra.meshSkin === undefined
-      ? { default: { head: attachments, ...pathAttachments } }
-      : {
-          default: { ...pathAttachments },
-          [extra.meshSkin]: extra.skinRequiredDials
-            ? {
-                attachments: { head: attachments },
-                bones: dials.map((d) => d.name),
-                slider: (extra.sliders ?? []).map((s) => String(s.name)),
-              }
-            : { head: attachments },
-        };
-  writeFileSync(
-    rigPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-rig/1',
-        name: 'turn_probe',
-        skeleton: { width: 800, height: 800 },
-        invariants: extra.invariants ?? { meshSlots: 1, meshTriangles: 40 },
-        bones: [
-          extra.rootRotation === undefined ? { name: 'root' } : { name: 'root', rotation: extra.rootRotation },
-          { name: 'head', parent: 'root', x: 400, y: 400 },
-          ...dials,
-          ...(extra.pathDeform === undefined ? [] : [{ name: 'rider', parent: 'root', x: 0, y: 0, length: 20 }]),
-        ],
-        slots: [...(extra.slots ?? [{ name: 'head', bone: 'head', attachment: 'head' }]), ...pathSlot],
-        // ⚠️ The condition is still "did a case ask for either", not "is the list
-        // non-empty": a case passing `sliders: []` emitted an empty
-        // `constraints` array before #696 and has to go on emitting one.
-        ...(extra.sliders !== undefined || extra.pathDeform !== undefined
-          ? {
-              constraints: [
-                ...(extra.sliders ?? []).map((s) => ({
-                  type: 'slider',
-                  ...s,
-                  ...(extra.skinRequiredDials ? { skin: true } : {}),
-                })),
-                ...(extra.pathDeform === undefined ? [] : [{ ...PATH_RIDE_CONSTRAINT }]),
-              ],
-            }
-          : {}),
-        skins: extra.skins ?? skinTable,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  const motionPath = join(dir, 'turn.motion.json');
-  // The one key is either the TRANSCRIBED table — `row` repeated down the grid,
-  // which is what `gallery/portrait` shipped before #294 — or the same model
-  // STATED, which is what it ships now. Both spellings exist here so a case can
-  // compare them, and comparing them is the generator's only real control: the
-  // test derives the projection from docs/FACE.md §1 and `src/deformgen.ts`
-  // derives it from the same line, so agreement is the claim and a byte
-  // difference is a defect in one of the two.
-  const midTime = extra.time ?? 0.5;
-  // The transcribed table is one pair per vertex IN LIST ORDER, so each vertex
-  // takes its own column's pair out of `row` rather than `row` repeated per row.
-  const midKey =
-    extra.transform === undefined
-      ? { t: midTime, fromVertex: 0, vertices: TURN_ORDER.flatMap((id) => [row[2 * (id % TURN_COLUMNS.length)], row[2 * (id % TURN_COLUMNS.length) + 1]]) }
-      : { t: midTime, transform: extra.transform };
-  // The three-key run, or the one a between-keys case wrote out in full with
-  // `{ mid: true }` standing in for the transcribed table.
-  const deformKeys =
-    extra.deformKeys === undefined
-      ? [{ t: 0 }, midKey, { t: 1 }]
-      : extra.deformKeys.map((k) => (k.mid === true ? { ...midKey, ...k, mid: undefined } : k));
-  writeFileSync(
-    motionPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-motion/1',
-        archetype: 'turn_probe',
-        cut: 'turn_probe',
-        easings: {},
-        animations: {
-          turn: {
-            duration: 1,
-            loop: false,
-            tracks: extra.tracks ?? [],
-            deform: [
-              {
-                ...(extra.meshSkin === undefined ? {} : { skin: extra.meshSkin }),
-                slot: 'head',
-                attachment: 'head',
-                keys: deformKeys,
-              },
-              // The path's own timeline, after the mesh's so the emitted order is
-              // the one the skin table already puts them in (issue #696). Keyed
-              // on the default skin whatever `meshSkin` says, because that is
-              // where the curve was put.
-              ...(extra.pathDeform === undefined
-                ? []
-                : [{ slot: 'track', attachment: 'track', keys: extra.pathDeform }]),
-            ],
-          },
-          // The same fold under a second name, when a case asked for one. It
-          // carries its own tracks so the two animations can differ in exactly
-          // one thing: whether the slot is drawing the mesh at the folding key.
-          ...(extra.also
-            ? {
-                [extra.also.name]: {
-                  duration: 1,
-                  loop: false,
-                  tracks: extra.also.tracks ?? [],
-                  deform: [
-                    {
-                      ...(extra.meshSkin === undefined ? {} : { skin: extra.meshSkin }),
-                      slot: 'head',
-                      attachment: 'head',
-                      keys: deformKeys,
-                    },
-                  ],
-                },
-              }
-            : {}),
-        },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  const opts: Options = { rigPath, motionPath, outDir: join(dir, 'spine'), imagesDir: dir };
-  return { dir, opts, result: compile(opts), deformKeys };
-}
 
-/**
- * Gate one turn build under the profile A39 lives in — or a mutated ARTIFACT of
- * it, which is how a case reaches a rig the compiler is right to refuse.
- *
- * `"local": false` on a `rotate` slider whose range dips below 0° is the one
- * that matters here (issue #405 refuses it at compile, and #407's unreachable
- * report is what the artifact side then has to say about it).
- */
-function gateTurn(build: TurnBuild, skeletonText?: string, twin?: ModelTwin): ReturnType<typeof validate> {
-  return validate({
-    skeletonText: skeletonText ?? build.result.skeletonText,
-    atlasText: build.result.atlasText,
-    atlasDir: build.opts.outDir,
-    declaredDurations: build.result.declaredDurations,
-    modelText: threadedModel(build.result, build.result.atlasText),
-    rig: build.result.rig,
-    profile: 'rig-play',
-  }, twin);
-}
 
 
 /** Does A39 fire on a turn of this many degrees? Used by the bisection below. */
@@ -35282,15 +34468,6 @@ function foldsAt(degrees: number): boolean {
   return gateTurn(buildTurnRig(turnRow(degrees))).failures.some((f) => f.assertion === A39);
 }
 
-/** The compile message a turn rig spec was refused with, or null if it compiled. */
-function turnRefusal(extra: Parameters<typeof buildTurnRig>[1]): string | null {
-  try {
-    buildTurnRig(turnRow(12), extra);
-    return null;
-  } catch (err) {
-    return (err as Error).message;
-  }
-}
 
 function runDeformWindingSuite(): number {
   let bad = 0;
@@ -38151,90 +37328,12 @@ function emittedDeformRun(result: CompileResult, animation: string, slot: string
   return attachments.default[slot][slot].deform[key].vertices ?? [];
 }
 
-// ---------------------------------------------------------------------------
-// the blended quad: a model over a mesh that TWO bones share (issue #389)
-// ---------------------------------------------------------------------------
-//
-// ⭐ Both bones have to be in DIFFERENT poses or the whole case is vacuous.
-// `TIMELINE_RIG`'s `bound` is weighted across `thigh` and `shin`, and both sit
-// at rotation 0 — so every bone inverse there is the identity, world equals bind
-// everywhere, and a build that forgot the inverse entirely would measure
-// perfect. `armB` is turned 60° off `armA` for exactly that reason, and the
-// difference it makes is what DT10's second mutant is.
-//
-// The quad's corners are stated in setup WORLD, and each bone's bind pairs are
-// derived from them by that bone's own inverse — the fixture's arithmetic, not
-// the compiler's, and `block.png`'s own 12x8 so the attachment is honest about
-// its size.
-// 47° and not a round number: at 60° the chord `|rot θ · D − D|` is exactly
-// `|D|`, which makes DT11's two mutants print the SAME worst error on the same
-// vertex — two distinct mistakes reading as one channel, which is the failure
-// this repository has walked into four times. 47° separates them.
-const BLEND_B_DEGREES = 47;
-const BLEND_B_ORIGIN: [number, number] = [40, 0];
-/** The quad's setup world corners, wound the way `flat`'s are. */
-const BLEND_WORLD: Array<[number, number]> = [
-  [0, 0],
-  [12, 0],
-  [12, 8],
-  [0, 8],
-];
-/** How much of each corner `armB` carries; `armA` carries the rest. */
-const BLEND_B_SHARE = [0, 0.25, 0.75, 1];
 /** The rotation `armB` is keyed to at t=1, in the track's own delta units. */
 const BLEND_B_TURN = 25;
 /** The model DT09 and DT10 state. Every corner moves, including the origin one. */
 const BLEND_TRANSFORM = { kind: 'affine', scale: [1.4, 0.8], about: [-5, -3] };
 
-/** A world point in `armB`'s bind space, by this file's own arithmetic. */
-function blendBindB(wx: number, wy: number): [number, number] {
-  const rad = (BLEND_B_DEGREES * Math.PI) / 180;
-  const px = wx - BLEND_B_ORIGIN[0];
-  const py = wy - BLEND_B_ORIGIN[1];
-  return [round6(px * Math.cos(rad) + py * Math.sin(rad)), round6(-px * Math.sin(rad) + py * Math.cos(rad))];
-}
 
-/**
- * The blended-quad rig spec.
- *
- * `shortAt` names a vertex whose weights are made to sum to 0.9 instead of 1 —
- * the one case issue #389 leaves refused, because `Σ wᵢ · Mᵢ · Mᵢ⁻¹ · D = D·Σwᵢ`
- * is the whole identity and that sum is what it cancels against.
- */
-function blendRig(shortAt: number | null = null): Record<string, unknown> {
-  return {
-    bones: [
-      { name: 'root' },
-      { name: 'armA', parent: 'root', x: 0, y: 0 },
-      { name: 'armB', parent: 'root', x: BLEND_B_ORIGIN[0], y: BLEND_B_ORIGIN[1], rotation: BLEND_B_DEGREES },
-    ],
-    slots: [{ name: 'band', bone: 'armA', attachment: 'band' }],
-    skins: {
-      default: {
-        band: {
-          band: {
-            type: 'mesh',
-            image: 'block.png',
-            path: 'block',
-            uvs: [0, 0, 1, 0, 1, 1, 0, 1],
-            triangles: [0, 1, 2, 0, 2, 3],
-            weights: BLEND_WORLD.map(([wx, wy], v) => {
-              const b = BLEND_B_SHARE[v];
-              const a = (v === shortAt ? 0.9 : 1) - b;
-              const influences: Array<Record<string, unknown>> = [];
-              if (a > 0) influences.push({ bone: 'armA', x: wx, y: wy, weight: round6(a) });
-              if (b > 0) influences.push({ bone: 'armB', x: blendBindB(wx, wy)[0], y: blendBindB(wx, wy)[1], weight: round6(b) });
-              return influences;
-            }),
-            hull: 4,
-            width: 12,
-            height: 8,
-          },
-        },
-      },
-    },
-  };
-}
 
 /** `[dx, dy]` the stated affine gives a vertex sitting at `(x, y)`, derived here. */
 function blendDisplacement(x: number, y: number): [number, number] {
@@ -39723,69 +38822,8 @@ function runDeformEnvelopeCases(say: (name: string, ok: boolean, detail: string,
 // deliberately absent, and DR05 says the block reads the artifact while the model
 // line reads the spec.
 
-/** The x shift `turnRow` derives for each column, one per column. */
-function turnShifts(degrees: number): number[] {
-  return turnRow(degrees).filter((_, i) => i % 2 === 0);
-}
 
-/**
- * How much each adjacent column pair's spacing scales, given one x shift per
- * column.
- *
- * ⭐ This IS the area ratio of every triangle spanning that pair, and no
- * approximation is involved: the grid's triangles each span one column pair and
- * two rows, a yaw moves nothing vertically, so the triangle's height is untouched
- * and its area scales exactly as its width does.
- *
- * The same relation fixes the stretch: the map from the cleared triangle to the
- * deformed one is `diag(r, 1)`, so its singular values are `max(r, 1)` and
- * `min(r, 1)` — which is why DR00 can check four printed figures against one
- * table.
- *
- * It takes SHIFTS rather than an angle so that DR06 can hand it a wrong
- * projection: an inverted band is not `x·cos t − z·sin t` at any angle, and the
- * point of that case is what the block says about a table no closed form
- * produced. Derived at run time for `foldAngleDegrees`'s reason — a literal here
- * would be a measured number hardcoded into a mutant, and it would stop agreeing
- * the moment somebody edited `TURN_COLUMNS`.
- */
-function columnRatios(shifts: number[]): number[] {
-  const out: number[] = [];
-  for (let i = 0; i + 1 < TURN_COLUMNS.length; i++) {
-    const before = TURN_COLUMNS[i + 1] - TURN_COLUMNS[i];
-    const after = TURN_COLUMNS[i + 1] + shifts[i + 1] - (TURN_COLUMNS[i] + shifts[i]);
-    out.push(after / before);
-  }
-  return out;
-}
 
-/**
- * The `DEFORM` block `explain` prints for one turn build, as an author reads it.
- *
- * Through a real `bun cli.ts explain` subprocess rather than by calling the
- * survey: the block IS the product of this issue, and a control that measured the
- * struct would pass on a block that printed the wrong field. DW01 reads A39's
- * message for the same reason.
- */
-function turnDeformBlock(build: TurnBuild): string[] {
-  const run = runCli([
-    'explain',
-    '--rig',
-    build.opts.rigPath,
-    '--motion',
-    build.opts.motionPath,
-    '--out',
-    build.opts.outDir,
-    '--images',
-    build.dir,
-  ]);
-  if (run.status !== 0) throw new Error(`explain exited ${run.status}: ${run.stderr}`);
-  const lines = run.stdout.split('\n');
-  const start = lines.findIndex((line) => line.startsWith('deform  '));
-  if (start < 0) return [];
-  const end = lines.findIndex((line, i) => i > start && line.startsWith('meshes'));
-  return lines.slice(start, end < 0 ? undefined : end).filter((line) => line.trim().length > 0);
-}
 
 /** Every `xN.NNNNNN` figure on the block lines matching `label`, in order. */
 function blockFigures(block: string[], label: string): number[] {
@@ -57685,21 +56723,6 @@ function runRoundtrip(args: string[]): { status: number | null; stdout: string; 
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-/**
- * An executable stub that prints `banner` and touches `ran` when it is invoked.
- *
- * The sentinel is the whole reason it is a script rather than an empty file: a
- * refusal that fired only after the process had started would look identical
- * from the outside, and on the real trial that difference is minutes.
- */
-function writeStubEditor(path: string, ran: string, banner: string[], extra: string[] = []): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(
-    path,
-    `#!/bin/sh\n: > '${ran}'\n${banner.map((l) => `echo '${l}'`).join('\n')}\n${extra.join('\n')}\nexit 0\n`,
-  );
-  chmodSync(path, 0o755);
-}
 
 /**
  * The lines one `## …` step of the report printed, its heading excluded.
@@ -76229,29 +75252,6 @@ function runGalleryTranscriptSuite(): number {
 // truecolour+alpha `marker.png` — because one page of each is what proves the
 // expansion happens per page rather than per file format.
 
-/** The probe rig's art, translated 40 units across one second: 13 frames at 12 fps. */
-const SLIDE_MOTION = {
-  spec: 'rigc-motion/1',
-  archetype: 'static_probe',
-  cut: 'static_probe',
-  easings: {},
-  animations: {
-    slide: {
-      duration: 1,
-      loop: false,
-      tracks: [
-        {
-          bone: 'block',
-          property: 'translatex',
-          keys: [
-            { t: 0, v: [0] },
-            { t: 1, v: [40] },
-          ],
-        },
-      ],
-    },
-  },
-};
 
 /** Every `f####.png` in a frame directory, in index order. */
 function frameFiles(dir: string): string[] {
@@ -78161,64 +77161,9 @@ function runGeometryExportSuite(): number {
   return bad;
 }
 
-/** The clip fixture's polygon, in the bone's own space: smaller than both parts, so each has pixels to lose. */
-const CLIP_PROBE_POLYGON = [-2, -2, 2, -2, 2, 2, -2, 2];
 
-/**
- * Which clip fixture: `clipped` masks `block` (clip → block → marker, ending at
- * block); `bare` is the same skeleton with the clip slot left empty; `ended`
- * masks `marker` and ends there, with `block` drawn after it.
- */
-type ClipVariant = 'clipped' | 'bare' | 'ended';
 
-interface ClipProbe {
-  variant: ClipVariant;
-  dir: string;
-  outDir: string;
-  posable: Posable | null;
-  buildError: string;
-}
 
-/** The static probe rig with a clipping slot added, built through the CLI. */
-function writeClipProbe(variant: ClipVariant): ClipProbe {
-  const end = variant === 'ended' ? 'marker' : 'block';
-  const mask = { name: 'mask', bone: 'block', ...(variant === 'bare' ? {} : { attachment: 'mask' }) };
-  const parts =
-    variant === 'ended'
-      ? [{ name: 'marker', bone: 'block', attachment: 'marker' }, { name: 'block', bone: 'block', attachment: 'block' }]
-      : [{ name: 'block', bone: 'block', attachment: 'block' }, { name: 'marker', bone: 'block', attachment: 'marker' }];
-  const dirs = writeProbeRig({
-    slots: [mask, ...parts],
-    skins: {
-      default: {
-        block: { block: { image: 'block.png' } },
-        marker: { marker: { image: 'marker.png' } },
-        mask: {
-          mask: { type: 'clipping', vertexCount: CLIP_PROBE_POLYGON.length / 2, vertices: CLIP_PROBE_POLYGON, end },
-        },
-      },
-    },
-  });
-  // The empty clip slot states its emptiness: the compiler guesses no setup pose.
-  const motion = variant === 'bare' ? { ...SLIDE_MOTION, setup: { mask: { attachment: null } } } : SLIDE_MOTION;
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  const build = runCli([
-    'build', '--rig', dirs.rigPath, '--motion', motionPath, '--images', dirs.dir, '--out', dirs.outDir, '--copy-images',
-  ]);
-  const skeletonPath = join(dirs.outDir, 'skeleton.json');
-  const posable =
-    build.status === 0 && existsSync(skeletonPath)
-      ? loadPosable(skeletonPath, join(dirs.outDir, 'skeleton.atlas'), dirs.outDir)
-      : null;
-  return {
-    variant,
-    dir: dirs.dir,
-    outDir: dirs.outDir,
-    posable,
-    buildError: `exit=${String(build.status)} ${build.stderr.split('\n')[0]}`,
-  };
-}
 
 /**
  * One slot of a clip fixture drawn alone at its setup pose, on the whole rig's
@@ -101681,68 +100626,6 @@ function runBallotSuite(): number {
  */
 import { ENVIRONMENT_SPEC, type EnvironmentChange, type EnvironmentStep, environmentResponse } from './src/environment.ts';
 
-/**
- * LS05–LS06 (issue #1380): a render's physics clock never ends a frame on a
- * physics step's tie, and a looping spring closes.
- *
- * The probe is built here, not borrowed: a swing bone keyed ±12° on a 4 s
- * period from t = 0 (eased half-swings, so the drive is periodic from the first
- * frame), a two-link chain under it with a `rotate` spring on each link, and 8 s
- * of animation — 4 s of lead-in, in which the spring's transient from the reset
- * decays (`damping` 0.8 per 1/60 s step: 0.8^240 after 4 s), then one period.
- * Every rate the card names divides it into whole frames, so frame `4·fps` is
- * loop time 0 and frame `8·fps` loop time 4 exactly.
- *
- * Which frames tie is arithmetic on the clock alone — the rig only decides
- * whether anybody can see it — so one probe is enough at every rate: the old
- * schedule, the physics clock moved by the frame step itself, mis-steps at
- * frames 16, 5, 2, 5 and 5 of 12, 20, 24, 30 and 60 fps on this probe as on the
- * trailer (issue #1380), within its first 1.4 s.
- */
-/**
- * The spring probe LS05–LS06 measure and CO53–CO55 step through the live
- * tracks (issues #1380, #1396), built into `dir` (the header above says what
- * it is): the build's directory, or why it did not build.
- */
-function buildSpringLoopProbe(dir: string, lead: number, period: number): { out: string } | { why: string } {
-  mkdirSync(join(dir, 'images'));
-  copyFileSync(join(OVERLAY.dir, 'parts', 'lens_l_shut.png'), join(dir, 'images', 'tip.png'));
-  writeFileSync(
-    join(dir, 'rig.json'),
-    `${JSON.stringify({
-      spec: 'rigc-rig/1',
-      name: 'springloop',
-      images: 'images',
-      skeleton: { width: 256, height: 256 },
-      bones: [
-        { name: 'root' },
-        { name: 'swing', parent: 'root', x: 128, y: 220 },
-        { name: 'c0', parent: 'swing', rotation: -90, length: 60 },
-        { name: 'c1', parent: 'c0', x: 60, length: 60 },
-      ],
-      slots: [{ name: 'tip', bone: 'c1', attachment: 'tip' }],
-      skins: { default: { tip: { tip: { image: 'tip.png', x: 30 } } } },
-    })}\n`,
-  );
-  const halfSwings = (lead + period) / (period / 2);
-  const keys = Array.from({ length: halfSwings + 1 }, (_, k) => ({ t: (k * period) / 2, v: [k % 2 === 0 ? 12 : -12], ...(k < halfSwings ? { ease: 'swing' } : {}) }));
-  const spring = { rotate: 1, inertia: 0.5, strength: 60, damping: 0.8, mass: 1, mix: 1 };
-  writeFileSync(
-    join(dir, 'motion.json'),
-    `${JSON.stringify({
-      spec: 'rigc-motion/1',
-      archetype: 'springloop',
-      cut: 'springloop',
-      easings: { swing: [0.36, 0, 0.64, 1] },
-      physics: { c0_spring: { bone: 'c0', ...spring }, c1_spring: { bone: 'c1', ...spring } },
-      animations: { loop: { duration: lead + period, loop: true, tracks: [{ bone: 'swing', property: 'rotate', keys }] } },
-    })}\n`,
-  );
-  const out = join(dir, 'build');
-  const built = runCli(['build', '--rig', join(dir, 'rig.json'), '--motion', join(dir, 'motion.json'), '--out', out]);
-  if (built.status !== 0) return { why: `the spring probe did not build (exit ${String(built.status)}): ${built.stderr.trim().split('\n').slice(-1)[0] ?? ''}` };
-  return { out };
-}
 
 function physicsClockCases(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   const RATES = [12, 20, 24, 30, 60];
@@ -102232,92 +101115,7 @@ function trackClockCases(say: (name: string, ok: boolean, detail: string, why: s
   }
 }
 
-/**
- * The wind probe CO56–CO57 step (issue #1416), built into `dir`: a swing bone
- * keyed ±15° under five physics constraints, one per branch of the step — `x`
- * and `y` together, `rotate` alone (and a second `rotate` link below it),
- * `scaleX` alone, `rotate` with `scaleX`, and
- * `shearX` with `rotate` — every one stating a `wind` and a `gravity`, under a
- * `referenceScale` of 50 so the factor the step weighs them by is not the
- * parser's 100. The build's directory, or why it did not build.
- */
-function buildWindProbe(dir: string): { out: string } | { why: string } {
-  mkdirSync(join(dir, 'images'));
-  copyFileSync(join(OVERLAY.dir, 'parts', 'lens_l_shut.png'), join(dir, 'images', 'tip.png'));
-  writeFileSync(
-    join(dir, 'rig.json'),
-    `${JSON.stringify({
-      spec: 'rigc-rig/1',
-      name: 'windprobe',
-      images: 'images',
-      skeleton: { width: 256, height: 256, referenceScale: 50 },
-      bones: [
-        { name: 'root' },
-        { name: 'swing', parent: 'root', x: 128, y: 200 },
-        { name: 'xy', parent: 'swing', x: 20, rotation: -80, length: 40 },
-        { name: 'rot', parent: 'swing', rotation: -90, length: 60 },
-        { name: 'rot2', parent: 'rot', x: 60, length: 40 },
-        { name: 'scl', parent: 'swing', rotation: -60, length: 50 },
-        { name: 'rs', parent: 'swing', rotation: -120, length: 50 },
-        { name: 'sh', parent: 'swing', rotation: -30, length: 50 },
-      ],
-      slots: [{ name: 'tip', bone: 'rot2', attachment: 'tip' }],
-      skins: { default: { tip: { tip: { image: 'tip.png', x: 20 } } } },
-    })}\n`,
-  );
-  const keys = Array.from({ length: 5 }, (_, k) => ({ t: k, v: [k % 2 === 0 ? 15 : -15], ...(k < 4 ? { ease: 'swing' } : {}) }));
-  writeFileSync(
-    join(dir, 'motion.json'),
-    `${JSON.stringify({
-      spec: 'rigc-motion/1',
-      archetype: 'windprobe',
-      cut: 'windprobe',
-      easings: { swing: [0.36, 0, 0.64, 1] },
-      physics: {
-        p_xy: { bone: 'xy', x: 1, y: 1, inertia: 0.5, strength: 40, damping: 0.9, mass: 1, wind: 2, gravity: 3 },
-        p_rot: { bone: 'rot', rotate: 1, inertia: 0.5, strength: 60, damping: 0.85, mass: 1, wind: 30, gravity: 40 },
-        p_rot2: { bone: 'rot2', rotate: 1, inertia: 0.5, strength: 50, damping: 0.85, mass: 1, wind: 30, gravity: 30 },
-        p_scl: { bone: 'scl', scaleX: 1, inertia: 0.5, strength: 80, damping: 0.8, mass: 1, wind: 5, gravity: 4 },
-        p_rs: { bone: 'rs', rotate: 1, scaleX: 1, inertia: 0.5, strength: 70, damping: 0.85, mass: 1, wind: 20, gravity: 10 },
-        p_sh: { bone: 'sh', shearX: 1, rotate: 0.5, inertia: 0.5, strength: 60, damping: 0.85, mass: 1, wind: 25, gravity: 15 },
-      },
-      animations: {
-        loop: {
-          duration: 4,
-          loop: true,
-          // No physics timeline: the live tracks over several animations mix none (issue #1336), and this probe is walked through both entries.
-          tracks: [{ bone: 'swing', property: 'rotate', keys }],
-        },
-      },
-    })}\n`,
-  );
-  const out = join(dir, 'build');
-  const built = runCli(['build', '--rig', join(dir, 'rig.json'), '--motion', join(dir, 'motion.json'), '--out', out]);
-  if (built.status !== 0) return { why: `the wind probe did not build (exit ${String(built.status)}): ${built.stderr.trim().split('\n').slice(-1)[0] ?? ''}` };
-  return { out };
-}
 
-/**
- * gallery/look rebuilt with its one physics constraint (`whip`) answering the
- * environment — `wind` 25 and `gravity` 30 added to its tuning row, nothing
- * else changed — since the gallery's own states neither, and a constraint
- * whose `wind` and `gravity` are 0 is moved by no environment: the
- * environment's half of CO56 on the gallery's physics rig would hold nothing
- * there. The build's directory, or why it did not build.
- */
-function buildRespondingLook(dir: string): { out: string } | { why: string } {
-  const look = resolve(import.meta.dir, 'gallery', 'look');
-  cpSync(look, join(dir, 'look'), { recursive: true, filter: (from) => !/[\\/](build|render|preview\.html)$/.test(from) });
-  const motionPath = join(dir, 'look', 'motion.json');
-  const motion = JSON.parse(readFileSync(motionPath, 'utf8')) as { physics: Record<string, Record<string, unknown>> };
-  if (motion.physics.whip === undefined) return { why: 'gallery/look/motion.json no longer declares the physics constraint "whip" this control adds a response to' };
-  motion.physics.whip = { ...motion.physics.whip, wind: 25, gravity: 30 };
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  const out = join(dir, 'look', 'build');
-  const built = runCli(['build', '--rig', join(dir, 'look', 'rig.json'), '--motion', motionPath, '--out', out]);
-  if (built.status !== 0) return { why: `gallery/look with a responding whip did not build (exit ${String(built.status)}): ${built.stderr.trim().split('\n').slice(-1)[0] ?? ''}` };
-  return { out };
-}
 
 /**
  * CO56–CO57 (issue #1416): the environment the physics answers, and the rig
@@ -112703,140 +111501,9 @@ function runRunTallySuite(live: RunTally): number {
 // verdict suppliers — the validator's bodies, run over spine-core and over the model (issue #1025)
 // ---------------------------------------------------------------------------
 
-/**
- * The names issue #1034 measured: two that a JSON object lists first because
- * they are array indices (`5`, `10`) and three it does not (`-a`, `2b`, `01`),
- * in an order neither the editor's comparator nor an object returns.
- */
-const INTEGER_LIKE_NAMES = ['5', '-a', '10', '2b', '01'] as const;
 
-/**
- * The walk probe's event declarations as its rig spec's TEXT spells them
- * (issue #1039): in an order that is neither the comparator's nor an object's,
- * two with audio — so the spec's own reading, not the probe, is what puts
- * them in the file's order.
- */
-const INTEGER_NAMED_EVENTS_TEXT = '{ "-a": { "audio": "a.wav" }, "2b": {}, "5": {}, "01": {}, "10": { "audio": "b.wav" } }';
 
-/** One build of the integer-named probe (`integerNamedBuilds`): what it carries, how it was built, and its texts at `/3` and taken back to `/2`. */
-interface IntegerNamedBuild {
-  name: string;
-  /** Which of the file's orders the build puts integer-like names into. */
-  carries: string;
-  outDir: string;
-  /** The rig spec's text as the build wrote it — read, since issue #1039, for the order it spells the events in. */
-  rigText: string;
-  result: CompileResult;
-  v3: string;
-  v2: string;
-}
 
-/**
- * The probe of issue #1034: three builds whose names put the Spine file's
- * object-key order and the editor's comparator apart, so a reader that
- * restates an order rather than reading the file's reads another one.
- *
- * - **`gallery/nod` renamed**: the slots `ear_l`, `ear_r`, `head`, `eye_l`,
- *   `eye_r` as `INTEGER_LIKE_NAMES` — a skin's slot keys, and an animation's
- *   deform timelines filed under them — and its animations `idle`, `bow`,
- *   `idle`, `idle`, `idle` under the same five names.
- * - **`gallery/walk` renamed**: its walk under the five names, and its ik
- *   constraint `leg_b_ik` as `5`, so each animation's `ik` group keys a name
- *   the file lists first; since issue #1039 also five of its bones
- *   (`foot_f`, `foot_b`, `hip`, `chest`, `tail` as `-a`, `5`, `2b`, `10`,
- *   `01`), so an animation's `bones` group keys them out of the document's
- *   order, and five events declared in the rig spec's text as
- *   `INTEGER_NAMED_EVENTS_TEXT` spells them and fired by every animation.
- * - **a static probe whose skins are `default` and the five names**, each
- *   filling the marker with one of two sizes of art in turn: the skins, an
- *   array, whose order the measurement says is the comparator's.
- *
- * Built from the gallery's specs, renamed in memory and written to a temp
- * directory; `null` when `gallery/` is absent, which the callers name as a
- * HOLE. A build that throws is returned as its refusal, for the caller to name;
- * `dirs` are the caller's to remove once it is done reading the builds.
- */
-function integerNamedBuilds(): { builds: IntegerNamedBuild[]; refused: string[]; dirs: string[] } | null {
-  const galleryRoot = resolve(import.meta.dir, 'gallery');
-  if (!['nod', 'walk'].every((name) => existsSync(join(galleryRoot, name, 'rig.json')))) return null;
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-integer-named-'));
-  const builds: IntegerNamedBuild[] = [];
-  const refused: string[] = [];
-  type Spec = Record<string, unknown>;
-  const read = (name: string, file: string): Spec => JSON.parse(readFileSync(join(galleryRoot, name, file), 'utf8')) as Spec;
-  const build = (name: string, carries: string, rig: Spec, motion: Spec, imagesDir?: string, rigText: (text: string) => string = (text) => text, base = dir): void => {
-    const at = join(base, name.replace(/\W+/g, '_'));
-    mkdirSync(at, { recursive: true });
-    const specText = rigText(`${JSON.stringify(rig, null, 2)}\n`);
-    writeFileSync(join(at, 'rig.json'), specText);
-    writeFileSync(join(at, 'motion.json'), `${JSON.stringify(motion, null, 2)}\n`);
-    const outDir = join(at, 'out');
-    try {
-      const result = compile({ rigPath: join(at, 'rig.json'), motionPath: join(at, 'motion.json'), outDir, ...(imagesDir === undefined ? {} : { imagesDir }) });
-      const v3 = modelDocument(result.model, result.skeletonText, result.atlasText);
-      const v2 = withoutStated(v3);
-      if (v2 === null) refused.push(`${name}: its document could not be taken back to rigc-compiled/2`);
-      else builds.push({ name, carries, outDir, rigText: specText, result, v3, v2 });
-    } catch (err) {
-      refused.push(`${name}: ${(err as Error).message.slice(0, 200)}`);
-    }
-  };
-  const [n5, nA, n10, n2b, n01] = INTEGER_LIKE_NAMES;
-  // gallery/nod: five slots and the animations renamed.
-  {
-    const rename: Record<string, string> = { ear_l: n5, ear_r: nA, head: n10, eye_l: n2b, eye_r: n01 };
-    const rig = read('nod', 'rig.json');
-    const motion = read('nod', 'motion.json');
-    rig.images = join(galleryRoot, 'nod', String(rig.images));
-    for (const slot of rig.slots as Array<{ name: string }>) slot.name = rename[slot.name] ?? slot.name;
-    const skins = rig.skins as Record<string, Spec>;
-    skins.default = Object.fromEntries(Object.entries(skins.default).map(([slot, table]) => [rename[slot] ?? slot, table]));
-    const visit = (v: unknown): void => {
-      if (Array.isArray(v)) v.forEach(visit);
-      else if (typeof v === 'object' && v !== null) {
-        const o = v as Spec;
-        if (typeof o.slot === 'string') o.slot = rename[o.slot] ?? o.slot;
-        Object.values(o).forEach(visit);
-      }
-    };
-    const animations = motion.animations as Spec;
-    visit(animations);
-    motion.animations = { [n5]: animations.idle, [nA]: animations.bow, [n10]: animations.idle, [n2b]: animations.idle, [n01]: animations.idle };
-    build('gallery/nod renamed', "a skin's slot keys, an animation's deform timelines, the animations", rig, motion);
-  }
-  // gallery/walk: the animations, one ik constraint, five bones and five events renamed (the bones and events: issue #1039).
-  {
-    // Five bones the walk keys, renamed wherever the specs name them: its tracks key them `-a, 5, 2b, 10, …, 01`, an order a
-    // JSON object does not keep. Each old name is a bone's alone in these specs (no slot, attachment or image is called so).
-    const bones: Record<string, string> = { foot_f: nA, foot_b: n5, hip: n2b, chest: n10, tail: n01 };
-    const renamed = (v: unknown): unknown => {
-      if (typeof v === 'string') return bones[v] ?? v;
-      if (Array.isArray(v)) return v.map(renamed);
-      if (typeof v === 'object' && v !== null) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'note' ? x : renamed(x)]));
-      return v;
-    };
-    const rig = renamed(read('walk', 'rig.json')) as Spec;
-    const motion = renamed(read('walk', 'motion.json')) as Spec;
-    rig.images = join(galleryRoot, 'walk', String(rig.images));
-    for (const c of rig.constraints as Array<{ name: string }>) if (c.name === 'leg_b_ik') c.name = n5;
-    const walk = (motion.animations as Spec).walk as { ik?: Array<{ constraint: string }>; events?: unknown[] };
-    for (const track of walk.ik ?? []) if (track.constraint === 'leg_b_ik') track.constraint = n5;
-    // The events fired out of every order the probe tells apart, two of them carrying audio, so each key's audio is looked up by name.
-    walk.events = [{ t: 0, name: n2b }, { t: 0.1, name: nA, volume: 0.5 }, { t: 0.2, name: n10, balance: 0.25 }, { t: 0.3, name: n5 }, { t: 0.4, name: n01 }];
-    motion.animations = Object.fromEntries(INTEGER_LIKE_NAMES.map((n) => [n, walk]));
-    build('gallery/walk renamed', 'the animations, an animation\'s ik group, its bone timelines, the events', rig, motion, undefined, (text) => text.replace(/\n}\n$/, `,\n  "events": ${INTEGER_NAMED_EVENTS_TEXT}\n}\n`));
-  }
-  // A static probe whose skins carry the five names.
-  {
-    // Two sizes of art, alternating over the names, so a walk in another skin order spells other sizes (VF05's probe does the same).
-    const art = (i: number): string => (i % 2 === 0 ? 'block.png' : 'marker.png');
-    const probe = writeProbeRig({ skins: { default: { ...PROBE_BLOCK_ONLY_SKIN }, ...Object.fromEntries(INTEGER_LIKE_NAMES.map((n, i) => [n, { marker: { marker: { image: art(i) } } }])) } });
-    const rig = JSON.parse(readFileSync(probe.rigPath, 'utf8')) as Spec;
-    // Built inside the probe's own directory (issue #1127): from a temp root beside it, every page name spelled the probe's.
-    build('the skins probe', 'the skins', rig, STATIC_MOTION, probe.dir, undefined, buildRootIn(probe.dir, 'rigc-integer-named-'));
-    return { builds, refused, dirs: [dir, probe.dir] };
-  }
-}
 
 /**
  * The tree rule for the model side: every file under `src/assertions/` — the
@@ -115559,6 +114226,40 @@ import { seamGridControls } from './fixtures/seam_grid_controls.ts';
 import { seamListControls, seamListFaults } from './fixtures/seam_list_controls.ts';
 import { seamContactControls } from './fixtures/seam_contact_controls.ts';
 import { seamContactRenderControls } from './fixtures/seam_contact_render.ts';
+import { BLEND_WORLD, BLEND_B_SHARE, blendRig } from './selftest/support/blended-weight-probes.ts';
+import { CLIP_PROBE_POLYGON, type ClipProbe, writeClipProbe } from './selftest/support/clip-preview-probes.ts';
+import { type DocRecord, docSkinTable, docRecord, docBindings } from './selftest/support/document-skin-probes.ts';
+import { gateProbe } from './selftest/support/gate-probe.ts';
+import { INTEGER_LIKE_NAMES, integerNamedBuilds } from './selftest/support/integer-name-probes.ts';
+import {
+  stagelessOptionsFor,
+  A19,
+  privateFixtureCopy,
+  manifestBaseAndOverlay,
+  gateLooseAndPacked,
+} from './selftest/support/loose-packed-probes.ts';
+import { buildSpringLoopProbe, buildWindProbe, buildRespondingLook } from './selftest/support/physics-render-probes.ts';
+import { SLIDE_MOTION } from './selftest/support/slide-probe-motion.ts';
+import { writeStubEditor } from './selftest/support/stub-editor.ts';
+import { TIMELINE_RIG, timelinePosable, poseAtSample, deformKeysOf, PROBE_BLOCK_ONLY_SKIN } from './selftest/support/timeline-pose-probes.ts';
+import { writeTypedPng, writeGreyAlphaPng, writeSolidRgbaPng } from './selftest/support/typed-png-probes.ts';
+import {
+  TURN_R,
+  TURN_COLUMNS,
+  TURN_ROWS,
+  TURN_ORDER,
+  turnColumn,
+  foldAngleDegrees,
+  round6,
+  turnRow,
+  type TurnBuild,
+  buildTurnRig,
+  gateTurn,
+  turnRefusal,
+  turnShifts,
+  columnRatios,
+  turnDeformBlock,
+} from './selftest/support/weighted-turn-probes.ts';
 
 /**
  * How far the seam probe turns the skirt, in degrees: the issue's figure, past

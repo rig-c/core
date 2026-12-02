@@ -157,7 +157,7 @@ function runAlphaClipSuite(): number {
     const opts = writeAlphaClipFixture(dir, 'authored');
     const input = alphaClipInputs('authored');
     const table = splitRigSkin(input.rig.skins!.default, 'fixture').attachments;
-    const source = table.aperture.aperture as import('./src/rig.ts').RigMeshAttachment;
+    const source = table.aperture.aperture as import('../../src/rig.ts').RigMeshAttachment;
     const xy = source.vertices!;
     delete source.vertices;
     if (mode === 'world') input.rig.bones.push({ name: 'head_aux', parent: 'root', x: 8, y: -3 });
@@ -189,7 +189,7 @@ function runAlphaClipSuite(): number {
   for (const kind of ['yaw', 'pitch'] as const) {
     const dir = mkdtempSync(join(harnessTemp(), 'alpha-clip-authored-depth-'));
     const opts = writeAlphaClipFixture(dir, 'authored'), input = alphaClipInputs('authored');
-    const source = splitRigSkin(input.rig.skins!.default, 'fixture').attachments.aperture.aperture as import('./src/rig.ts').RigMeshAttachment;
+    const source = splitRigSkin(input.rig.skins!.default, 'fixture').attachments.aperture.aperture as import('../../src/rig.ts').RigMeshAttachment;
     source.depth = { image: 'depth.png', near: 'white', zScale: ALPHA_CLIP_FIXTURE.depthScale };
     for (const [name, animation] of Object.entries(input.motion.animations)) {
       const degrees = name.includes('minus') ? -15 : 15;
@@ -252,14 +252,14 @@ function runAlphaClipSuite(): number {
   {
     const dir = mkdtempSync(join(harnessTemp(), 'alpha-clip-depth-mixed-frame-'));
     const opts = writeAlphaClipFixture(dir, 'authored'), input = alphaClipInputs('authored');
-    const source = splitRigSkin(input.rig.skins!.default, 'fixture').attachments.aperture.aperture as import('./src/rig.ts').RigMeshAttachment;
+    const source = splitRigSkin(input.rig.skins!.default, 'fixture').attachments.aperture.aperture as import('../../src/rig.ts').RigMeshAttachment;
     const xy = source.vertices!;
     delete source.vertices;
     source.weights = Array.from({ length: xy.length / 2 }, (_, v) =>
       [0.5, 0.5].map((weight) => ({ bone: 'head', x: xy[2 * v], y: xy[2 * v + 1], weight })));
     source.depth = { image: 'depth.png', near: 'white', zScale: ALPHA_CLIP_FIXTURE.depthScale };
     for (const animation of Object.values(input.motion.animations)) {
-      const keys: import('./src/types.ts').MotionDeformKey[] = [
+      const keys: import('../../src/types.ts').MotionDeformKey[] = [
         { t: 0, transform: { kind: 'yaw', degrees: 15, depth: true } },
         { t: 1, transform: { kind: 'affine', scale: [1.1, 1.05] } },
       ];

@@ -1132,7 +1132,7 @@ export function runPackerSuite({ OVERLAY, ARTICULATED, PACK_FIXTURES, inUnits, s
       'sort of message that sends an author to re-export art when the pack is what is short a region',
   );
 
-  const resized = importFrom(variant('resized', atlasSource.replace('bounds: ', 'bounds: ').replace(/^offsets: 0, 0, 96, 64$/m, 'offsets: 0, 0, 96, 65')));
+  const resized = importFrom(variant('resized', atlasSource.replace(/^offsets: 0, 0, 96, 64$/m, 'offsets: 0, 0, 96, 65')));
   say(
     'PK14_A_SIZE_THE_SPEC_DISAGREES_WITH_IS_REFUSED_BY_NAME',
     resized !== null && resized.includes('96x65') && (resized.includes('manifest window') || resized.includes('declares')),

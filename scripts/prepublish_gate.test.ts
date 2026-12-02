@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -75,6 +75,34 @@ test('selftest population and prepublish digest run without loading TypeScript',
       paths: ['selftest.ts', 'selftest/suites/extracted.ts'],
       digest: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
+  });
+});
+
+test('selftest harness temp requires configuration before allocation', () => {
+  withPopulation((root) => {
+    copyFileSync(join(import.meta.dir, '../selftest/support/harness-temp.ts'), join(root, 'harness-temp.ts'));
+    const result = spawnSync(process.execPath, ['--no-install', '-e', `
+      import assert from 'node:assert/strict';
+      import { readdirSync, statSync } from 'node:fs';
+      import { dirname } from 'node:path';
+      import { configureHarnessTemp, harnessTemp } from './harness-temp.ts';
+
+      assert.throws(harnessTemp, {
+        name: 'Error',
+        message: 'SELFTEST_TEMP_UNCONFIGURED: call configureHarnessTemp() before harnessTemp()',
+      });
+      assert.deepEqual(readdirSync('.'), ['harness-temp.ts']);
+
+      const parent = process.cwd();
+      configureHarnessTemp(false, parent);
+      const dir = harnessTemp();
+      assert.equal(dirname(dir), parent);
+      assert.ok(statSync(dir).isDirectory());
+      assert.equal(harnessTemp(), dir);
+    `], { cwd: root, encoding: 'utf8' });
+    expect(result.error ?? result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(readdirSync(root)).toEqual(['harness-temp.ts']);
   });
 });
 

@@ -348,7 +348,7 @@ import {
   Physics,
   Property,
   RegionAttachment,
-  Sequence,
+  type Sequence,
   Skeleton,
   SkeletonClipping,
   SkeletonJson,

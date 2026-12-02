@@ -1,3 +1,5 @@
+import { runCli } from './run-cli.ts';
+
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { packInputsOf, atlasOnItsFilesOwnGrid } from './atlas-fixture-probes.ts';
@@ -270,3 +272,14 @@ function compileHalvedMesh(packs: HalvedMeshPacks, rig: string, images: string, 
 
 export { halvedMeshPacks, tracedRigWith, compileHalvedMesh };
 export type { HalvedMeshPacks };
+
+/** `explain` over one of those packs — or over the loose parts, with no pack at all. */
+function explainHalvedMesh(packs: HalvedMeshPacks, rig: string, atlasIn: string | null): ReturnType<typeof runCli> {
+  return runCli([
+    'explain', '--rig', rig, '--motion', packs.motionPath, '--images', packs.parts,
+    ...(atlasIn === null ? [] : ['--atlas-in', atlasIn]),
+    '--out', join(packs.dir, 'explain'),
+  ]);
+}
+
+export { explainHalvedMesh };

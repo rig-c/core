@@ -36,6 +36,7 @@ function configureHarnessTemp(keepTemp: boolean, systemTemp: string): void {
  */
 function harnessTemp(): string {
   if (harnessTempRoot === null) {
+    if (SYSTEM_TEMP === undefined) throw new Error('SELFTEST_TEMP_UNCONFIGURED: call configureHarnessTemp() before harnessTemp()');
     const root = mkdtempSync(join(SYSTEM_TEMP, 'rigc-selftest-'));
     harnessTempRoot = root;
     process.on('exit', () => {

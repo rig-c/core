@@ -71,7 +71,7 @@ function runLauncherSuite(): number | null {
     const { status, stdout, stderr } = runLauncher(['--version'], pathWithoutBun());
     say(
       'BIN03_MISSING_BUN_EXPLAINS_ITSELF_AT_THE_FAILURE_POINT',
-      status !== 0 && status !== null && stdout === '' && stderr.includes('https://bun.sh'),
+      status !== 0 && status !== null && stdout === '' && /https:\/\/bun\.sh/.test(stderr),
       // ⚠️ `RD02`'s line rather than `probeDetail` (issue #498). Exactly one of
       // the four terms went unread and its three siblings are already on the
       // line: the message has to reach the FAILURE point, which means stderr

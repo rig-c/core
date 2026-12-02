@@ -5863,7 +5863,7 @@ function runCurrencySuite(): number {
         const step = steps[at];
         for (const [variable, field] of Object.entries(ENV_WANT)) {
           const value = step.env?.[variable] ?? '';
-          if (!new RegExp(`^\\$\\{\\{\\s*${field.replace(/\./g, '\\.')}\\s*\\}\\}$`).test(value)) faults.push(`${FILE}: the \`removals\` step's env ${variable} is ${JSON.stringify(value)}, where it reads \${{ ${field} }}`);
+          if (!new RegExp(`^\\$\\{\\{\\s*${literalPattern(field)}\\s*\\}\\}$`).test(value)) faults.push(`${FILE}: the \`removals\` step's env ${variable} is ${JSON.stringify(value)}, where it reads \${{ ${field} }}`);
         }
         if (!runLines(step).includes(SAID)) faults.push(`${FILE}: the \`removals\` step does not append the title and body to what it judges (\`${SAID}\`), so an edit of them changes nothing it reads`);
         return faults;

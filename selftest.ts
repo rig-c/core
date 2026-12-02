@@ -37,6 +37,7 @@ import {
   type SupplierDelta,
 } from './selftest/support/supplier-journal.ts';
 import { initializeSeededDraws, seededRandom, SEEDED_DRAWS, unrecordedRandom, XORSHIFT32_PERIOD } from './selftest/support/seeded-draws.ts';
+import { initializeLegacyFixtures, OVERLAY, ARTICULATED, CONTAINED, optsForFixture, type Options } from './selftest/support/legacy-fixtures.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -813,12 +814,9 @@ import { selftestPopulationFaults } from './scripts/selftest_population.ts';
 import { judgeSquash, parseFaults, squashSubject, squashText } from './scripts/commit_parse.ts';
 import { modelRigFacts, RIG_FACT_FAMILIES, rigFactsDerivations, rigFactsSpelling, type DerivationTally, type RigFactFamily, type RigFacts } from './tools/rig_facts.ts';
 import {
-  articulatedFixture,
-  containedFixture,
   overlayFixture,
   PASS_PLATE,
   passThroughFixture,
-  placeFixturesUnder,
   prerollFixture,
   SEGMENTS_PLATE,
   segmentsFixture,
@@ -938,14 +936,6 @@ interface CutEntry {
   images?: string;
 }
 type CutTable = Record<string, CutEntry>;
-
-interface Options {
-  rigPath: string;
-  motionPath: string;
-  outDir: string;
-  manifestPath?: string;
-  imagesDir?: string;
-}
 
 /** How many arguments follow a flag on the command line, as its reader takes them (issue #1174). */
 type FlagArity = 'none' | 'one' | 'optional' | 'two' | 'one or more';
@@ -1907,15 +1897,6 @@ function optsForCut(dir: string, entry: CutEntry): Options {
   return opts;
 }
 
-function optsForFixture(fixture: Fixture): Options {
-  return {
-    rigPath: fixture.rigPath,
-    motionPath: fixture.motionPath,
-    outDir: fixture.outDir,
-    manifestPath: fixture.manifestPath,
-  };
-}
-
 /**
  * A fresh directory for a build to land in, made INSIDE the directory its art
  * lives in (issue #1127) — `<artDir>/<prefix>XXXXXX` — so a build of a fixture
@@ -1982,27 +1963,7 @@ function stageFieldsOf(skeletonText: string): string[] {
   return STAGE_BOX_FIELDS.filter((field) => typeof header[field] === 'number');
 }
 
-/**
- * The overlay fixture: a base plate, two slots that fade, and one ring mesh.
- * Everything the region, timeline, atlas, mesh and physics assertions look at.
- */
-// The fixtures live in this process's run root, which the exit removes (issue #1137).
-placeFixturesUnder(harnessTemp());
-const OVERLAY = overlayFixture();
-/**
- * The articulated fixture. Its invariants live on bones the overlay rig does not
- * have — an axis, a detached emitter, a grip ring, a bone chain — so they need
- * their own artifacts to break. Same discipline, second suite.
- */
-const ARTICULATED = articulatedFixture();
-/**
- * The third fixture earns its place the way its predecessor did, and not by
- * symmetry: it is the only one that declares a cap-containment ceiling, so A30 is
- * VACUOUS on the other two and a break there would be caught by nothing; and it
- * is the only one whose manifest names a slot something other than the rig does,
- * so the mapping that resolves that is worth a break of its own.
- */
-const CONTAINED = containedFixture();
+initializeLegacyFixtures();
 
 // ---------------------------------------------------------------------------
 // locating things inside an artifact, so no mutant hardcodes a measured number

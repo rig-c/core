@@ -17,8 +17,8 @@
  *     wrote (`bun selftest.ts --merge <file>… --tally-out <path>`), READ and
  *     held to the tree being published. Accepted only when every clause of
  *     `tallyDecision` holds — its commit is this tree's `git rev-parse HEAD`,
- *     the tree has no change against it, the `selftest.ts` that wrote it is the
- *     one on disk, every shard of its declared count is present once and
+ *     the tree has no change against it, the selftest sources that wrote it
+ *     match the ones on disk, every shard of its declared count is present once and
  *     exited 2 over no failure, the merge exited 0 over no failure, and its
  *     census accounts for every registered suite exactly once. Then it prints
  *     `accepted tally <path> for <sha>: <n> suites, <m> case lines, 0 FAIL` and
@@ -44,6 +44,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { selftestSourcePaths } from './selftest_population.ts';
+
+export { selftestSourcePaths };
 
 /** The merged tally document's format word. */
 export const MERGED_TALLY_SPEC = 'selftest-merged/1';
@@ -57,7 +60,7 @@ export interface MergedTallyShard {
   n: number;
   /** The commit the shard's checkout was at (`git rev-parse HEAD`), or `null` where it could not be read. */
   commit: string | null;
-  /** sha256 of the `selftest.ts` that wrote the shard's document. */
+  /** Digest of the selftest sources that wrote the shard's document. */
   source: string;
   /** The exit the shard wrote into its document: 2 is a green shard, never 0. */
   exit: number;
@@ -81,7 +84,7 @@ export interface MergedTally {
   spec: string;
   /** The merge's own checkout (`git rev-parse HEAD`), or `null` where it could not be read. */
   commit: string | null;
-  /** sha256 of the `selftest.ts` that merged — the shards' was held equal to it before the replay. */
+  /** Digest of the selftest sources that merged — the shards' was held equal to it before the replay. */
   source: string;
   /** The shard count every document declared. */
   n: number;
@@ -99,12 +102,13 @@ export interface MergedTally {
   bun: string;
 }
 
-/** The tree a document is held to: its HEAD, its changes against HEAD, and the `selftest.ts` on its disk. */
+/** The tree a document is held to: its HEAD, its changes against HEAD, and the selftest sources on its disk. */
 export interface TallyTree {
   head: string | null;
   /** `git status --porcelain` lines: anything here is a tree that is not the commit. */
   dirty: string[];
   source: string;
+  sourceFault?: string;
 }
 
 export type TallyDecision = { accepted: true; line: string } | { accepted: false; reasons: string[] };
@@ -116,13 +120,24 @@ export function treeHead(root: string): string | null {
   return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
+/** Bind each path to the exact bytes read, in a machine-independent order. */
+export function selftestSourceDigest(root: string): string {
+  const files = selftestSourcePaths(root).map((path) => [
+    path, createHash('sha256').update(readFileSync(join(root, path))).digest('hex'),
+  ]);
+  return createHash('sha256').update(JSON.stringify(files)).digest('hex');
+}
+
 /** The tree as this script holds a document to it. */
 export function treeOf(root: string): TallyTree {
   const status = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
   const dirty = status.status === 0 ? status.stdout.split('\n').filter((line) => line.trim() !== '') : ['`git status` could not be read'];
-  const selftest = join(root, 'selftest.ts');
-  const source = existsSync(selftest) ? createHash('sha256').update(readFileSync(selftest)).digest('hex') : '';
-  return { head: treeHead(root), dirty, source };
+  const head = treeHead(root);
+  try {
+    return { head, dirty, source: selftestSourceDigest(root) };
+  } catch (error) {
+    return { head, dirty, source: '', sourceFault: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -148,7 +163,11 @@ export function tallyDecision(parsed: unknown, path: string, tree: TallyTree): T
   if (tree.dirty.length > 0) {
     reasons.push(`TALLY_DIRTY: the tree being published differs from its commit in ${tree.dirty.length} path(s) — ${tree.dirty.slice(0, 3).join('; ')} — so a tally of the commit is not a tally of it`);
   }
-  if (doc.source !== tree.source) reasons.push(`TALLY_SOURCE: the tally was written by a selftest.ts whose sha256 is ${short(doc.source)}, and this tree's is ${short(tree.source)}`);
+  if (tree.source === '') {
+    reasons.push(`TALLY_SOURCE: this tree's selftest source digest could not be read${tree.sourceFault ? ` (${tree.sourceFault})` : ''}`);
+  } else if (doc.source !== tree.source) {
+    reasons.push(`TALLY_SOURCE: the tally was written with selftest sources whose sha256 digest is ${short(doc.source)}, and this tree's is ${short(tree.source)}`);
+  }
 
   // The shards: one per index of the declared count, each green on its own record.
   const n = doc.n;
@@ -169,7 +188,7 @@ export function tallyDecision(parsed: unknown, path: string, tree: TallyTree): T
   for (const shard of shards) {
     const label = `shard ${String(shard?.i)}/${String(shard?.n)}`;
     if (shard?.commit !== doc.commit) reasons.push(`TALLY_COMMIT: ${label} ran at commit ${short(shard?.commit)} and the merge at ${short(doc.commit)}`);
-    if (shard?.source !== doc.source) reasons.push(`TALLY_SOURCE: ${label} was written by a selftest.ts whose sha256 is ${short(shard?.source)}, and the merge's is ${short(doc.source)}`);
+    if (shard?.source !== doc.source) reasons.push(`TALLY_SOURCE: ${label} was written with selftest sources whose sha256 digest is ${short(shard?.source)}, and the merge's is ${short(doc.source)}`);
     if (shard?.exit !== 2) reasons.push(`TALLY_SHARD_RED: ${label} exited ${JSON.stringify(shard?.exit ?? null)}, where a green shard exits 2`);
     const own = suites.filter((suite) => suite?.shard === shard?.i);
     const ownFails = own.reduce((sum, suite) => sum + (isCount(suite?.fails) ? suite.fails : 0), 0);

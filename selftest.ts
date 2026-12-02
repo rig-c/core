@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
+import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
 import { runParallaxSuite } from './selftest_parallax.ts';
 import * as poseSearch from './src/pose.ts';
 import { runExtremesSuite } from './selftest_extremes.ts';
@@ -357,11 +358,9 @@ import {
   checkLines,
   CheckPlates,
   COMPARISON_FIELD,
-  componentField,
   driftBound,
   EXTENT_SPREAD_REACH,
   framesToList,
-  matchSlots,
   OVERDRAW_RATIO,
   SUBPIXEL_CLAMP,
   type AnimationCheck,
@@ -570,7 +569,6 @@ import {
   type PassTally,
   atlasRegionLookup,
 } from './src/atlas.ts';
-import { isContent } from './src/framing.ts';
 import {
   AMBIGUITY_ABSOLUTE,
   COARSE_GRID,
@@ -807,10 +805,11 @@ import { modelRegionJoinsWith, type SlotKeyWalk } from './src/assertions/model/r
 import { modelSkeletonRoster } from './src/assertions/model/skeleton_roster.ts';
 import { modelBoneTimelines } from './src/assertions/model/bone_timelines.ts';
 import { modelEventKeys } from './src/assertions/model/event_keys.ts';
-import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, type MergedTally, type TallyTree, type TallyDecision } from './scripts/prepublish_gate.ts';
+import { MERGED_TALLY_SPEC, PREPUBLISH_TALLY_VARIABLE, tallyDecision, treeHead, selftestSourceDigest, selftestSourcePaths, treeOf, type MergedTally, type TallyTree, type TallyDecision } from './scripts/prepublish_gate.ts';
 import { ALIASES } from './scripts/alias_tarball.ts';
 import { EXCLUDED_RECEIPT_KEYS, RECOGNISED_RECEIPT_SPECS } from './scripts/dependant_check.ts';
 import { VERIFY_NOVA_REMOTE, verifyNovaRemote } from './scripts/verify_nova.ts';
+import { selftestPopulationFaults } from './scripts/selftest_population.ts';
 import { judgeSquash, parseFaults, squashSubject, squashText } from './scripts/commit_parse.ts';
 import { rigFactsDerivationsOf, modelRigFacts, RIG_FACT_FAMILIES, rigFactsDerivations, rigFactsSpelling, sumTallies, type DerivationTally, type RigFactFamily, type RigFacts } from './tools/rig_facts.ts';
 import {
@@ -922,6 +921,30 @@ import {
   skinBlocks,
   skinsDeclaredBy,
 } from './tools/editor_roundtrip.ts';
+
+type TallyHarnessSources = ReadonlyMap<string, string>;
+
+function readTallyHarnessSources(root: string, runner?: string): TallyHarnessSources {
+  return new Map(selftestSourcePaths(root).map((rel) => [
+    rel.replaceAll('\\', '/'),
+    rel === 'selftest.ts' && runner !== undefined ? runner : readFileSync(join(root, rel), 'utf8'),
+  ]));
+}
+
+/** Find the unique declaration and its source, including a suite moved out of the runner. */
+function findTallySuiteFunction(sources: TallyHarnessSources, name: string): ts.FunctionDeclaration | undefined {
+  let found: ts.FunctionDeclaration | undefined;
+  for (const [path, text] of sources) {
+    if (!text.includes(name)) continue;
+    const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    for (const statement of tree.statements) {
+      if (!ts.isFunctionDeclaration(statement) || statement.name?.text !== name || statement.body === undefined) continue;
+      if (found !== undefined) return undefined;
+      found = statement;
+    }
+  }
+  return found;
+}
 
 /** Same shape `cli.ts` reads; declared here so this file never imports the CLI. */
 interface CutEntry {
@@ -11910,179 +11933,6 @@ function spreadFaithfulFor(artifact: { skeletonText: string; atlasText: string; 
 }
 
 // ---------------------------------------------------------------------------
-// slot attribution — a reference blob is not a part
-// ---------------------------------------------------------------------------
-//
-// `check`'s cheap matcher asks which connected component of the REFERENCE frame
-// each of the candidate's slots landed on, and a component that holds two parts
-// has a centroid that belongs to neither. Two tests guard that — the blob may not
-// be much bigger than the slot, and its box may not be much wider — and issue #37
-// filed the case that walks through both: rung 2's reference merges the course,
-// the water, the panel and both rings into one blob in which the **course is 81 %
-// of the ink**, so the blob is 1.24x the course's own and barely wider than its
-// box. The summary line read `course drift 11.2 px` for a part whose own error per
-// pixel was below the set's mean, and the drift was the distance from the course's
-// centroid to a five-part blob's.
-//
-// ⚠️ These two controls draw their own reference frame instead of using the
-// corpus, and that is the point: the defect is a property of the REFERENCE's
-// labelling, so it needs a blob one part dominates, and no committed frame set
-// that the check suite already uses has one. Drawn here, the whole thing is
-// arithmetic — the true drift is zero by construction — and the suite still runs
-// on a fresh clone with no art at all.
-
-/** A part of the synthetic frame: where it is, and nothing about what it means. */
-interface InkRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/** How dark a synthetic part is drawn — anything past `BACKGROUND_TOLERANCE` will do. */
-const INK: RGBA = [16, 16, 16, 255];
-/** The synthetic frame's size, in pixels. */
-const SLOT_FRAME = { width: 64, height: 24 };
-/**
- * The dominant part, and the small one the reference merges into it.
- *
- * Chosen so the blob passes **both** existing merge tests, which is what makes it
- * the case #37 filed rather than one already caught: 224 px against the small
- * part's 100 px is 1.45x (under `MERGE_RATIO`'s 1.6), and the blob's box is no
- * wider than the wide part's own, so the bounding-box test sees nothing either.
- * What it does move is the centroid, by several pixels, because the small part's
- * mass is all on one side.
- */
-const SLOT_WIDE: InkRect = { x: 4, y: 4, width: 56, height: 4 };
-const SLOT_SMALL: InkRect = { x: 4, y: 8, width: 20, height: 5 };
-/** ...and where the small one goes when the two are meant to be separate blobs. */
-const SLOT_SMALL_APART: InkRect = { x: 4, y: 14, width: 20, height: 5 };
-/** How far a control lets a faithful component match sit from the truth, in pixels. */
-const SLOT_TRUE_DRIFT = 0.01;
-/** How big the fabricated drift has to be for S01's fixture to be worth asserting on. */
-const SLOT_LIE_PIXELS = 1;
-
-function drawInk(plate: Plate, rect: InkRect): void {
-  for (let y = rect.y; y < rect.y + rect.height; y++) {
-    for (let x = rect.x; x < rect.x + rect.width; x++) plate.set(x, y, INK);
-  }
-}
-
-/** A frame with these parts drawn on the frames' own background. */
-function inkFrame(rects: InkRect[]): Plate {
-  const plate = new Plate(SLOT_FRAME.width, SLOT_FRAME.height);
-  fill(plate, BACKGROUND);
-  for (const rect of rects) drawInk(plate, rect);
-  return plate;
-}
-
-/**
- * The footprint a candidate drawing exactly this part would have.
- *
- * Measured off a plate rather than written down, for the same reason no mutant in
- * this file hardcodes an offset: a footprint stated by hand is a second definition
- * of "where the ink is" that can drift from `frameGeometry`'s.
- */
-function inkFootprint(rect: InkRect): Footprint {
-  const plate = inkFrame([rect]);
-  let pixels = 0;
-  let sx = 0;
-  let sy = 0;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let y = 0; y < plate.height; y++) {
-    for (let x = 0; x < plate.width; x++) {
-      if (!isContent(plate, x, y, BACKGROUND)) continue;
-      pixels++;
-      sx += x + 0.5;
-      sy += y + 0.5;
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-    }
-  }
-  if (pixels === 0) return EMPTY_FOOTPRINT;
-  return { pixels, cx: sx / pixels, cy: sy / pixels, minX, minY, maxX: maxX + 1, maxY: maxY + 1 };
-}
-
-function runSlotSuite(): number {
-  console.log('\n── slot attribution (fixture: a two-part frame drawn here) ──');
-  let bad = 0;
-  const wide = inkFootprint(SLOT_WIDE);
-  const small = inkFootprint(SLOT_SMALL);
-  const apart = inkFootprint(SLOT_SMALL_APART);
-
-  // --- the merged blob, with the dominant part in it --------------------------
-  const merged = componentField(inkFrame([SLOT_WIDE, SLOT_SMALL]), BACKGROUND);
-  // No SlotSource: the template fallback is the OTHER matcher and this control is
-  // about what the component pass is willing to call a measurement.
-  const mergedTracks = matchSlots(new Map([['wide', wide], ['small', small]]), merged, null).tracks;
-  const wideTrack = mergedTracks.find((t) => t.slot === 'wide') ?? null;
-  const blob = merged.components[0];
-  // What the component pass WOULD have reported, derived rather than quoted: the
-  // distance from the dominant part's own centroid to the blob's.
-  const lie = blob === undefined ? 0 : Math.hypot(blob.cx - wide.cx, blob.cy - wide.cy);
-  const oneBlob = merged.components.length === 1;
-  const mergedOk =
-    oneBlob &&
-    lie > SLOT_LIE_PIXELS &&
-    wideTrack !== null &&
-    wideTrack.drift === null &&
-    wideTrack.method === 'none' &&
-    wideTrack.ambiguity !== null &&
-    wideTrack.ambiguity.includes('"small"');
-  if (mergedOk) {
-    console.log(
-      `  PASS  SA01_A_BLOB_ITS_OWN_SLOT_DOMINATES_IS_STILL_A_BLOB  ` +
-        `(${blob.pixels} px blob against the part's own ${Math.round(wide.pixels)} px — ` +
-        `${(blob.pixels / wide.pixels).toFixed(2)}x, under the size test, and no wider than its box: reported as ` +
-        `ambiguous rather than as the ${lie.toFixed(1)} px the centroids are apart)`,
-    );
-    console.log(
-      '          origin: rung 2 read `course drift 11.2 px` off a blob holding the course, the water, the panel and ' +
-        'both rings (issue #37)',
-    );
-  } else {
-    bad++;
-    console.log(
-      `  FAIL  SA01_A_BLOB_ITS_OWN_SLOT_DOMINATES_IS_STILL_A_BLOB: ${merged.components.length} component(s), ` +
-        `centroids ${lie.toFixed(2)} px apart (needs > ${SLOT_LIE_PIXELS}), track ${JSON.stringify(wideTrack)}`,
-    );
-  }
-
-  // --- and two parts that are two blobs still get their drift -----------------
-  // The negative control, and the suite needs it more than usual: "reported as
-  // ambiguous" is also what a matcher that has stopped measuring anything reports.
-  // The same two parts, moved apart by a row of background, must both come back
-  // with a component match and the drift the fixture makes true — zero.
-  const separate = componentField(inkFrame([SLOT_WIDE, SLOT_SMALL_APART]), BACKGROUND);
-  const separateTracks = matchSlots(new Map([['wide', wide], ['small', apart]]), separate, null).tracks;
-  const separateOk =
-    separate.components.length === 2 &&
-    separateTracks.length === 2 &&
-    separateTracks.every(
-      (t) => t.method === 'component' && t.ambiguity === null && t.drift !== null && t.drift <= SLOT_TRUE_DRIFT,
-    );
-  if (separateOk) {
-    console.log(
-      `  PASS  SA02_TWO_PARTS_THAT_ARE_TWO_BLOBS_STILL_GET_A_DRIFT  ` +
-        `(both matched by component at ${separateTracks.map((t) => (t.drift ?? 0).toFixed(2)).join(' / ')} px)`,
-    );
-    console.log('          origin: a matcher that answers "ambiguous" to everything is not a matcher');
-  } else {
-    bad++;
-    console.log(
-      `  FAIL  SA02_TWO_PARTS_THAT_ARE_TWO_BLOBS_STILL_GET_A_DRIFT: ${separate.components.length} component(s), ` +
-        `tracks ${JSON.stringify(separateTracks.map((t) => ({ slot: t.slot, method: t.method, drift: t.drift })))}`,
-    );
-  }
-  return bad;
-}
-
-// ---------------------------------------------------------------------------
 // the rig spec — negative controls for the COMPILER, not for the validator
 // ---------------------------------------------------------------------------
 //
@@ -17259,7 +17109,7 @@ function runGateHelperSuite(): number {
 
   // --- RB04/RB05: no plant-miss row in this file hangs off a constant --------
   //
-  // 🔑 The population is every row in this file that says a plant was not
+  // 🔑 The population is every row in the selftest sources that says a plant was not
   // caught, and the rule over it is one thing: the condition deciding such a
   // row may not test a fault list against a number. A site that attributes with
   // `startsWith` carries no such comparison and is left alone — this refuses a
@@ -17272,11 +17122,20 @@ function runGateHelperSuite(): number {
   // use, where the expected count is passed in — is outside the rule by
   // construction, because the number there is named by the caller and the scan
   // does not follow it.
-  const livePlantClauses = scanPlantClauses('selftest.ts', readFileSync(resolve(import.meta.dir, 'selftest.ts'), 'utf8'));
+  const scanSources = (sources: TallyHarnessSources): PlantClauseScan => {
+    const scans = [...sources].map(([path, text]) => scanPlantClauses(path, text));
+    return {
+      read: scans.reduce((total, scan) => total + scan.read, 0),
+      rows: scans.reduce((total, scan) => total + scan.rows, 0),
+      hits: PLANT_MISS_PHRASES.map((_phrase, i) => scans.reduce((total, scan) => total + scan.hits[i], 0)),
+      faults: scans.flatMap((scan) => scan.faults),
+    };
+  };
+  const livePlantClauses = scanSources(readTallyHarnessSources(import.meta.dir));
   const sweepProbes = [
     ...floorProbes(
       [
-        [livePlantClauses.read, 1, `${livePlantClauses.read} string row(s) were read out of this file`],
+        [livePlantClauses.read, 1, `${livePlantClauses.read} string row(s) were read from the selftest sources`],
         [livePlantClauses.rows, 1, `${livePlantClauses.rows} of them report a plant nothing caught`],
       ],
       'a step that comes back empty makes this case read a clean file off nothing at all',
@@ -17291,7 +17150,7 @@ function runGateHelperSuite(): number {
       sweepHeld,
       sweepProbes,
       `${livePlantClauses.rows} row(s) reporting a plant nothing caught, out of ${livePlantClauses.read} string ` +
-        `row(s) in this file — ${PLANT_MISS_PHRASES.map((phrase, i) => `"${phrase}" ${livePlantClauses.hits[i]}`).join(', ')} — ` +
+        `row(s) in the selftest sources — ${PLANT_MISS_PHRASES.map((phrase, i) => `"${phrase}" ${livePlantClauses.hits[i]}`).join(', ')} — ` +
         'and not one of them is decided by a fault list compared against a number',
     ),
     'two sweeps found this defect by what the comparison LOOKS like and both under-counted: one swept for `=== 0` ' +
@@ -17375,7 +17234,13 @@ function runGateHelperSuite(): number {
       ? []
       : [`a row saying "${phrase}" over the bare comparison was read as ${scan.rows} row(s) and ${scan.faults.length} refused clause(s)`];
   });
+  const moved = 'selftest/suites/rb-probe.ts';
+  const fixedRunner = ['selftest.ts', "import './selftest/suites/rb-probe.ts';"] as const;
+  const movedGreen = scanSources(new Map([fixedRunner, [moved, 'export {};']]));
+  const movedRed = scanSources(new Map([fixedRunner, [moved, miniature('after.faults.length === 0')]]));
   const miniatureProbes = [
+    ...floorProbes([[movedRed.faults.filter((fault) => fault.includes(moved)).length, 1, 'the moved plant was refused by path']], 'the runner stayed fixed'),
+    ...(movedGreen.faults.length === 0 && movedRed.faults.length === 1 ? [] : ['changing only the moved suite must raise exactly one fault']),
     ...miniatures.flatMap(([what, scan, rows, faults]) =>
       scan.rows === rows && scan.faults.length === faults
         ? []
@@ -17396,7 +17261,7 @@ function runGateHelperSuite(): number {
       miniatureProbes,
       miniatures.map(([what, scan]) => `${what}: ${scan.rows} row(s), ${scan.faults.length} refused`).join('; ') +
         `; and each of the ${PLANT_MISS_PHRASES.length} phrase(s) in the vocabulary is read as a row under that ` +
-        'same bare comparison',
+        'same bare comparison. The moved-source plant faults with the runner held fixed.',
     ),
     'the negatives are most of the design. A scan that refused every length comparison in this file would be red ' +
       'on hundreds of correct controls and would need a table of allowed sites beside it, which is the antipattern ' +
@@ -88772,8 +88637,10 @@ function runCurrencySuite(): number {
     // The population is what git tracks, not what sits in the directory (#827):
     // a squad's untracked `PR_BODY.md` describing the part it moved is not a
     // pointer a reader of the tree can follow.
-    const populationOf = (at: string): string[] =>
-      ['.', 'src', 'docs', 'bench', 'tools'].flatMap((dir) => trackedIn(at, dir, (name) => /\.(ts|md)$/.test(name)));
+    const populationOf = (at: string): string[] => [
+      ...['.', 'src', 'docs', 'bench', 'tools'].flatMap((dir) => trackedIn(at, dir, (name) => /\.(ts|md)$/.test(name))),
+      ...trackedFiles(at).filter((path) => path.startsWith('selftest/') && path.endsWith('.ts')).sort(),
+    ];
     const population = populationOf(root);
     const normal = (text: string): string =>
       text
@@ -88835,21 +88702,34 @@ function runCurrencySuite(): number {
     const repo = mkdtempSync(join(harnessTemp(), 'rigc-part-pointer-population-'));
     let trackedRaised: number | null = null;
     let untrackedRaised: number | null = null;
+    let movedRaised: number | null = null;
     if (movedOnly !== undefined) {
       const pointer = `SPEC_COVERAGE part ${movedOnly.replace('.', '-')}\n`;
       const isolated = ['-c', `core.excludesFile=${join(repo, 'no-such-global-excludes')}`];
       writeFileSync(join(repo, 'tracked.md'), pointer);
       writeFileSync(join(repo, 'untracked.md'), pointer);
+      const moved = 'selftest/suites/pointer-probe.ts';
+      mkdirSync(dirname(join(repo, moved)), { recursive: true });
+      const runner = 'selftest.ts';
+      const runnerText = `import './${moved}';\n`;
+      writeFileSync(join(repo, runner), runnerText);
+      writeFileSync(join(repo, moved), 'export {};\n');
       const staged =
         spawnSync('git', [...isolated, 'init', '-q'], { cwd: repo }).status === 0 &&
-        spawnSync('git', [...isolated, 'add', '-f', 'tracked.md'], { cwd: repo }).status === 0;
+        spawnSync('git', [...isolated, 'add', '-f', '--', 'tracked.md', runner, moved], { cwd: repo }).status === 0;
       if (staged && readdirSync(repo).includes('untracked.md')) {
-        const planted = populationOf(repo).map((path) => [path, readFileSync(join(repo, path), 'utf8')] as const);
+        const readPopulation = () => populationOf(repo).map((path) => [path, readFileSync(join(repo, path), 'utf8')] as const);
+        const planted = readPopulation();
         // A fault lists every citing file, so a file is named by membership of that list, not by a substring of it.
         const citers = (fault: string): string[] => (/ is cited in (.*), and \S+ has no heading for it$/.exec(fault)?.[1] ?? '').split(', ');
-        const naming = (path: string): number => faultsOf(planted, pages).filter((fault) => citers(fault).includes(path)).length;
-        trackedRaised = naming('tracked.md');
-        untrackedRaised = naming('untracked.md');
+        const naming = (path: string, texts: ReadonlyArray<readonly [string, string]>): number =>
+          faultsOf(texts, pages).filter((fault) => citers(fault).includes(path)).length;
+        trackedRaised = naming('tracked.md', planted);
+        untrackedRaised = naming('untracked.md', planted);
+        writeFileSync(join(repo, moved), `// ${pointer}`);
+        if (readFileSync(join(repo, runner), 'utf8') === runnerText && naming(moved, planted) === 0) {
+          movedRaised = naming(moved, readPopulation());
+        }
       }
     }
     rmSync(repo, { recursive: true, force: true });
@@ -88857,6 +88737,7 @@ function runCurrencySuite(): number {
       [`deleting the heading of cited part ${String(firstCited)} from a copy of ${PAGES.SPEC_COVERAGE}`, cutRaised, 1],
       [`a pointer at ${PAGES.SPEC_COVERAGE} for the survey's part ${String(movedOnly)}`, misnamedRaised, 1],
       ['that pointer in a file git tracks', trackedRaised, 1],
+      ['that pointer in a tracked moved suite, with the runner fixed', movedRaised, 1],
       ['that pointer in a file git does not track, on disk beside it', untrackedRaised, 0],
     ];
     const probes = [
@@ -98188,9 +98069,8 @@ function coreUnitWorker(spec: { dir: string; shared: CoreUnitInput; units: CoreU
 }
 
 /** The order the corpus controls print in, read off `runCoreSuite`'s `sayCorpus` calls in source order (`CO42`). */
-function corpusControlOrder(source: string): string[] {
-  const tree = ts.createSourceFile('selftest.ts', source, ts.ScriptTarget.Latest, true);
-  const fn = tree.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'runCoreSuite');
+function corpusControlOrder(sources: TallyHarnessSources): string[] {
+  const fn = findTallySuiteFunction(sources, 'runCoreSuite');
   const names: string[] = [];
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'sayCorpus' && n.arguments.length > 0 && ts.isStringLiteral(n.arguments[0])) names.push(n.arguments[0].text);
@@ -98198,6 +98078,14 @@ function corpusControlOrder(source: string): string[] {
   };
   if (fn?.body !== undefined) visit(fn.body);
   return names;
+}
+
+/** Keep the runner fixed and vary only the module that owns the core suite. */
+function coreSuiteSourcePlant(body: string): TallyHarnessSources {
+  return new Map([
+    ['selftest.ts', "import { runCoreSuite } from './selftest/suites/core.ts';\nfunction main() { tally.of('core', runCoreSuite); }\n"],
+    ['selftest/suites/core.ts', `export function runCoreSuite() {\n  {\n${body}\n  }\n}\n`],
+  ]);
 }
 
 /** What `TY22`'s live half reads of the core's corpus cases: how many, and each verdict's count with the HOLEs named. */
@@ -112077,12 +111965,22 @@ function runCoreSuite(child: CoreUnitChild | null = null): number {
   // reading is a count, so the order is read here, by name.
   if (parent) {
     const probes: string[] = [];
-    const order = corpusControlOrder(readFileSync(join(root, 'selftest.ts'), 'utf8'));
+    const order = corpusControlOrder(readTallyHarnessSources(root));
+    const orderPlant = (names: readonly string[]): string[] => corpusControlOrder(coreSuiteSourcePlant(
+      names.map((name) => `    sayCorpus(${JSON.stringify(name)});`).join('\n'),
+    ));
+    const movedOrder = orderPlant(['ZZ01_A', 'ZZ02_B']);
+    const reversedOrder = orderPlant(['ZZ02_B', 'ZZ01_A']);
     const cases = CORE_CORPUS_CASES.slice(corpusMark);
-    const firstApart = (list: ReadonlyArray<{ name: string }>): string | null => {
-      const at = order.findIndex((name, k) => list[k]?.name !== name);
-      return at < 0 && list.length === order.length ? null : `case ${at < 0 ? order.length + 1 : at + 1}: ${list[at < 0 ? order.length : at]?.name ?? 'nothing'} where ${order[at] ?? 'nothing'} belongs`;
+    const firstApart = (list: ReadonlyArray<{ name: string }>, expected: readonly string[] = order): string | null => {
+      const at = expected.findIndex((name, k) => list[k]?.name !== name);
+      return at < 0 && list.length === expected.length ? null : `case ${at < 0 ? expected.length + 1 : at + 1}: ${list[at < 0 ? expected.length : at]?.name ?? 'nothing'} where ${expected[at] ?? 'nothing'} belongs`;
     };
+    const movedCases = [{ name: 'ZZ01_A' }, { name: 'ZZ02_B' }];
+    const reversedRead = firstApart(movedCases, reversedOrder);
+    if (firstApart(movedCases, movedOrder) !== null || reversedRead !== 'case 1: ZZ01_A where ZZ02_B belongs') {
+      probes.push(`a moved core suite read [${movedOrder}] before reversal and [${reversedOrder}] after: ${reversedRead ?? 'no mismatch'}`);
+    }
     const unitOf = (name: string): CoreUnitName | undefined => CORE_UNITS.find((u) => u.split('+').includes(name.split('_')[0]));
     const fromUnits = cases.filter((c) => unitOf(c.name) !== undefined);
     const real = firstApart(cases);
@@ -112107,7 +112005,8 @@ function runCoreSuite(child: CoreUnitChild | null = null): number {
         probes,
         `${cases.length} corpus case(s), ${fromUnits.length} of them a unit's, in the order of the ${order.length} sayCorpus control(s) in runCoreSuite; ` +
           `planted, ${dropUnit ?? 'a unit'}'s dropped: TY22 reads "${coreCorpusReading(dropped)}" for "${reading}", and the order is read at ${droppedRead ?? 'nothing'}; ` +
-          `the units' cases applied at the end: TY22 reads "${coreCorpusReading(atEnd)}", a count, and the order is read at ${atEndRead ?? 'nothing'}`,
+          `the units' cases applied at the end: TY22 reads "${coreCorpusReading(atEnd)}", a count, and the order is read at ${atEndRead ?? 'nothing'}; ` +
+          `reversing the moved suite with the runner and recorded cases fixed was refused at ${reversedRead ?? 'nothing'}`,
       ),
       'issue #1133: a unit\'s run state crosses as a share the parent applies at the control\'s own position, so TY22, RG01 and a merge read the run one process leaves; applied anywhere else the share is the same rows in another order, which only the order can show',
     );
@@ -131109,19 +131008,36 @@ function runIngestSuite(): number {
 
     // IG24 — the third state is IG06's, and this says so by reading it rather
     // than by taking the same measurement twice. The negative clause is the one
-    // worth having: a second restatement of the stage-less contract anywhere in
-    // this file is two gates that have to agree.
-    const suiteSource = readFileSync(join(import.meta.dir, 'selftest.ts'), 'utf8');
+    // worth having: a second restatement anywhere in the selftest sources is
+    // two gates that have to agree.
+    const suiteSources = readTallyHarnessSources(import.meta.dir);
     const IG06_NAME = 'IG06_A_SKELETON_WITH_NO_STAGE_IS_CARRIED_HALF_A_STAGE_IS_A_BLOCKER_AND_A_SUPPLIED_ONE_IS_A_JUDGEMENT';
-    const ig06At = suiteSource.indexOf(`// --- IG06:`);
-    const ig07At = suiteSource.indexOf(`// --- IG07:`);
-    const ig06Block = ig06At >= 0 && ig07At > ig06At ? suiteSource.slice(ig06At, ig07At) : '';
-    // ⚠️ Built rather than written as a literal, because a scan of this file for
-    // a pattern matches the pattern: the literal form found its own source and
-    // reported IG24 as the second gate it exists to refuse.
-    const NO_STAGE_READ = new RegExp(`code === ${"'NO_STAGE'"}`, 'g');
-    const stageReads = [...suiteSource.matchAll(NO_STAGE_READ)].map((m) => m.index ?? -1);
-    const outside = stageReads.filter((at) => at < ig06At || at >= ig07At);
+    const readStageGate = (sources: TallyHarnessSources) => {
+      const blocks = [...sources].flatMap(([path, text]) => {
+        const start = /^[ \t]*\/\/ --- IG06:/m.exec(text)?.index ?? -1;
+        const end = /^[ \t]*\/\/ --- IG07:/m.exec(text)?.index ?? -1;
+        return start >= 0 && end > start ? [{ path, start, end, text }] : [];
+      });
+      const block = blocks.length === 1 ? blocks[0] : undefined;
+      const NO_STAGE_READ = new RegExp(`code === ${"'NO_STAGE'"}`, 'g');
+      const all = [...sources].flatMap(([path, text]) =>
+        [...text.matchAll(NO_STAGE_READ)].map((match) => ({ path, at: match.index })),
+      );
+      return {
+        block: block?.text.slice(block.start, block.end) ?? '',
+        reads: all,
+        outside: all.filter(({ path, at }) => block?.path !== path || at < block.start || at >= block.end),
+      };
+    };
+    const { block: ig06Block, reads: stageReads, outside } = readStageGate(suiteSources);
+    const moved = 'selftest/suites/ig-probe.ts';
+    const igRunner = ['selftest.ts', ['// --- IG' + '06:', '  void finding;', '// --- IG' + '07:'].join('\n')] as const;
+    const movedClean = readStageGate(new Map([igRunner, [moved, 'export {};']])).outside;
+    const movedReads = readStageGate(new Map([
+      igRunner,
+      [moved, `const duplicate = finding.code === ${"'NO_STAGE'"};`],
+    ])).outside;
+    const movedHeld = movedClean.length === 0 && movedReads.length === 1 && movedReads[0].path === moved;
     const IG06_CLAUSES: ReadonlyArray<{ what: string; test: RegExp }> = [
       { what: 'the absence carried with no finding', test: /carriedFindings\.length === 0/ },
       { what: 'the blocker on half a stage', test: /kind === 'blocker'/ },
@@ -131132,7 +131048,8 @@ function runIngestSuite(): number {
       ...(ig06Block === '' ? ['IG06\'s block could not be located, so this case cannot conclude anything'] : []),
       ...(ig06Block.includes(IG06_NAME) ? [] : ['IG06\'s block no longer holds the case name it prints']),
       ...(ig06Block === '' ? [] : IG06_CLAUSES.filter(({ test }) => !test.test(ig06Block)).map(({ what }) => `IG06 no longer reads ${what}`)),
-      ...(outside.length === 0 ? [] : [`${outside.length} reading(s) of a NO_STAGE finding outside IG06, which is a second gate on the same fact`]),
+      ...(outside.length === 0 ? [] : [`${outside.length} reading(s) of a NO_STAGE finding outside IG06: ${outside.map(({ path }) => path).join(', ')}`]),
+      ...(movedHeld ? [] : ['a duplicate in a moved suite was not detected with the runner held fixed']),
     ];
     say(
       'IG24_THE_STAGE_LESS_CASE_IS_STILL_IG06S_AND_IS_STATED_ONCE',
@@ -131142,7 +131059,7 @@ function runIngestSuite(): number {
         ig06Probes,
         `IG06's block (${ig06Block.length} characters) still reads all ${IG06_CLAUSES.length} of: ` +
           `${IG06_CLAUSES.map(({ what }) => what).join(', ')}; and all ${stageReads.length} reading(s) of a ` +
-          'NO_STAGE finding in this file are inside it',
+          'NO_STAGE finding in the selftest sources are inside it. The moved-source duplicate was named.',
         (count) => `${count} thing(s) about where the stage-less contract lives:`,
       ),
       'the third state of the stage was already gated and issues #622 and #626 must not have moved it. Read rather ' +
@@ -137175,7 +137092,7 @@ const SHARD_DOCUMENT_SPEC = 'selftest-shard/5';
 interface ShardDocument {
   spec: string;
   shard: ShardSpec;
-  /** sha256 of the `selftest.ts` that wrote it: a merge of two trees' shards is two runs, not one. */
+  /** Digest of the selftest sources that wrote it: a merge of two trees' shards is two runs, not one. */
   source: string;
   /** The commit its checkout was at, `git rev-parse HEAD`, or `null` where that could not be read (issue #1249). */
   commit: string | null;
@@ -137213,9 +137130,9 @@ function treeCommit(): string | null {
   return treeCommitRead.sha;
 }
 
-/** sha256 of this file as it is on disk — what every shard document and the merge compare. */
+/** Digest of the harness as it is on disk, compared by every shard and its merge. */
 function selftestSource(): string {
-  return createHash('sha256').update(readFileSync(join(import.meta.dir, 'selftest.ts'))).digest('hex');
+  return selftestSourceDigest(import.meta.dir);
 }
 
 /** A shard's document, off the tally that ran it. */
@@ -137380,7 +137297,7 @@ function mergeRefusals(given: readonly GivenDocument[], source: string): string[
   }
   for (const g of given) {
     if (g.doc.source !== source) {
-      refusals.push(`${label(g)} was written by a selftest.ts whose sha256 is ${String(g.doc.source).slice(0, 12)}…, and this one's is ${source.slice(0, 12)}… — shards of two trees are two runs`);
+      refusals.push(`${label(g)} was written with selftest sources whose sha256 digest is ${String(g.doc.source).slice(0, 12)}…, and this one's is ${source.slice(0, 12)}… — shards of two trees are two runs`);
     }
   }
   const first = given[0];
@@ -138291,33 +138208,42 @@ function derivedFiguresAtOpenings(code: string, chunks: readonly SummaryChunk[])
 //     number that drives nothing, is compared with nothing, and is nevertheless
 //     printed as a fact about the run.
 //
-// ⚠️ Comments are not readers, for the same reason `TY11` requires a comment
-// quoting a stale figure not to fault: a comment emits nothing. So the readers
-// are counted in the source with comments AND string bodies blanked, and the
-// declaration itself is the one occurrence a lonely constant has left.
-
-/** A `const NAME = …` at the top level of this file, and whether it holds one bare number. */
-interface ModuleConstant {
-  name: string;
-  /** True when the initialiser is a single numeric literal — a figure, not a table. */
-  numeric: boolean;
-}
-
 /**
- * Every top-level `const` this file declares.
- *
- * Column zero is the module scope here: everything else in this file is inside
- * a function and indented, and the summary's own `const n = …` is indented too,
- * which is what keeps this from reading the region's locals as declarations.
+ * Resolve bindings using only the harness sources. All files are roots of this
+ * virtual program, so relative imports resolve without opening dependencies.
  */
-function moduleConstants(source: string): ModuleConstant[] {
-  const found: ModuleConstant[] = [];
-  const pattern = /^const ([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:[^=\n]*)?\s*=\s*([^\n]*)$/gm;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(source)) !== null) {
-    found.push({ name: match[1], numeric: /^-?\d+(?:\.\d+)?;\s*$/.test(match[2]) });
-  }
-  return found;
+function tallyHarnessBindings(sources: TallyHarnessSources) {
+  const prefix = '/_rigc_selftest_sources_';
+  const texts = new Map([...sources].map(([path, text]) => [prefix + '/' + path, text]));
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    moduleDetection: ts.ModuleDetectionKind.Force,
+    types: [],
+  };
+  const host = ts.createCompilerHost(options);
+  host.getCurrentDirectory = () => prefix;
+  host.fileExists = (path) => texts.has(path);
+  host.readFile = (path) => texts.get(path);
+  host.directoryExists = (dir) => [...texts.keys()].some((path) => path.startsWith(dir + '/'));
+  host.realpath = (path) => path;
+  const program = ts.createProgram([...texts.keys()], options, host);
+  const checker = program.getTypeChecker();
+  const declarationOf = (node: ts.Identifier): ts.Declaration | undefined => {
+    const parent = node.parent;
+    const symbol = ts.isShorthandPropertyAssignment(parent) && parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(parent)
+      : checker.getSymbolAtLocation(node);
+    if (symbol === undefined) return undefined;
+    return (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol).valueDeclaration;
+  };
+  return {
+    runner: program.getSourceFile(prefix + '/selftest.ts'),
+    trees: program.getSourceFiles(),
+    declarationOf,
+  };
 }
 
 /** What one pass of the constant scan found. */
@@ -138332,29 +138258,56 @@ interface ConstantScan {
   written: string[];
 }
 
-/**
- * Constants whose only reader is the summary — the figures `TY10` cannot see.
- *
- * `from`/`to` bracket the summary's own source inside `source`, the same way
- * `TY10` brackets it. Both halves are read off ONE walk with string bodies and
- * comments blanked, so an occurrence counts only where it is code.
- */
-function summaryOnlyConstants(source: string, from: number, to: number): ConstantScan {
-  const { code } = summaryChunks(source, true);
+/** A read follows its declaration through imports and ignores comments, prose and shadowed names. */
+function summaryOnlyConstants(bindings: ReturnType<typeof tallyHarnessBindings>, from: number, to: number): ConstantScan {
+  const declared = new Map<ts.Declaration, { name: string; numeric: boolean }>();
+  for (const tree of bindings.trees) {
+    for (const statement of tree.statements) {
+      if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+      for (const one of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(one.name)) continue;
+        const init = one.initializer;
+        const numeric = init !== undefined && (
+          ts.isNumericLiteral(init) ||
+          (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(init.operand))
+        );
+        declared.set(one, { name: one.name.text, numeric });
+      }
+    }
+  }
+
   const named = new Set<string>();
-  for (const match of code.slice(from, to).matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g)) named.add(match[0]);
-  const outside = code.slice(0, from) + code.slice(to);
-  const declared = moduleConstants(source);
-  const referenced = declared.filter((one) => named.has(one.name));
-  const readOutside = (name: string): number => (outside.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length;
-  return {
-    declared: declared.length,
-    named: named.size,
-    referenced: referenced.map((one) => one.name),
-    // ⭐ `<= 1` rather than `=== 0`: the declaration is itself outside the
-    // region and is itself code, so a constant nobody reads still has one.
-    written: referenced.filter((one) => one.numeric && readOutside(one.name) <= 1).map((one) => one.name),
+  const referenced = new Set<ts.Declaration>();
+  const inSummary = (node: ts.Node): void => {
+    if (node.end <= from || node.pos >= to) return;
+    if (ts.isIdentifier(node) && node.getStart() >= from && node.end <= to) {
+      named.add(node.text);
+      const declaration = bindings.declarationOf(node);
+      if (declaration !== undefined && declared.has(declaration)) referenced.add(declaration);
+    }
+    ts.forEachChild(node, inSummary);
   };
+  if (bindings.runner !== undefined) ts.forEachChild(bindings.runner, inSummary);
+
+  const onlySummary = new Set([...referenced].filter((one) => declared.get(one)?.numeric));
+  const outside = (node: ts.Node, runner: boolean): void => {
+    if (onlySummary.size === 0 || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (runner && node.pos >= from && node.end <= to) return;
+    if (ts.isIdentifier(node)) {
+      const declaration = bindings.declarationOf(node);
+      if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.name !== node) {
+        onlySummary.delete(declaration);
+      }
+    }
+    ts.forEachChild(node, (child) => outside(child, runner));
+  };
+  if (onlySummary.size > 0) {
+    for (const tree of bindings.trees) ts.forEachChild(tree, (node) => outside(node, tree === bindings.runner));
+  }
+
+  const names = (set: ReadonlySet<ts.Declaration>): string[] =>
+    [...declared].flatMap(([one, { name }]) => set.has(one) ? [name] : []);
+  return { declared: declared.size, named: named.size, referenced: names(referenced), written: names(onlySummary) };
 }
 
 /**
@@ -138800,13 +138753,34 @@ function runRunTallySuite(live: RunTally): number {
   );
 
   // --- TY13: no figure lives in a constant only the summary reads -----------
-  const constants = summarySource === null ? null : summaryOnlyConstants(source, from + SUMMARY_START.length, to);
+  const harnessSources = readTallyHarnessSources(import.meta.dir, source);
+  const bindings = tallyHarnessBindings(harnessSources);
+  const constants = summarySource === null ? null : summaryOnlyConstants(bindings, from + SUMMARY_START.length, to);
+  // Both reads get the same runner. Only the moved module loses its real reader.
+  const figureRunner = [
+    "import { FIGURE as total } from './selftest/suites/figure.ts';",
+    'function main() {',
+    SUMMARY_START,
+    '  console.log(`green — ${total} controls`);',
+    '}',
+    'main();',
+  ].join('\n');
+  const movedFigure = (module: string): ConstantScan => summaryOnlyConstants(tallyHarnessBindings(new Map([
+    ['selftest.ts', figureRunner],
+    ['selftest/suites/figure.ts', module],
+  ])), figureRunner.indexOf(SUMMARY_START) + SUMMARY_START.length, figureRunner.indexOf(SUMMARY_END));
+  const figureDeclaration = 'export const FIGURE = 6;\n';
+  const movedShared = movedFigure(figureDeclaration + 'export function suite() { return FIGURE; }\n');
+  const movedLonely = movedFigure(figureDeclaration + 'export function suite(FIGURE: number) { return FIGURE; }\n');
+  const ty13MovedHeld = movedShared.referenced.join() === 'FIGURE' && movedShared.written.length === 0 &&
+    movedLonely.written.join() === 'FIGURE';
   say(
     'TY13_NO_FIGURE_THE_SUMMARY_STATES_IS_HELD_IN_A_CONSTANT_NOTHING_ELSE_READS',
-    constants !== null && constants.written.length === 0 && constants.declared > 0 && constants.named > 0,
+    constants !== null && constants.written.length === 0 && constants.declared > 0 && constants.named > 0 && ty13MovedHeld,
     constants === null
       ? 'the summary’s own source was not found, so the constant scan has nothing to read and cannot report a clean one'
-      : `${constants.declared} top-level constant(s) in this file and ${constants.named} identifier(s) in the ` +
+      : `moved figure with a suite reader: [${movedShared.written.join(', ')}]; with a shadowing local: [${movedLonely.written.join(', ')}]; expected [] and [FIGURE]; ` +
+        `${constants.declared} top-level constant(s) in the harness and ${constants.named} identifier(s) in the ` +
         `summary’s own code, of which the summary names ${constants.referenced.join(', ') || 'none'}; ` +
         (constants.written.length > 0
           ? `${constants.written.length} of them is a figure nothing outside the summary reads: ${constants.written.join(', ')}`
@@ -138844,7 +138818,7 @@ function runRunTallySuite(live: RunTally): number {
     ].join('\n');
   const scanMiniature = (text: string): ConstantScan => {
     const at = text.indexOf(SUMMARY_START);
-    return summaryOnlyConstants(text, at + SUMMARY_START.length, text.indexOf(SUMMARY_END, at));
+    return summaryOnlyConstants(tallyHarnessBindings(new Map([['selftest.ts', text]])), at + SUMMARY_START.length, text.indexOf(SUMMARY_END, at));
   };
   const lonely = scanMiniature(miniature('const PLANTED_FIGURE = 6;', '0', '${PLANTED_FIGURE} controls'));
   const shared = scanMiniature(miniature('const PLANTED_FIGURE = 6;', 'PLANTED_FIGURE', '${PLANTED_FIGURE} controls'));
@@ -138880,7 +138854,7 @@ function runRunTallySuite(live: RunTally): number {
       `summary takes a length off faults ${faultsIn(table)} while still being seen (${table.referenced.join(', ')}), a ` +
       `constant the summary never names faults ${faultsIn(elsewhere)} (${elsewhere.referenced.length} referenced), and a ` +
       `constant merely NAMED IN THE PROSE faults ${faultsIn(spokenOf)} (${spokenOf.referenced.length} referenced)`,
-    'the prose case is the sharpest of the negatives and the reason the scan blanks string bodies: that miniature ' +
+    'the prose case is the sharpest of the negatives and the reason the scan reads identifiers: that miniature ' +
       'has a numeric constant nothing outside the summary reads, and the ONLY thing keeping it green is that the ' +
       'mention is text rather than code. A scan that read the summary as characters would fault on it, need an ' +
       'exception table, and become the defect it gates for. The comment case is the other side of the same rule — ' +
@@ -139166,13 +139140,15 @@ function runRunTallySuite(live: RunTally): number {
   /** One top-level declaration of a file, as the corpus scan reads it. */
   interface CorpusDecl {
     /** Every identifier its body mentions — the edges the reachability walk follows. */
-    refs: Set<string>;
+    refs: Set<ts.Declaration>;
     /** It BUILDS a path under the corpus: a matching literal handed to a path builder. */
     builds: boolean;
     /** Its own code carries the word a suite reports an absent corpus with. */
     reports: boolean;
   }
   interface CorpusScan {
+    /** Registered callbacks missing from the harness source inventory. */
+    unresolved: string[];
     /** How many top-level declarations the walk read — 0 is a scan that saw nothing. */
     declarations: number;
     /** Every suite `main()` registers with the tally, in registration order. */
@@ -139194,9 +139170,26 @@ function runRunTallySuite(live: RunTally): number {
   const HOLE_WORD = 'HOLE';
   /** The functions that turn such a literal into a path — naming it is not reading it. */
   const PATH_BUILDERS = new Set(['resolve', 'join']);
-  const scanCorpusSuites = (text: string): CorpusScan => {
-    const tree = ts.createSourceFile('selftest.ts', text, ts.ScriptTarget.Latest, true);
-    const decls = new Map<string, CorpusDecl>();
+  const scanCorpusSuites = (harness: ReturnType<typeof tallyHarnessBindings>): CorpusScan => {
+    const decls = new Map<ts.Declaration, CorpusDecl & { name: string }>();
+    const declaredBy = new Map<ts.SourceFile, ts.Declaration[]>();
+    for (const tree of harness.trees) {
+      const own: ts.Declaration[] = [];
+      const record = (one: ts.Declaration, name: string): void => {
+        own.push(one);
+        decls.set(one, { name, refs: new Set(), builds: false, reports: false });
+      };
+      for (const statement of tree.statements) {
+        if (ts.isFunctionDeclaration(statement) && statement.name !== undefined && statement.body !== undefined) {
+          record(statement, statement.name.text);
+        } else if (ts.isVariableStatement(statement)) {
+          for (const one of statement.declarationList.declarations) {
+            if (ts.isIdentifier(one.name)) record(one, one.name.text);
+          }
+        }
+      }
+      declaredBy.set(tree, own);
+    }
     // Read off the AST rather than the characters, because a comment emits
     // nothing: this file talks about HOLEs and about `examples/` in prose far
     // more often than it prints either, and the two suites nearest this one say
@@ -139209,7 +139202,7 @@ function runRunTallySuite(live: RunTally): number {
       }
       return null;
     };
-    const read = (root: ts.Node, into: CorpusDecl): void => {
+    const read = (root: ts.Node, into: CorpusDecl, candidateNames: ReadonlySet<string>): void => {
       const visit = (node: ts.Node): void => {
         const literal = emitted(node);
         if (literal !== null) {
@@ -139226,31 +139219,40 @@ function runRunTallySuite(live: RunTally): number {
             into.builds = true;
           }
         }
-        if (ts.isIdentifier(node)) into.refs.add(node.text);
+        if (ts.isIdentifier(node) && candidateNames.has(node.text)) {
+          const target = harness.declarationOf(node);
+          if (target !== undefined && decls.has(target)) into.refs.add(target);
+        }
         ts.forEachChild(node, visit);
       };
       ts.forEachChild(root, visit);
     };
-    // ⚠️ Not `declare` — bun's transpiler reads `declare(...)` at statement
-    // position as a `declare` modifier and ERASES the call, which is silent:
-    // the walk then reports every suite clean over an empty map. Measured on
-    // the run this was written: 47 registrations found, 0 declarations read.
-    const record = (name: string, body: ts.Node): void => {
-      const decl: CorpusDecl = { refs: new Set(), builds: false, reports: false };
-      read(body, decl);
-      decls.set(name, decl);
-    };
-    for (const statement of tree.statements) {
-      if (ts.isFunctionDeclaration(statement) && statement.name !== undefined) record(statement.name.text, statement);
-      else if (ts.isVariableStatement(statement)) {
-        for (const one of statement.declarationList.declarations) {
-          if (ts.isIdentifier(one.name)) record(one.name.text, one);
+    // An import alias may spell a dependency differently from its declaration.
+    // Keep the name filter local to each file so unrelated identifiers stay cheap.
+    for (const [tree, own] of declaredBy) {
+      const names = new Set(own.flatMap((one) => decls.get(one)?.name ?? []));
+      for (const statement of tree.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+          !statement.moduleSpecifier.text.startsWith('.')) continue;
+        const clause = statement.importClause;
+        if (clause?.name !== undefined) names.add(clause.name.text);
+        if (clause?.namedBindings === undefined) continue;
+        if (ts.isNamedImports(clause.namedBindings)) {
+          for (const item of clause.namedBindings.elements) names.add(item.name.text);
+        } else {
+          // Namespace property reads use the export's spelling.
+          for (const decl of decls.values()) names.add(decl.name);
         }
+      }
+      for (const one of own) {
+        const decl = decls.get(one);
+        if (decl !== undefined) read(one, decl, names);
       }
     }
     // The registry `main()` actually walks, in both spellings it uses:
     // `tally.of('key', runThing)` and `tally.of('key', () => runThing(tally))`.
-    const registered: string[] = [];
+    const registered = new Map<ts.Declaration, string>();
+    const unresolved: string[] = [];
     const registry = (node: ts.Node): void => {
       if (
         ts.isCallExpression(node) &&
@@ -139259,50 +139261,52 @@ function runRunTallySuite(live: RunTally): number {
         ts.isIdentifier(node.expression.expression) &&
         node.expression.expression.text === 'tally'
       ) {
-        const argument = node.arguments[1];
-        if (argument !== undefined) {
-          const named: string[] = [];
-          if (ts.isIdentifier(argument)) named.push(argument.text);
-          else {
-            const walk = (inner: ts.Node): void => {
-              if (ts.isIdentifier(inner) && decls.has(inner.text)) named.push(inner.text);
-              ts.forEachChild(inner, walk);
-            };
-            walk(argument);
+        const [label, argument] = node.arguments;
+        const walk = (inner: ts.Node): ts.Declaration | undefined => {
+          if (ts.isIdentifier(inner)) {
+            const target = harness.declarationOf(inner);
+            if (target !== undefined && decls.has(target)) return target;
           }
-          const first = named[0];
-          if (first !== undefined && !registered.includes(first)) registered.push(first);
-        }
+          return ts.forEachChild(inner, walk);
+        };
+        const first = argument === undefined ? undefined : walk(argument);
+        const decl = first === undefined ? undefined : decls.get(first);
+        if (first !== undefined && decl !== undefined) registered.set(first, decl.name);
+        else unresolved.push(label !== undefined && ts.isStringLiteral(label) ? label.text : node.getText());
       }
       ts.forEachChild(node, registry);
     };
-    registry(tree);
+    // Scan only the actual main. Other suites call tally.of on miniature
+    // tallies. The real main also registers SUITES with a dynamic label.
+    const main = harness.runner?.statements.find((statement): statement is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === 'main');
+    if (main?.body !== undefined) registry(main.body);
     const readers = new Map<string, string[]>();
-    for (const suite of registered) {
-      const seen = new Set<string>();
-      const stack = [suite];
+    const silent: string[] = [];
+    for (const [entry, suite] of registered) {
+      const seen = new Set<ts.Declaration>();
+      const stack = [entry];
       const through: string[] = [];
       while (stack.length > 0) {
-        const name = stack.pop();
-        if (name === undefined || seen.has(name)) continue;
-        seen.add(name);
-        const decl = decls.get(name);
+        const one = stack.pop();
+        if (one === undefined || seen.has(one)) continue;
+        seen.add(one);
+        const decl = decls.get(one);
         if (decl === undefined) continue;
-        if (decl.builds) through.push(name);
+        if (decl.builds) through.push(decl.name);
         for (const next of decl.refs) if (!seen.has(next)) stack.push(next);
       }
-      if (through.length > 0) readers.set(suite, through.sort());
+      if (through.length > 0) {
+        readers.set(suite, through.sort());
+        if (decls.get(entry)?.reports !== true) silent.push(suite);
+      }
     }
-    return {
-      declarations: decls.size,
-      registered,
-      readers,
-      silent: [...readers.keys()].filter((suite) => decls.get(suite)?.reports !== true),
-    };
+    return { declarations: decls.size, registered: [...registered.values()], readers, silent, unresolved };
   };
 
-  const corpus = scanCorpusSuites(source);
+  const corpus = scanCorpusSuites(bindings);
   const ty20Probes = [
+    ...corpus.unresolved.map((suite) => `the registered suite ${suite} has no declaration in the harness sources`),
     ...corpus.silent.map(
       (suite) =>
         `${suite} reaches a path built under \`examples/\` through ${(corpus.readers.get(suite) ?? []).join(', ')} and ` +
@@ -139310,7 +139314,7 @@ function runRunTallySuite(live: RunTally): number {
     ),
     ...floorProbes(
       [
-        [corpus.declarations, 1, `${corpus.declarations} top-level declaration(s) were read out of this file`],
+        [corpus.declarations, 1, `${corpus.declarations} top-level declaration(s) were read from the harness`],
         [corpus.registered.length, 1, `${corpus.registered.length} suite(s) were found registered with the tally`],
         [corpus.readers.size, 1, `${corpus.readers.size} registered suite(s) reach a path built under \`examples/\``],
       ],
@@ -139356,21 +139360,37 @@ function runRunTallySuite(live: RunTally): number {
   const REACHES = "  const dir = resolve(here, 'examples/6-arcs/export');\n  if (!existsSync(dir)) return 0;";
   const SAYS_SO = `\n  console.log('          ⚠️ This is a ${HOLE_WORD} in this run, not a pass.');`;
   const REGISTERED = "tally.of('a-suite', aSuite);";
-  const silentPlant = scanCorpusSuites(corpusMiniature('', REACHES, REGISTERED));
-  const reportingPlant = scanCorpusSuites(corpusMiniature('', REACHES + SAYS_SO, REGISTERED));
-  const wrappedPlant = scanCorpusSuites(corpusMiniature('', REACHES, "tally.of('a-suite', () => aSuite());"));
-  const constantPlant = scanCorpusSuites(
+  const scanOneCorpus = (text: string): CorpusScan => scanCorpusSuites(tallyHarnessBindings(new Map([['selftest.ts', text]])));
+  const silentPlant = scanOneCorpus(corpusMiniature('', REACHES, REGISTERED));
+  const reportingPlant = scanOneCorpus(corpusMiniature('', REACHES + SAYS_SO, REGISTERED));
+  const wrappedPlant = scanOneCorpus(corpusMiniature('', REACHES, "tally.of('a-suite', () => aSuite());"));
+  const constantPlant = scanOneCorpus(
     corpusMiniature(
       "const PLANTED_CORPUS = resolve(here, 'examples/6-arcs/export');",
       '  if (!existsSync(PLANTED_CORPUS)) return 0;',
       REGISTERED,
     ),
   );
-  const skippingPlant = scanCorpusSuites(
+  const skippingPlant = scanOneCorpus(
     corpusMiniature('', "  for (const name of readdirSync(here)) if (name === 'examples') continue;", REGISTERED),
   );
-  const unregisteredPlant = scanCorpusSuites(corpusMiniature('', REACHES, "console.log('nothing was registered');"));
+  const unregisteredPlant = scanOneCorpus(corpusMiniature('', REACHES, "console.log('nothing was registered');"));
+  const corpusRunner = "import { aSuite as moved } from './selftest/suites/a.ts';\nfunction main() { tally.of('a-suite', () => moved()); }\nfunction simulation() { tally.of('simulation-only', unbound); }\n";
+  const movedSuite = (body: string): CorpusScan => scanCorpusSuites(tallyHarnessBindings(new Map([
+    ['selftest.ts', corpusRunner],
+    ['selftest/suites/a.ts', "import { pathForCorpus as pathFor } from '../helpers/corpus.ts';\nexport function aSuite() {\n  pathFor();\n" + body + '\n}\n'],
+    ['selftest/helpers/corpus.ts', "export function pathForCorpus() { console.log('HOLE'); return resolve(here, 'examples'); }\n"],
+    ['selftest_unrelated.ts', "export function pathFor() { return join(here, 'examples/unrelated'); }\n"],
+  ])));
+  const movedSilent = movedSuite('');
+  const movedReporting = movedSuite(SAYS_SO);
+  const movedThrough = movedSilent.readers.get('aSuite')?.join();
   const ty21Probes = [
+    ...(movedSilent.registered.join() === 'aSuite' && movedThrough === 'pathForCorpus' &&
+      movedSilent.silent.join() === 'aSuite' && movedReporting.readers.get('aSuite')?.join() === movedThrough &&
+      movedReporting.silent.length === 0 && movedSilent.unresolved.length === 0 && movedReporting.unresolved.length === 0
+      ? []
+      : [`the moved suite reached [${movedThrough ?? ''}] and reported these silent suites before and after adding its own HOLE: [${movedSilent.silent}], [${movedReporting.silent}]`]),
     ...(silentPlant.silent.join() === 'aSuite' ? [] : [`a suite building a corpus path with no HOLE was named [${silentPlant.silent.join(', ')}]`]),
     ...(reportingPlant.readers.size === 1 && reportingPlant.silent.length === 0
       ? []
@@ -139402,7 +139422,9 @@ function runRunTallySuite(live: RunTally): number {
         `the same suite printing the HOLE sentence faults in no way (${reportingPlant.readers.size} reader(s), ` +
         `${reportingPlant.silent.length} silent), a suite naming \`examples\` only to SKIP it is no reader ` +
         `(${skippingPlant.readers.size}) while still being registered (${skippingPlant.registered.join(', ')}), and a ` +
-        `file registering nothing reports ${unregisteredPlant.registered.length} registration(s) rather than a clean tree`,
+        `file registering nothing reports ${unregisteredPlant.registered.length} registration(s) rather than a clean tree; ` +
+        `the unchanged runner imports a suite reaching the corpus through ${movedThrough}; the suite is silent ` +
+        `before and after adding its own HOLE: [${movedSilent.silent}], [${movedReporting.silent}]`,
     ),
     'the skipping case is the sharpest negative and the reason the scan wants a path BUILDER rather than the ' +
       "directory's name: `everySpec` walks this repository for its committed specs and steps over `examples` by " +
@@ -139463,12 +139485,12 @@ function runRunTallySuite(live: RunTally): number {
     ];
 
     /** Every floor in `suite` written other than through `corpusFloor`, and every control holding one that does not report through `sayCorpus`. */
-    const floorScan = (text: string, suite: string): { floors: number; problems: string[] } => {
-      const tree = ts.createSourceFile('selftest.ts', text, ts.ScriptTarget.Latest, true);
-      const fn = tree.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === suite);
+    const floorScan = (sources: TallyHarnessSources, suite: string): { floors: number; problems: string[] } => {
+      const fn = findTallySuiteFunction(sources, suite);
       const problems: string[] = [];
       let count = 0;
-      if (fn?.body === undefined) return { floors: 0, problems: [`no function ${suite} was found`] };
+      if (fn?.body === undefined) return { floors: 0, problems: [`no unique function ${suite} was found in the harness sources`] };
+      const tree = fn.getSourceFile();
       const callsTo = (node: ts.Node, name: string): ts.CallExpression[] => {
         const out: ts.CallExpression[] = [];
         const visit = (n: ts.Node): void => {
@@ -139496,7 +139518,7 @@ function runRunTallySuite(live: RunTally): number {
       for (const statement of controlsOf(fn.body.statements)) {
         const floorsHere = callsTo(statement, 'corpusFloor');
         count += floorsHere.length;
-        const line = tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1;
+        const line = `${tree.fileName}:${tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1}`;
         if (floorsHere.length > 0 && callsTo(statement, 'sayCorpus').length === 0) problems.push(`the control at line ${line} writes a corpus floor and reports through something other than sayCorpus`);
         const pushes: ts.CallExpression[] = [];
         const visit = (n: ts.Node): void => {
@@ -139513,9 +139535,10 @@ function runRunTallySuite(live: RunTally): number {
       return { floors: count, problems };
     };
     const miniature = (body: string): string => `function aSuite(): number {\n  {\n    const probes: string[] = [];\n${body}\n  }\n  return 0;\n}\n`;
-    const routed = floorScan(miniature("    probes.push(corpusFloor('x'));\n    sayCorpus('ZZ01_A', probes, 'c', 'w');"), 'aSuite');
-    const oldPush = floorScan(miniature("    probes.push(`x${examplesHole === null ? '' : examplesHole}`);\n    say('ZZ01_A', probes.length === 0, 'd', 'w');"), 'aSuite');
-    const plainSay = floorScan(miniature("    probes.push(corpusFloor('x'));\n    say('ZZ01_A', probes.length === 0, 'd', 'w');"), 'aSuite');
+    const floorMiniature = (text: string, suite: string) => floorScan(new Map([['selftest.ts', text]]), suite);
+    const routed = floorMiniature(miniature("    probes.push(corpusFloor('x'));\n    sayCorpus('ZZ01_A', probes, 'c', 'w');"), 'aSuite');
+    const oldPush = floorMiniature(miniature("    probes.push(`x${examplesHole === null ? '' : examplesHole}`);\n    say('ZZ01_A', probes.length === 0, 'd', 'w');"), 'aSuite');
+    const plainSay = floorMiniature(miniature("    probes.push(corpusFloor('x'));\n    say('ZZ01_A', probes.length === 0, 'd', 'w');"), 'aSuite');
     // Issue #1133: a control kept in the parent sits under `if (parent)`, and a unit's inside `unit(…)`; a floor reported through plain say is named in each.
     const wrapped = (open: string, close: string): string =>
       `function aSuite(): number {\n  ${open}\n    const probes: string[] = [];\n    probes.push(corpusFloor('x'));\n    say('ZZ01_A', probes.length === 0, 'd', 'w');\n  ${close}\n  return 0;\n}\n`;
@@ -139525,11 +139548,18 @@ function runRunTallySuite(live: RunTally): number {
       ['inside a group of units', "unit('ZZ01+ZZ02', () => {\n  {", '}\n  });'],
     ];
     const shapeProbes = shapes.flatMap(([label, open, close]) => {
-      const read = floorScan(wrapped(open, close), 'aSuite');
+      const read = floorMiniature(wrapped(open, close), 'aSuite');
       return read.problems.length === 1 && read.floors === 1 ? [] : [`a floor reported through plain say ${label} read as ${read.floors} floor(s) and [${read.problems.join('; ')}]`];
     });
-    const real = floorScan(source, 'runCoreSuite');
+    const goodFloor = "    probes.push(corpusFloor('x'));\n    sayCorpus('ZZ01_A', probes, 'c', 'w');";
+    const movedRouted = floorScan(coreSuiteSourcePlant(goodFloor), 'runCoreSuite');
+    const movedPlain = floorScan(coreSuiteSourcePlant(goodFloor.replace('sayCorpus(', 'say(')), 'runCoreSuite');
+    const real = floorScan(harnessSources, 'runCoreSuite');
     const scanProbes = [
+      ...(movedRouted.floors === 1 && movedRouted.problems.length === 0 && movedPlain.floors === 1 &&
+        movedPlain.problems.length === 1 && movedPlain.problems[0].includes('selftest/suites/core.ts:')
+        ? []
+        : [`a moved core control reported ${movedRouted.floors} floor(s) and [${movedRouted.problems}] before changing its reporter, ${movedPlain.floors} and [${movedPlain.problems}] after`]),
       ...(routed.problems.length === 0 && routed.floors === 1 ? [] : [`a floor routed through both helpers read as ${routed.floors} floor(s) and [${routed.problems.join('; ')}]`]),
       ...(oldPush.problems.length === 1 ? [] : [`a floor pushed with the hole note by hand read as [${oldPush.problems.join('; ')}]`]),
       ...(plainSay.problems.length === 1 ? [] : [`a floor reported through plain say read as [${plainSay.problems.join('; ')}]`]),
@@ -139563,7 +139593,7 @@ function runRunTallySuite(live: RunTally): number {
           'without it, and a DIFF beside it is FAIL either way; a HOLE prints one SKIP line and the HOLE sentence and no ' +
           `case line; runCoreSuite writes ${real.floors} corpus floor(s), every one through corpusFloor inside a control ` +
           'reporting through sayCorpus, while a floor pushed with the hole note by hand and one reported through plain ' +
-          `say are each named, the second at the top level, ${shapes.map(([label]) => label).join(', ').replace(/, ([^,]*)$/, ' and $1')}; TY20 lists runCoreSuite; ${liveWords}`,
+          `say are each named, the second at the top level, ${shapes.map(([label]) => label).join(', ').replace(/, ([^,]*)$/, ' and $1')}; a reporter changed in the moved suite is named at ${movedPlain.problems[0]}; TY20 lists runCoreSuite; ${liveWords}`,
       ),
       'issue #1004: two states printed the same FAIL — a corpus on the machine that reaches nothing, which is the ' +
         "tree's fault, and a corpus not on the machine, which is the run's state and a HOLE in every other corpus " +
@@ -141243,12 +141273,31 @@ function runRunTallySuite(live: RunTally): number {
           mkdirSync(workflowDir, { recursive: true });
           mkdirSync(bin);
           const generatedSource = '// generated TY46 validation input\n';
-          const sourceHash = createHash('sha256').update(generatedSource).digest('hex');
           writeFileSync(join(coverageRoot, 'selftest.ts'), generatedSource);
+          const sibling = join(coverageRoot, 'selftest_sibling.ts');
+          writeFileSync(sibling, '// generated TY46 sibling input\n');
+          const sourceHash = selftestSourceDigest(coverageRoot);
           const documents = Array.from({ length: genuine.n }, (_, index) => {
             const spec = { i: index + 1, n: genuine.n };
             return document(miniature({ shard: spec }), spec, `shard-${spec.i}.json`, sourceHash);
           });
+          const siblingBefore = readFileSync(sibling);
+          try {
+            writeFileSync(sibling, '// changed TY46 sibling input\n');
+            const changedTree = treeOf(coverageRoot);
+            const changed = tallyDecision({ ...genuine, source: sourceHash, shards: genuine.shards.map((shard) => ({ ...shard, source: sourceHash })) }, path, {
+              ...tree, source: changedTree.source,
+            });
+            const mixedSource = mergeRefusals(documents, changedTree.source);
+            if (changedTree.source !== selftestSourceDigest(coverageRoot) || changedTree.source === sourceHash ||
+              changed.accepted || !changed.reasons.some((reason) => reason.startsWith('TALLY_SOURCE:')) ||
+              !mixedSource.some((reason) => reason.includes('shards of two trees')) ||
+              readFileSync(join(coverageRoot, 'selftest.ts'), 'utf8') !== generatedSource) {
+              probes.push('editing only a sibling failed to invalidate both the merge and publish source binding');
+            } else read.push('editing only a sibling invalidates both the merge and publish source binding');
+          } finally {
+            writeFileSync(sibling, siblingBefore);
+          }
           const generatedMerge = miniature({ given: documents });
           if (generatedMerge.refusal !== null || generatedMerge.tally.replay === null) {
             throw new Error(`generated coverage merge failed: ${generatedMerge.refusal ?? 'no replay'}`);
@@ -152779,6 +152828,15 @@ function main(): void {
     ...originDurationFaults(tally, wallSeconds),
     ...(tally.replay === null ? [] : replayFaults(tally.replay)),
   ];
+  if (SHARD === null && tally.skipped.length === 0) {
+    // A full verdict accounts for the runner's actual registration and every
+    // harness source it claims. A shard leaves this check to its merge.
+    try {
+      floorFaults.push(...selftestPopulationFaults(import.meta.dir, tally.registered));
+    } catch (error) {
+      floorFaults.push(error instanceof Error ? error.message : String(error));
+    }
+  }
   if (floorFaults.length > 0) {
     console.error('rigc selftest: this run cannot account for itself — that is not a pass, it is an empty gate');
     for (const fault of floorFaults) console.error(`  ${fault}`);

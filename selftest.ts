@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { probeDetail, reportCase } from './selftest/support/report.ts';
+import { firstFew, probeDetail, reportCase } from './selftest/support/report.ts';
 import { codeOnly } from './selftest/support/code-only.ts';
 import { raisedBy } from './selftest/support/plant-faults.ts';
 import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
@@ -12,6 +12,10 @@ import { writeOverlayProbePng, writeProbeRig } from './selftest/support/probe-ri
 import { STATIC_MOTION, staticMotionIn } from './selftest/support/static-motion.ts';
 import { gateBase, runHashes, withoutAddedModelDocument, withoutAtlasRects, withoutPages, withoutStated } from './selftest/support/emit-hash-helpers.ts';
 import { ANIMATIONS_PROBE_IDLE, EVERY_GROUP_ANIMATION, writeModelRecordsProbe } from './selftest/support/model-fixtures.ts';
+import { meshProbe, compileProbe } from './selftest/support/mesh-probe.ts';
+import { tableOfSkin, attachmentAsFileText, withKeyMoved } from './selftest/support/model-record-helpers.ts';
+import { poseChecker, type PosePlacementTruth, poseTruthOf } from './selftest/support/pose-fixture-helpers.ts';
+import { INGEST_CORPUS_ROOT } from './selftest/support/corpus-root.ts';
 import { filesWrittenUnder, isRenderRunRecord, LINK_RULE, linkRuleFor, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, RUN_STAMP_FILE } from './src/cli/run_stamp.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
@@ -489,7 +493,6 @@ import {
   type ModelRegionAttachment,
   type ModelSkin,
   type ModelSlot,
-  type SkinTable,
   type ModelBinding,
   type ModelBone,
   type ModelBoundingBoxAttachment,
@@ -47760,18 +47763,6 @@ function gridMesh(cols: number, rows: number, order: 'row-major' | 'outline-firs
   };
 }
 
-/** The probe rig with its `block` slot carrying the given authored mesh. */
-function meshProbe(mesh: Record<string, unknown>): ProbeDirs {
-  return writeProbeRig({ skins: { default: { block: { block: mesh }, marker: { marker: { image: 'marker.png' } } } } });
-}
-
-/** Compile the probe against the static motion, for the artifact rather than the gate. */
-function compileProbe(dirs: ProbeDirs): ReturnType<typeof compile> {
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(STATIC_MOTION, null, 2)}\n`);
-  return compile({ rigPath: dirs.rigPath, motionPath, outDir: dirs.outDir, imagesDir: dirs.dir });
-}
-
 function runMeshOutlineSuite(): number {
   let bad = 0;
   console.log('\n── mesh outline: hull derived, edges written, size measured (issue #368) ──');
@@ -77792,16 +77783,6 @@ function readsAsText(bytes: Uint8Array): boolean {
   }
 }
 
-/**
- * A fault list capped at a dozen rows, with the remainder counted rather than
- * printed. One instance of a scan-wide fault is the finding; thousands only
- * happens when the criterion itself is wrong, and there the first few plus the
- * count say everything the whole list would.
- */
-function firstFew(rows: readonly string[], what: string): string[] {
-  return rows.length <= 12 ? [...rows] : [...rows.slice(0, 12), `…and ${rows.length - 12} more ${what}`];
-}
-
 function readCurrencyDoc(path: string, tier: CurrencyDoc['tier'], text: string): CurrencyDoc {
   const raw = text.split('\n');
   const prose = linesOutsideFences(raw).map((line) =>
@@ -93139,15 +93120,6 @@ function clipSlotPixels(probe: ClipProbe, slot: string): { inside: number; outsi
 // arms come in 2.8% and 3.1% low where they were 3.4% and 3.6%.
 const POSE_TOLERANCE = { translate: 1, rotateDeg: 2, scaleRatio: 0.08 };
 
-/** A checkerboard, for parts whose interior has to be identifiable. */
-function poseChecker(w: number, h: number, a: RGBA, b: RGBA, band: number): Plate {
-  const p = new Plate(w, h);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) p.set(x, y, (Math.floor(x / band) + Math.floor(y / band)) % 2 === 0 ? a : b);
-  }
-  return p;
-}
-
 /**
  * A smoothly shaded ball of concentric rings.
  *
@@ -93172,46 +93144,6 @@ function poseBall(size: number): Plate {
     }
   }
   return p;
-}
-
-/** One placement in frame pixels, the shape both the truth and the estimate take. */
-interface PosePlacementTruth {
-  x: number;
-  y: number;
-  rotationDeg: number;
-  scale: number;
-}
-
-/**
- * The affine map one posed region applies to its own page, read off three corners.
- *
- * `world` carries the corners in spine-core's order and `uvs` carries the same
- * corners' page coordinates, so multiplying one basis by the other's inverse gives
- * the map without this file needing to know how the atlas packed the region — a
- * rotated or trimmed region would change both sides together.
- */
-function poseTruthOf(piece: Piece, page: Plate, project: (wx: number, wy: number) => [number, number]): PosePlacementTruth {
-  const part = (i: number): [number, number] => [piece.uvs[i * 2] * page.width, piece.uvs[i * 2 + 1] * page.height];
-  const frame = (i: number): [number, number] => project(piece.world[i * 2], piece.world[i * 2 + 1]);
-  const [p0, p1, p2] = [part(1), part(0), part(2)];
-  const [f0, f1, f2] = [frame(1), frame(0), frame(2)];
-  const e1p = [p1[0] - p0[0], p1[1] - p0[1]];
-  const e2p = [p2[0] - p0[0], p2[1] - p0[1]];
-  const e1f = [f1[0] - f0[0], f1[1] - f0[1]];
-  const e2f = [f2[0] - f0[0], f2[1] - f0[1]];
-  const det = e1p[0] * e2p[1] - e1p[1] * e2p[0];
-  const a = (e1f[0] * e2p[1] - e2f[0] * e1p[1]) / det;
-  const b = (e2f[0] * e1p[0] - e1f[0] * e2p[0]) / det;
-  const c = (e1f[1] * e2p[1] - e2f[1] * e1p[1]) / det;
-  const d = (e2f[1] * e1p[0] - e1f[1] * e2p[0]) / det;
-  const tx = f0[0] - (a * p0[0] + b * p0[1]);
-  const ty = f0[1] - (c * p0[0] + d * p0[1]);
-  return {
-    x: a * (page.width / 2) + b * (page.height / 2) + tx,
-    y: c * (page.width / 2) + d * (page.height / 2) + ty,
-    rotationDeg: (Math.atan2(c, a) * 180) / Math.PI,
-    scale: Math.sqrt(Math.abs(a * d - b * c)),
-  };
 }
 
 /** How far one estimate is from one truth, in the three units the tolerances are stated in. */
@@ -117366,18 +117298,6 @@ function priorSetupWorldVertices(
   return out;
 }
 
-/** A compiled model's table for one skin, or undefined when the model has no such skin. */
-function tableOfSkin(model: CompiledModel, name: string): SkinTable | undefined {
-  return model.skins.find((skin) => skin.name === name)?.attachments;
-}
-
-/** One attachment through the two whole-object passes the compiler applies, as the JSON text the file carries. */
-function attachmentAsFileText(att: unknown): string {
-  const holder = { skins: [{ name: 'default', attachments: { s: { a: att } } }] };
-  inEditorKeyOrder(withoutParserDefaults(holder));
-  return JSON.stringify(holder.skins[0].attachments.s.a);
-}
-
 /** The first index at which two number arrays are not `Object.is`-equal, or null. */
 function firstNumberDifference(a: readonly number[], b: readonly number[]): string | null {
   if (a.length !== b.length) return `length ${a.length} against ${b.length}`;
@@ -118015,18 +117935,6 @@ function modelSectionsAsFileText(model: CompiledModel): Record<'slots' | 'skins'
     constraints: model.constraints.length ? sectionAsFileText('constraints', model.constraints.map(emitConstraint)) : undefined,
     events: Object.keys(events).length ? sectionAsFileText('events', events) : undefined,
   };
-}
-
-/** An object's keys moved: `key` taken out and put back right after `after`, every value kept. */
-function withKeyMoved<T extends object>(object: T, key: string, after: string): T {
-  const out: Record<string, unknown> = {};
-  const record = object as Record<string, unknown>;
-  for (const [k, v] of Object.entries(record)) {
-    if (k === key) continue;
-    out[k] = v;
-    if (k === after) out[key] = record[key];
-  }
-  return out as T;
 }
 
 /** The source rules `MS11` holds `compile.ts` to; each entry is a problem found. */
@@ -133627,9 +133535,6 @@ function writeBoneRotation(skeletonText: string, boneName: string, rotation: num
   }
   throw new Error(`internal: no bone named ${boneName}`);
 }
-
-/** The fetched example corpus, which is the only art in this file rigc did not make. */
-const INGEST_CORPUS_ROOT = resolve(import.meta.dir, 'examples');
 
 /** One editor export in that corpus: what to call it, where it is, and the packs beside it. */
 interface CorpusExport {

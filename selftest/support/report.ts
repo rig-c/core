@@ -60,3 +60,15 @@ export function probeDetail(ok: boolean, probes: readonly string[], clean: strin
         'verdict and the detail were derived from different things, which is the one shape `probeDetail` refuses ' +
         'to let a green sentence cover';
 }
+
+/**
+ * A fault list capped at a dozen rows, with the remainder counted rather than
+ * printed. One instance of a scan-wide fault is the finding; thousands only
+ * happens when the criterion itself is wrong, and there the first few plus the
+ * count say everything the whole list would.
+ */
+function firstFew(rows: readonly string[], what: string): string[] {
+  return rows.length <= 12 ? [...rows] : [...rows.slice(0, 12), `…and ${rows.length - 12} more ${what}`];
+}
+
+export { firstFew };

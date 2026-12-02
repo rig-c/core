@@ -1,4 +1,58 @@
 #!/usr/bin/env bun
+import {
+  ATLAS_EDIT_TWIN,
+  packInputsOf,
+  SERIES_PACK_SIZES,
+  writeSeriesPack,
+  packWithFirstPageReplaced,
+  packFixture,
+  runtimePageRect,
+  atlasOnItsFilesOwnGrid,
+  minimalWebp,
+} from './selftest/support/atlas-fixture-probes.ts';
+import { bytesApart, buildBytes } from './selftest/support/build-byte-probes.ts';
+import { checkExtremes } from './selftest/support/check-extremes.ts';
+import {
+  contourRefusal,
+  RING_ATTACHMENT,
+  buildContourRig,
+  CONTOUR_ATTACHMENT,
+  loadedContourMesh,
+  CONTOUR_MARGIN,
+  CONTOUR_TOLERANCE,
+  CONTOUR_W,
+  CONTOUR_H,
+  CONTOUR_BONE,
+  CONTOUR_MOTION,
+  DEPTH_Z_SCALE,
+  DEPTH_FLAT_LEVEL,
+  type ContourBuild,
+  fanMeshAttachment,
+  FAN_SIZE,
+  discArt,
+  FAN_ART_R,
+  FAN_RIM_COVERING,
+} from './selftest/support/contour-probes.ts';
+import {
+  halvedMeshPacks,
+  compileHalvedMesh,
+  tracedRigWith,
+  type HalvedMeshPacks,
+} from './selftest/support/halved-mesh-probes.ts';
+import { weightRuns, gridMesh, worldVertex, A39, emittedMeshes } from './selftest/support/mesh-geometry-probes.ts';
+import {
+  type MqPt,
+  mqMask,
+  mqFrame,
+  mvSource,
+  MV_W,
+  MV_H,
+  MV_BEND,
+  MV_STEP,
+} from './selftest/support/mesh-quality-probes.ts';
+import { FORGED_SPINE_SHA256 } from './selftest/support/model-document-forgery.ts';
+import { tempCensus, tempGrowth } from './selftest/support/temp-observation.ts';
+import { EVAL_ARGV_SLOT } from './selftest/support/unit-eval-source.ts';
 import { runIngestSuite } from './selftest/suites/ingest.ts';
 import { LINK_GEOMETRY_IS_ENCODING, refusalOf } from './selftest/support/build-probes.ts';
 import { ingestFindingCodes, ruleRowOf } from './selftest/support/guide-readers.ts';
@@ -1539,24 +1593,7 @@ if (UNIT === null) {
   for (const failure of swept.failed) console.error(`selftest: could not remove a stale rigc-selftest- root, ${failure}`);
 }
 
-/** The `rigc-*` entries directly inside `dir`, by prefix — the name less the six characters `mkdtemp` appends (issue #1137, `TY39`). */
-function tempCensus(dir: string): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const name of readdirSync(dir).sort()) {
-    if (!name.startsWith('rigc-')) continue;
-    const prefix = /^(.*-)[A-Za-z0-9]{6}$/.exec(name)?.[1] ?? name;
-    counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
-  }
-  return counts;
-}
 
-/** Every prefix that has more entries `after` than `before`, as `<prefix> +<n>`, in prefix order. */
-function tempGrowth(before: ReadonlyMap<string, number>, after: ReadonlyMap<string, number>): string[] {
-  return [...after]
-    .filter(([prefix, count]) => count > (before.get(prefix) ?? 0))
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([prefix, count]) => `${prefix} +${count - (before.get(prefix) ?? 0)}`);
-}
 
 /** One independent unit of a suite: a command, the directory it runs from, and the output its sequential call could hold. */
 interface ParallelUnit {
@@ -1718,16 +1755,6 @@ function unitLabel(unit: ParallelUnit, k: number, of: number): string {
 /** `spawnSync`'s own default `maxBuffer`, which every sequential call here that names none was held to. */
 const SPAWN_MAX_BUFFER = 1024 * 1024;
 
-/**
- * The argument every `bun -e <source>` call here that hands its program
- * arguments passes first, before them (issue #1482). Bun 1.2.0 (then the declared
- * minimum) puts `[eval]` in `process.argv[1]` and so loses the first argument
- * after the source (measured: `bun -e … a b` reads `[bun, …/[eval], b]` there and
- * `[bun, a, b]` on the current Bun). With this one first, the arguments the
- * program reads sit from `process.argv[2]` on both, so every such program reads
- * `process.argv.slice(2)` or the last element, never `process.argv[1]`.
- */
-const EVAL_ARGV_SLOT = '[eval]';
 
 /**
  * `process.resourceUsage`, or `null` on a Bun that has none (issue #1482):
@@ -1921,22 +1948,6 @@ initializeLegacyFixtures();
 // locating things inside an artifact, so no mutant hardcodes a measured number
 // ---------------------------------------------------------------------------
 
-/**
- * Start index of each vertex's run inside a weighted `vertices` array.
- *
- * ⚠️ The encoding is `boneCount, (boneIndex, bindX, bindY, weight) × n` repeated,
- * with no marker and no fixed stride — so a mutant that wants "the first weight
- * of the second vertex" has to walk the run to find it. Writing the index as a
- * literal is how a suite comes to depend on one fixture's exact geometry.
- */
-function weightRuns(vertices: number[]): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < vertices.length; ) {
-    out.push(i);
-    i += 1 + vertices[i] * 4;
-  }
-  return out;
-}
 
 /** Index of the first vertex bound to more than one bone — the first one that moves. */
 function firstBlendedRun(vertices: number[]): number {
@@ -2252,20 +2263,6 @@ function firstRegionName(atlasText: string): string {
 }
 
 
-/**
- * The twin of an edit to the ATLAS text (issue #1025, cut 4c-1): the document's
- * `pages` as the writer spells them from the atlas the call was handed —
- * `pagesOfAtlas`, the one function `build` writes that section with — so the
- * wrongness reaches the model through the section's own derivation rather than
- * a hand-written copy of each edit. Since issue #1026 each page's `pma` and
- * `scale` are in the section too, so an edit of either reaches the model the
- * same way — `M15`'s `pma: true` among them.
- */
-const ATLAS_EDIT_TWIN: ModelTwin = {
-  forge: (doc, call) => {
-    doc.pages = pagesOfAtlas(call.atlasText);
-  },
-};
 
 /**
  * Why a blank line inside a page block has no model-side twin (issue #1025, cut
@@ -8190,29 +8187,6 @@ function sidecarViewport(): { x: number; y: number; width: number; height: numbe
   return { x, y, width, height };
 }
 
-/** The figures a check control asserts on, across every animation in the set. */
-function checkExtremes(report: CheckReport): {
-  meanMae: number;
-  refMae: number;
-  frameMae: number;
-  drift: number;
-  drawn: number;
-  sets: number;
-} {
-  let meanMae = 0;
-  let refMae = 0;
-  let frameMae = 0;
-  let drift = 0;
-  let drawn = 0;
-  for (const anim of report.animations) {
-    meanMae = Math.max(meanMae, anim.meanMae);
-    refMae = Math.max(refMae, anim.meanMaeReference);
-    frameMae = Math.max(frameMae, anim.meanMaeFrame);
-    drift = Math.max(drift, anim.worstDrift);
-    drawn = Math.max(drawn, anim.compared === 0 ? 0 : anim.drawnRatio);
-  }
-  return { meanMae, refMae, frameMae, drift, drawn, sets: report.animations.length };
-}
 
 /** How many sets of a report printed the overdraw warning. */
 function overdrawWarnings(report: CheckReport): number {
@@ -15927,36 +15901,7 @@ function writeOpaqueProbeArt(dirs: ProbeDirs): void {
 
 
 
-/**
- * The frame sizes of the unequal series pack (issue #795): chosen, all
- * different, and the first is the size the probe states — the setup frame's,
- * which is what an editor writes for a series that mixes image sizes.
- */
-const SERIES_PACK_SIZES = [16, 24, 32] as const;
 
-/**
- * A pack holding the series probe's frames at `sizes`, square, left to right on
- * one page, each with an `offsets` line stating its original size. `trim`
- * takes that many texels off every edge of each region, so the region's bounds
- * and its original size are two different numbers and a reader of one cannot
- * pass for a reader of the other.
- */
-function writeSeriesPack(dir: string, sizes: readonly number[], trim = 0): string {
-  const width = sizes.reduce((sum, size) => sum + size, 0);
-  const height = Math.max(...sizes);
-  writeProbePng(join(dir, 'series_pack.png'), width, height, [90, 60, 40, 255]);
-  let x = 0;
-  const regions = sizes.map((size, i) => {
-    const block =
-      `${seriesFrame(i)}\n\tbounds: ${x + trim}, ${trim}, ${size - 2 * trim}, ${size - 2 * trim}\n` +
-      `\toffsets: ${trim}, ${trim}, ${size}, ${size}\n`;
-    x += size;
-    return block;
-  });
-  const path = join(dir, 'series_pack.atlas');
-  writeFileSync(path, `series_pack.png\n\tsize: ${width}, ${height}\n\tfilter: Linear, Linear\n${regions.join('')}`);
-  return path;
-}
 
 /** The region the runtime shows on `slot` at `time` of `animation`, stepping the file through spine-core. */
 function shownRegion(skeletonText: string, atlasText: string, animation: string, slot: string, time: number): string | null {
@@ -21241,15 +21186,6 @@ function poseAtSample(data: SkeletonData, animation: string, fps: number, sample
   return skeleton;
 }
 
-/** The world x, y of one vertex of a slot's mesh, with the deform applied. */
-function worldVertex(skeleton: Skeleton, slotName: string, vertex: number): [number, number] {
-  const slot = skeleton.slots.find((s) => s.data.name === slotName)!;
-  const attachment = slot.appliedPose.attachment;
-  if (!(attachment instanceof MeshAttachment)) throw new Error(`slot "${slotName}" shows no mesh`);
-  const world = new Array<number>(attachment.worldVerticesLength).fill(0);
-  attachment.computeWorldVertices(skeleton, slot, 0, attachment.worldVerticesLength, world, 0, 2);
-  return [world[vertex * 2], world[vertex * 2 + 1]];
-}
 
 function runConstraintAndDeformSuite(): number {
   const dirs = writeProbeRig(TIMELINE_RIG);
@@ -35291,22 +35227,8 @@ function runAxesCases(sayHere: (name: string, ok: boolean, detail: string, why: 
 // as the region does at rest — which is the honesty check, since a mesh that
 // distorted the art at rest would be a defect no other number here would show.
 
-/** The part window every case in this suite traces. */
-const CONTOUR_W = 96;
-const CONTOUR_H = 64;
 
-/**
- * Where the slot bone sits, away from the origin on both axes.
- *
- * At (0,0) "the window is centred on its slot bone" and "the window is centred
- * on the world origin" are the same measurement, and issue #1's convention is
- * the first of those. A bone off both axes tells them apart.
- */
-const CONTOUR_BONE: [number, number] = [20, -10];
 
-/** Tolerance and margin every accepted case uses, so the numbers are comparable. */
-const CONTOUR_TOLERANCE = 1.5;
-const CONTOUR_MARGIN = 2;
 
 /**
  * How far apart the contour build and the region build of one part may draw.
@@ -35321,349 +35243,21 @@ const CONTOUR_MARGIN = 2;
  */
 const CONTOUR_REST_TOLERANCE = 1;
 
-const CONTOUR_MOTION = {
-  spec: 'rigc-motion/1',
-  archetype: 'contour_probe',
-  cut: 'contour_probe',
-  easings: {},
-  animations: {},
-};
 
-/**
- * The blob every case traces: a checkered ellipse with a bite out of one side.
- *
- * Concave on purpose — a convex outline is triangulated correctly by a fan, so an
- * ear-clipper that could only do fans would pass a convex fixture. The bite is
- * what makes at least one corner reflex.
- *
- * Checkered rather than flat for the reason every plate in this repository is:
- * a flat fill makes a wrong uv invisible, and the rest-pose comparison is
- * exactly a claim about uvs.
- */
-function contourBlob(x: number, y: number): boolean {
-  const inEllipse = Math.hypot((x - 44) / 40, (y - 32) / 28) <= 1;
-  const inBite = Math.hypot(x - 92, y - 32) <= 22;
-  return inEllipse && !inBite;
-}
 
-// ---------------------------------------------------------------------------
-// issue #277's fixture: a round part meshed as a fan
-// ---------------------------------------------------------------------------
-//
-// 🚨 The geometry that was green and clipped its own art. A ball meshed as a
-// centre vertex plus 8 rim vertices is the obvious topology for a round part you
-// want to squash — and putting those 8 on the silhouette is the obvious placement
-// for them. Eight rim vertices form an OCTAGON, and an octagon's sides pass
-// `R · cos(π/8)` from its centre, so the rim is outside the art along the eight
-// spokes and inside it everywhere between them: with the rim exactly on the
-// silhouette, `2√2 / π` ≈ 90% of the disc is inside the triangles and the rest —
-// including the whole outline — is not drawn on any runtime.
-//
-// The same art as a `contour` would have been refused by name at 99.5%; authored,
-// it built green with 18 assertions running and nothing anywhere saying so. The
-// two cases below are that shape and its correction, and what they assert is that
-// the REPORT tells them apart.
-const FAN_SIZE = 200;
-const FAN_ART_R = 80;
-/** `96 · cos(π/8) = 88.7 > 80`, the arithmetic `gallery/squash/README.md` records. */
-const FAN_RIM_COVERING = 96;
 
-/** A centred disc of radius `r`, sampled at pixel centres — the mesh's convention. */
-function discArt(r: number, size: number): (x: number, y: number) => boolean {
-  return (x, y) => Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) <= r;
-}
 
-/**
- * An authored 8-spoke fan over a `size`x`size` part: a centre vertex, 8 rim
- * vertices at `rim` pixels, and the 8 triangles between them.
- *
- * The two coordinate systems are the ones `gallery/squash`'s ball uses:
- * `vertices` are slot-bone local pixels with y UP, and `uvs` are the part window
- * in 0..1 with y DOWN. Unweighted, so `vertices.length === uvs.length` and the
- * parser reads x/y pairs — nothing here binds a bone, which is what makes the
- * case about geometry rather than about weights.
- */
-function fanMeshAttachment(rim: number, size: number): Record<string, unknown> {
-  const uvs: number[] = [];
-  const vertices: number[] = [];
-  const triangles: number[] = [];
-  const round = (n: number): number => Math.round(n * 1e6) / 1e6;
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * 2 * Math.PI;
-    const vx = rim * Math.cos(angle);
-    const vy = rim * Math.sin(angle);
-    vertices.push(round(vx), round(vy));
-    uvs.push(round((size / 2 + vx) / size), round((size / 2 - vy) / size));
-    triangles.push(8, i, (i + 1) % 8);
-  }
-  vertices.push(0, 0);
-  uvs.push(0.5, 0.5);
-  return {
-    type: 'mesh',
-    image: 'blob.png',
-    uvs,
-    vertices,
-    triangles,
-    hull: 8,
-    width: size,
-    height: size,
-  };
-}
 
-function writeContourArt(path: string, art: (x: number, y: number) => boolean, width: number, height: number): void {
-  const plate = new Plate(width, height);
-  const cell = 6;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (!art(x, y)) continue;
-      const on = (Math.floor(x / cell) + Math.floor(y / cell)) % 2 === 0;
-      plate.set(x, y, on ? [206, 212, 226, 255] : [24, 28, 36, 255]);
-    }
-  }
-  plate.writePng(path);
-}
 
-/**
- * A depth sheet for the blob, in the blob's own grid (issue #382).
- *
- * `kind` picks which property of the input is being exercised:
- *
- *   flat    — one level everywhere, fully opaque. Every vertex gets the SAME z,
- *             which is the only shape whose expected value survives bilinear
- *             sampling as exact arithmetic and can therefore be asserted
- *             against a number written here rather than against the sampler.
- *   ramp    — level rises with x, fully opaque. The case that proves z actually
- *             VARIES per vertex, which is the whole feature.
- *   tight   — a ramp cut to the art's own alpha. The hazard: a contour mesh's
- *             vertices are all on the silhouette, pushed out by the margin, so
- *             a sheet cut to the art covers NONE of them.
- *   colour  — not greyscale.
- */
-function writeDepthSheet(
-  path: string,
-  kind: 'flat' | 'ramp' | 'tight' | 'colour' | 'softmask' | 'dome',
-  width: number,
-  height: number,
-  art: (x: number, y: number) => boolean,
-  flatLevel = DEPTH_FLAT_LEVEL,
-): void {
-  const plate = new Plate(width, height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (kind === 'colour') {
-        plate.set(x, y, [10, 200, 10, 255]);
-        continue;
-      }
-      // A painted region rather than a threshold: white over the left third,
-      // a drawn falloff across the next third, black after that — which is
-      // what a person with a brush produces and what a threshold cannot.
-      const level =
-        kind === 'flat'
-          ? flatLevel
-          : kind === 'softmask'
-            ? Math.round(255 * Math.min(1, Math.max(0, (width * 0.6 - x) / (width * 0.3))))
-            : // A dome curves on BOTH axes, which a ramp does not: `TC03` shows
-              // that a sheet linear in x cannot fold a `pitch` at all, so the
-              // four-ceiling case needs a sheet whose gradient turns.
-              kind === 'dome'
-              ? Math.round(
-                  255 *
-                    Math.sqrt(
-                      Math.max(0, 1 - (((x + 0.5) / width - 0.5) * 2) ** 2 - (((y + 0.5) / height - 0.5) * 2) ** 2),
-                    ),
-                )
-              : Math.round((x / (width - 1)) * 255);
-      const covered = kind === 'tight' ? art(x, y) : true;
-      plate.set(x, y, [level, level, level, covered ? 255 : 0]);
-    }
-  }
-  plate.writePng(path);
-}
 
-/**
- * The one level a `flat` sheet carries.
- *
- * 51, because 51/255 is 0.2 and 0.2 × 50 is 10 — a chain of exact arithmetic,
- * so DP01 can assert a NUMBER rather than a tolerance and a wrong sampler has
- * nowhere to hide inside rounding.
- */
-const DEPTH_FLAT_LEVEL = 51;
-/** World units the sheet's full range spans, stated in the spec like a radius. */
-const DEPTH_Z_SCALE = 50;
 /** The turn the depth cases project, in degrees. */
 const DEPTH_DEGREES = 18;
 
-interface ContourBuild {
-  dir: string;
-  opts: Options;
-  artPath: string;
-  result: CompileResult;
-}
 
-/**
- * One bare rig spec — no manifest — showing `attachment` on a slot whose bone
- * sits at `CONTOUR_BONE`, plus whatever extra bones the generator needs.
- *
- * `invariants.meshSlots` is declared because it has to be: a rig that states no
- * budget has an implicit one of ZERO for rigc's own generators (compile.ts's
- * `budgeted`), so "the rig never asked rigc to build a mesh" is itself a
- * refusal. `CT10` is the case that tests that refusal on purpose, by passing
- * `invariants: null`; every other generator case here declares the budget so
- * that it is testing something else.
- */
-function buildContourRig(
-  attachment: Record<string, unknown>,
-  extra: {
-    bones?: Array<Record<string, unknown>>;
-    art?: (x: number, y: number) => boolean;
-    width?: number;
-    height?: number;
-    bone?: [number, number];
-    invariants?: Record<string, unknown> | null;
-    /** Also write a depth sheet beside the art — see `writeDepthSheet`. */
-    depth?: { kind: 'flat' | 'ramp' | 'tight' | 'colour' | 'dome'; width?: number; height?: number };
-    /**
-     * Also write a depth sheet beside the art, one level per TEXEL from a
-     * function of its integer coordinates, fully opaque.
-     *
-     * The turn-ceiling spread cases (`TC04`–`TC06`, issue #412) need sheets
-     * `writeDepthSheet`'s five kinds cannot express — a bounded-slope form, the
-     * same form with exactly one texel moved, and a staircase placed at a
-     * stated number of levels per mesh cell. Their whole point is that the
-     * caller fixes every texel, so a named kind here would be a fixture nobody
-     * could read the expected answer off.
-     */
-    depthLevels?: (x: number, y: number) => number;
-    /** Also write a soft-region mask beside the art. */
-    softmask?: { kind: 'softmask' | 'colour' | 'flat'; level?: number; width?: number; height?: number };
-    /** A motion spec other than the empty one, for the cases that key a deform. */
-    motion?: Record<string, unknown>;
-    /**
-     * More slots beside `blob`'s, and the attachments that fill them in the
-     * default skin — for the linked-mesh cases, which need a second slot to put
-     * a link in and a source for it to name (issue #691). Absent, the rig is the
-     * one-slot rig every other case here builds.
-     */
-    slots?: Array<Record<string, unknown>>;
-    attachments?: Record<string, Record<string, unknown>>;
-  } = {},
-): ContourBuild {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-contour-'));
-  const artPath = join(dir, 'blob.png');
-  const art = extra.art ?? contourBlob;
-  writeContourArt(artPath, art, extra.width ?? CONTOUR_W, extra.height ?? CONTOUR_H);
-  if (extra.depth) {
-    writeDepthSheet(
-      join(dir, 'blob_depth.png'),
-      extra.depth.kind,
-      extra.depth.width ?? extra.width ?? CONTOUR_W,
-      extra.depth.height ?? extra.height ?? CONTOUR_H,
-      art,
-    );
-  }
-  if (extra.depthLevels) {
-    const dw = extra.width ?? CONTOUR_W;
-    const dh = extra.height ?? CONTOUR_H;
-    const plate = new Plate(dw, dh);
-    for (let y = 0; y < dh; y++) {
-      for (let x = 0; x < dw; x++) {
-        const l = extra.depthLevels(x, y);
-        plate.set(x, y, [l, l, l, 255]);
-      }
-    }
-    plate.writePng(join(dir, 'blob_depth.png'));
-  }
-  if (extra.softmask) {
-    writeDepthSheet(
-      join(dir, 'blob_soft.png'),
-      extra.softmask.kind,
-      extra.softmask.width ?? extra.width ?? CONTOUR_W,
-      extra.softmask.height ?? extra.height ?? CONTOUR_H,
-      art,
-      extra.softmask.level ?? 0,
-    );
-  }
-  const [bx, by] = extra.bone ?? CONTOUR_BONE;
-  const rigPath = join(dir, 'probe.rig.json');
-  writeFileSync(
-    rigPath,
-    `${JSON.stringify(
-      {
-        spec: 'rigc-rig/1',
-        name: 'contour_probe',
-        skeleton: { width: 256, height: 256 },
-        ...(extra.invariants === null ? {} : { invariants: extra.invariants ?? { meshSlots: 1, meshTriangles: 120 } }),
-        bones: [{ name: 'root' }, { name: 'blob', parent: 'root', x: bx, y: by }, ...(extra.bones ?? [])],
-        slots: [{ name: 'blob', bone: 'blob', attachment: 'blob' }, ...(extra.slots ?? [])],
-        skins: { default: { blob: { blob: attachment }, ...(extra.attachments ?? {}) } },
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  const motionPath = join(dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(extra.motion ?? CONTOUR_MOTION, null, 2)}\n`);
-  const opts: Options = { rigPath, motionPath, outDir: join(dir, 'spine'), imagesDir: dir };
-  return { dir, opts, artPath, result: compile(opts) };
-}
 
-/** The `contour` generator every accepted case in this suite declares. */
-const CONTOUR_ATTACHMENT = {
-  type: 'mesh',
-  image: 'blob.png',
-  generator: { kind: 'contour', tolerance: CONTOUR_TOLERANCE, margin: CONTOUR_MARGIN, maxVertices: 48 },
-};
 
-/**
- * A `ring` generator on the same window, for issue #1's placement case.
- *
- * The hull is an invented octagon inside the window, star-shaped about its
- * centre — the two things `buildRingMesh` refuses without. Nothing about it is
- * measured off the blob: the ring's rim sits on the WINDOW edge whatever the
- * hull is, and the window is what this case is about.
- */
-const RING_ATTACHMENT = {
-  type: 'mesh',
-  image: 'blob.png',
-  generator: {
-    kind: 'ring',
-    size: [CONTOUR_W, CONTOUR_H],
-    center: [CONTOUR_W / 2, CONTOUR_H / 2],
-    inner: 0.45,
-    controls: ['blob_ctl'],
-    hull: [
-      [36, 8],
-      [60, 8],
-      [88, 24],
-      [88, 40],
-      [60, 56],
-      [36, 56],
-      [8, 40],
-      [8, 24],
-    ],
-  },
-};
 
-/** The compile message a rig spec was refused with, or null if it went through. */
-function contourRefusal(attachment: Record<string, unknown>, extra?: Parameters<typeof buildContourRig>[1]): string | null {
-  try {
-    buildContourRig(attachment, extra);
-    return null;
-  } catch (err) {
-    return err instanceof CompileError ? err.message : `NOT a CompileError: ${(err as Error).message}`;
-  }
-}
 
-/** The mesh attachment a build emitted, read back off the artifact through spine-core. */
-function loadedContourMesh(build: ContourBuild): { posable: Posable; mesh: MeshAttachment } {
-  const posable = posableFromText(build.result.skeletonText, build.result.atlasText, build.opts.outDir);
-  const slot = posable.data.findSlot('blob');
-  const attachment = slot ? posable.data.findSkin('default')?.getAttachment(slot.index, 'blob') : null;
-  if (!(attachment instanceof MeshAttachment)) {
-    throw new Error(`the contour build's slot shows ${attachment ? attachment.constructor.name : 'nothing'}`);
-  }
-  return { posable, mesh: attachment };
-}
 
 /** The part-local pixel positions of a loaded mesh, recovered from its own uvs. */
 function contourPointsOf(mesh: MeshAttachment): Array<[number, number]> {
@@ -39624,7 +39218,6 @@ function gateTurn(build: TurnBuild, skeletonText?: string, twin?: ModelTwin): Re
   }, twin);
 }
 
-const A39 = 'A39_DEFORM_KEEPS_TRIANGLE_WINDING';
 
 /** Does A39 fire on a turn of this many degrees? Used by the bisection below. */
 function foldsAt(degrees: number): boolean {
@@ -45898,42 +45491,7 @@ function gistOf(message: string): string {
 // number the compiler derives is compared against a number it did not produce.
 // Generated meshes are checked against the fixture manifest's own polygon.
 
-/** One emitted mesh, read back off the skeleton JSON rigc wrote. */
-interface EmittedMesh {
-  slot: string;
-  name: string;
-  hull: number;
-  edges: number[] | undefined;
-  triangles: number[];
-  vertexCount: number;
-  width: number;
-  height: number;
-}
 
-function emittedMeshes(skeletonText: string): EmittedMesh[] {
-  const skeleton = JSON.parse(skeletonText) as {
-    skins: Array<{ attachments: Record<string, Record<string, Record<string, unknown>>> }>;
-  };
-  const out: EmittedMesh[] = [];
-  for (const skin of skeleton.skins) {
-    for (const [slot, placeholders] of Object.entries(skin.attachments)) {
-      for (const [name, att] of Object.entries(placeholders)) {
-        if (att.type !== 'mesh') continue;
-        out.push({
-          slot,
-          name,
-          hull: att.hull as number,
-          edges: att.edges as number[] | undefined,
-          triangles: att.triangles as number[],
-          vertexCount: (att.uvs as number[]).length / 2,
-          width: att.width as number,
-          height: att.height as number,
-        });
-      }
-    }
-  }
-  return out;
-}
 
 /** The undirected edge set of a triangle list, as `lo-hi` keys. */
 function triangleEdgeKeys(triangles: readonly number[]): Set<string> {
@@ -45966,46 +45524,6 @@ function sameKeys(a: Set<string>, b: Set<string>): boolean {
   return a.size === b.size && [...a].every((k) => b.has(k));
 }
 
-/**
- * An unweighted `cols`x`rows` grid over the probe's 12x8 `block.png`, in the
- * order asked for. `row-major` is how a table of columns and rows is naturally
- * written and is what Spine's hull rule cannot describe once the grid has an
- * interior; `outline-first` walks the top row, the right column, the bottom row
- * and the left column, then lists the interior row-major.
- */
-function gridMesh(cols: number, rows: number, order: 'row-major' | 'outline-first', width = 12, height = 8): Record<string, unknown> {
-  const id = (c: number, r: number): number => r * cols + c;
-  const uvs: number[] = [];
-  const vertices: number[] = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      uvs.push(c / (cols - 1), r / (rows - 1));
-      vertices.push(-width / 2 + (c * width) / (cols - 1), height / 2 - (r * height) / (rows - 1));
-    }
-  }
-  const triangles: number[] = [];
-  for (let r = 0; r < rows - 1; r++) {
-    for (let c = 0; c < cols - 1; c++) {
-      triangles.push(id(c, r), id(c, r + 1), id(c + 1, r + 1), id(c, r), id(c + 1, r + 1), id(c + 1, r));
-    }
-  }
-  if (order === 'row-major') return { type: 'mesh', image: 'block.png', uvs, vertices, triangles };
-  const perimeter: number[] = [];
-  for (let c = 0; c < cols; c++) perimeter.push(id(c, 0));
-  for (let r = 1; r < rows; r++) perimeter.push(id(cols - 1, r));
-  for (let c = cols - 2; c >= 0; c--) perimeter.push(id(c, rows - 1));
-  for (let r = rows - 2; r >= 1; r--) perimeter.push(id(0, r));
-  const seen = new Set(perimeter);
-  const sequence = [...perimeter, ...[...Array(cols * rows).keys()].filter((v) => !seen.has(v))];
-  const position = new Map(sequence.map((old, i) => [old, i]));
-  return {
-    type: 'mesh',
-    image: 'block.png',
-    uvs: sequence.flatMap((old) => [uvs[2 * old], uvs[2 * old + 1]]),
-    vertices: sequence.flatMap((old) => [vertices[2 * old], vertices[2 * old + 1]]),
-    triangles: triangles.map((v) => position.get(v)!),
-  };
-}
 
 function runMeshOutlineSuite(): number {
   let bad = 0;
@@ -46403,39 +45921,9 @@ function rawShiftedMeshWeights(rigText: string, flag: boolean): string {
 // ⚠️ Not built here, and named so nobody reads the suite as Stage A complete:
 // every motion control is stage C's.
 
-type MqPt = [number, number];
 
-const MQ_PAPER: RGBA = [206, 212, 226, 255];
-const MQ_INK: RGBA = [24, 28, 36, 255];
-const MQ_ACCENT: RGBA = [198, 96, 72, 255];
 
-/**
- * A checkerboard plate with PLACEHOLDER burned in and the given alpha, written
- * to `dir` and read back: the mask a measurement takes is the one on disk.
- */
-function mqMask(dir: string, name: string, width: number, height: number, alphaAt: (x: number, y: number) => number): AlphaMask {
-  const plate = new Plate(width, height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) plate.set(x, y, (Math.floor(x / 8) + Math.floor(y / 8)) % 2 === 0 ? MQ_PAPER : MQ_INK);
-  }
-  plate.frame(0, 0, width, height, 1, MQ_ACCENT);
-  if (height >= 34) plate.textCentred('PLACEHOLDER', width / 2, Math.max(12, height / 2 + 2), 1, MQ_ACCENT);
-  plate.maskAlpha(alphaAt);
-  const path = join(dir, `${name}.png`);
-  plate.writePng(path);
-  const read = readPlate(path);
-  const alpha = new Uint8Array(width * height);
-  for (let i = 0; i < alpha.length; i++) alpha[i] = read.data[i * 4 + 3];
-  return { width, height, alpha };
-}
 
-const mqFrame = (width: number, height: number, pageScale = 1): SourceFrame => ({
-  space: 'part-local-drawing-px-y-down',
-  width,
-  height,
-  pageScale,
-  conversion: 'texels = px * pageScale',
-});
 
 /**
  * A mesh over `points` (hull first, in order) whose triangles are each turned
@@ -51212,76 +50700,7 @@ function mcEdit(model: string, edit: (doc: Record<string, unknown>) => void): st
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
-/*
- * The #1266 reproducer: a weighted attachment the static reduction strips of
- * every interior vertex while every static bound holds, which the motion row
- * then refuses — and a less-reduced candidate of the same source that passes.
- * docs/MESH_REDUCTION.md §7 carries the measurements made on it.
- *
- * A lens-shaped strip (the silhouette bulges by MV_BULGE at its middle, so
- * removing a hull vertex cuts into the art and the boundary is kept) on a grid
- * every MV_STEP px, hull first in walk order, interior after, the diagonals
- * alternating so no direction is privileged. Two bones: `a` at the strip's left
- * end, `b` at its middle; bone `b`'s share rises linearly from 0 at the left end
- * to 1 at the right end across the whole strip — a smooth ramp, no rigid zone,
- * so every source edge that crosses columns joins weight vectors one ramp step
- * apart. One animation, `idle`: `b` alone turns 0 → +MV_BEND° → −MV_BEND° → 0
- * over two seconds (the isolated bend of the card). The art is exactly the
- * pixels whose centre the source hull holds, so the source covers it with
- * coverage 1, overshoot 0 and undercut 0 by construction.
- */
-const MV_W = 160;
-const MV_H = 48;
-const MV_STEP = 8;
-const MV_BULGE = 8;
-const MV_BEND = 5;
 
-/** The source mesh; `rigid` puts every vertex wholly on `b`, the one bone the bend turns. */
-function mvSource(rigid: boolean): SourceMesh {
-  const cols: number[] = [];
-  for (let x = 0; x <= MV_W; x += MV_STEP) cols.push(x);
-  const rows = Math.round(MV_H / MV_STEP);
-  const yAt = (x: number, r: number): number => {
-    const top = r6(MV_BULGE * ((2 * x) / MV_W - 1) ** 2);
-    return r6(top + ((MV_H - 2 * top) * r) / rows);
-  };
-  const id = new Map<string, number>();
-  const points: Array<[number, number]> = [];
-  const add = (c: number, r: number): void => {
-    id.set(`${c},${r}`, points.length);
-    points.push([cols[c], yAt(cols[c], r)]);
-  };
-  const n = cols.length;
-  for (let c = 0; c < n; c++) add(c, 0);
-  for (let r = 1; r < rows; r++) add(n - 1, r);
-  for (let c = n - 1; c >= 0; c--) add(c, rows);
-  for (let r = rows - 1; r >= 1; r--) add(0, r);
-  const hull = points.length;
-  for (let c = 1; c < n - 1; c++) for (let r = 1; r < rows; r++) add(c, r);
-  const g = (c: number, r: number): number => id.get(`${c},${r}`)!;
-  const triangles: number[] = [];
-  for (let c = 0; c < n - 1; c++) {
-    for (let r = 0; r < rows; r++) {
-      if ((c + r) % 2 === 0) triangles.push(g(c, r), g(c, r + 1), g(c + 1, r), g(c + 1, r), g(c, r + 1), g(c + 1, r + 1));
-      else triangles.push(g(c, r), g(c + 1, r + 1), g(c + 1, r), g(c, r), g(c, r + 1), g(c + 1, r + 1));
-    }
-  }
-  // Counter-clockwise in Spine world, read through cropToSpineY — the one place the conversion lives.
-  for (let t = 0; t < triangles.length; t += 3) {
-    const [a, b, c] = [points[triangles[t]], points[triangles[t + 1]], points[triangles[t + 2]]];
-    const ay = cropToSpineY(a[1], MV_H);
-    const twice = (b[0] - a[0]) * (cropToSpineY(c[1], MV_H) - ay) - (c[0] - a[0]) * (cropToSpineY(b[1], MV_H) - ay);
-    if (twice < 0) [triangles[t + 1], triangles[t + 2]] = [triangles[t + 2], triangles[t + 1]];
-  }
-  const weights = points.map(([x]) => {
-    const wb = rigid ? 1 : r6(x / MV_W);
-    const out: Array<{ bone: string; weight: number }> = [];
-    if (wb < 1) out.push({ bone: 'a', weight: r6(1 - wb) });
-    if (wb > 0) out.push({ bone: 'b', weight: wb });
-    return out;
-  });
-  return { points, uvs: points.flatMap(([x, y]) => [r6(x / MV_W), r6(y / MV_H)]), triangles, hull, weights };
-}
 
 /** Compile the ramp rig around one mesh — the source or a reduction of it — with the tree's own compiler. */
 function mvBuild(dir: string, name: string, mesh: SourceMesh): string {
@@ -57080,76 +56499,8 @@ function runCopyImagesSuite(): number {
 // emitted shape out literally rather than comparing against another run of the
 // same code.
 
-/** Every image of a compile, in the shape `packAtlas` takes. */
-function packInputsOf(images: CompiledImage[]): Array<{ region: string; absPath: string; width: number; height: number }> {
-  return images.map((img) => ({ region: img.region, absPath: img.absPath, width: img.width, height: img.height }));
-}
 
-/**
- * The rectangle of page texels the RUNTIME samples for a region, read off
- * `MeshAttachment.computeUVs` (issue #579).
- *
- * The kept rectangle's four corner texel centres are expressed in the drawing's
- * own normalised coordinates — what a mesh vertex over that corner carries — and
- * handed to the routine that decides where a region's texels are. The page
- * texels that come back bound the region's footprint. Four corners rather than
- * every texel because the mapping is a rotation of a rectangle; `PKR02` walks
- * every texel of the same population for a different claim.
- *
- * 🔒 **It exists so that the controls below do not take their expectation from
- * `pageFootprint`, which is the function they are measuring.** That is not a
- * hypothetical: `PK56`'s first draft did exactly that, and under the 90-only
- * mutant it printed a clean list of rectangles — "each the footprint its
- * region's bounds and rotation give" — because the control's own "want" had
- * moved with the defect. Under the never-transpose mutant it went further and
- * reported PASS. An oracle inside the subject is not an oracle.
- */
-function runtimePageRect(region: TextureAtlasRegion): { x: number; y: number; width: number; height: number } {
-  const top = region.originalHeight - region.offsetY - region.height;
-  const uvIn: number[] = [];
-  for (const [x, y] of [
-    [region.offsetX, top],
-    [region.offsetX + region.width - 1, top],
-    [region.offsetX + region.width - 1, top + region.height - 1],
-    [region.offsetX, top + region.height - 1],
-  ]) {
-    uvIn.push((x + 0.5) / region.originalWidth, (y + 0.5) / region.originalHeight);
-  }
-  const uvOut = new Array<number>(uvIn.length).fill(0);
-  MeshAttachment.computeUVs(region, uvIn, uvOut);
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let k = 0; k < uvOut.length; k += 2) {
-    const px = Math.floor(uvOut[k] * region.page.width);
-    const py = Math.floor(uvOut[k + 1] * region.page.height);
-    minX = Math.min(minX, px);
-    maxX = Math.max(maxX, px);
-    minY = Math.min(minY, py);
-    maxY = Math.max(maxY, py);
-  }
-  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
-}
 
-/** Pack a fixture's parts and write the pages, so the atlas can be loaded from disk. */
-function packFixture(
-  fixture: Fixture,
-  padding: number,
-  pageEdges: 'pot' | 'free' = 'pot',
-): { dir: string; atlasText: string; result: CompileResult; pages: string[] } {
-  const opts = optsForFixture(fixture);
-  const result = compile(opts);
-  // The default keeps its directory name, so every control that packed here
-  // before `--page-edges` existed still reads and writes the same path.
-  const dir = join(fixture.dir, pageEdges === 'pot' ? `packed_p${padding}` : `packed_p${padding}_${pageEdges}`);
-  mkdirSync(dir, { recursive: true });
-  const packed = packAtlas(packInputsOf(result.images), { padding, pageEdges });
-  for (const page of packed.pages) page.plate.writePng(join(dir, page.name));
-  writeFileSync(join(dir, 'skeleton.atlas'), packed.atlasText);
-  writeFileSync(join(dir, 'skeleton.json'), result.skeletonText);
-  return { dir, atlasText: packed.atlasText, result, pages: packed.pages.map((p) => p.name) };
-}
 
 /** The worst per-channel difference between two renders of the same skeleton, and how many. */
 function renderDelta(
@@ -61895,105 +61246,8 @@ function onsetShapes(seed: number, parts: number): Array<{ region: string; width
   return shapes;
 }
 
-/**
- * An atlas re-declared on its page files' own grid — the repair
- * `A06_ATLAS_PAGE_SIZE_MATCHES_PNG` prints for a uniformly rescaled page,
- * carried out on the text an author is holding.
- *
- * ⭐ A line rewrite rather than a trip through `writeAtlasText`, and that is the
- * point of it: the case that uses this is asking whether the ADVICE works, so
- * re-serialising the pack through rigc's own writer would be the emitter
- * agreeing with itself. Each line keeps its own indentation, because the editor
- * writes these fields with a tab and rigc writes them flush.
- */
-function atlasOnItsFilesOwnGrid(atlasText: string, ratio: number): string {
-  const scaled = (list: string): string =>
-    list
-      .split(',')
-      .map((n) => String(Number(n.trim()) * ratio))
-      .join(', ');
-  const out: string[] = [];
-  for (const line of atlasText.replace(/\n$/, '').split('\n')) {
-    const field = /^([ \t]*)(size|bounds|offsets|orig|xy):[ \t]*(.*)$/.exec(line);
-    if (field === null) {
-      out.push(line);
-      continue;
-    }
-    out.push(`${field[1]}${field[2]}: ${scaled(field[3])}`);
-    if (field[2] === 'size') out.push(`${field[1]}scale: ${ratio}`);
-  }
-  return `${out.join('\n')}\n`;
-}
 
-// ---------------------------------------------------------------------------
-// the atlas reader against the runtime that owns the format — issue #4
-// ---------------------------------------------------------------------------
-//
-// 🚨 `src/atlas.ts` holds a SECOND parser for a format `spine-core` already
-// parses, and it holds one because `src/compile.ts` must stay independent of the
-// runtime. A second opinion about a file format is a liability, so it is measured
-// rather than asserted: every `.atlas` in the example corpus is parsed both ways
-// and every field of every region compared. The corpus is the right subject
-// because it is the only atlas collection here that rigc did not write — 13 to 50
-// regions a page, two `rotate: 90`, one `rotate: 270`, one `pma: true`, five
-// `scale:` lines and trims throughout.
-//
-// Returns null when `examples/` is absent, and the run says so rather than
-// counting a suite that never ran.
-//
-// ⚠️ It used to return that null before printing anything at all, so on a
-// machine with no corpus this suite left NO trace: the other five corpus-
-// dependent suites printed a header and a SKIP, and this one printed a blank
-// where a reader had no way to tell a suite that was skipped from a suite that
-// does not exist. The header is now unconditional and `tallyFaults` refuses the
-// shape outright — a suite that reports it did not run and opened no section is
-// a HOLE nobody can see (issue #451).
-/**
- * The smallest file that is a WebP by every byte a signature reader looks at: a
- * RIFF container whose form type is `WEBP`, holding one `VP8L` chunk with the
- * lossless signature byte and a 14-bit width and height minus one (issue #732).
- * Hand-written and content-neutral — no encoder produced it and it decodes to
- * nothing, because the only question put to it is what its first bytes say it
- * is. The size is the caller's, so the page it replaces keeps the size its
- * atlas declares and nothing but the format differs.
- */
-function minimalWebp(width: number, height: number): Uint8Array {
-  const le32 = (n: number): number[] => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
-  const header = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14) | (1 << 28);
-  const payload = [0x2f, ...le32(header >>> 0), 0, 0, 0];
-  const body = [...Buffer.from('WEBP'), ...Buffer.from('VP8L'), ...le32(payload.length), ...payload];
-  return new Uint8Array([...Buffer.from('RIFF'), ...le32(body.length), ...body]);
-}
 
-/**
- * The overlay fixture's shared pack, copied into a directory of its own with
- * its first page's bytes replaced by what `forge` returns for them. A copy
- * because several suites walk `packed_p2` for the pages it holds; the atlas
- * text, the skeleton and every other page are the pack's own, byte for byte.
- */
-function packWithFirstPageReplaced(forge: (png: Uint8Array, page: { width: number; height: number }) => Uint8Array): {
-  dir: string;
-  atlasPath: string;
-  pagePath: string;
-  page: { name: string; width: number; height: number };
-  atlasText: string;
-  result: CompileResult;
-} {
-  const packed = packFixture(OVERLAY, DEFAULT_PADDING);
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-page-bytes-'));
-  for (const name of [...packed.pages, 'skeleton.atlas', 'skeleton.json']) copyFileSync(join(packed.dir, name), join(dir, name));
-  const page = parseAtlasText(packed.atlasText).pages[0];
-  const pagePath = join(dir, page.name);
-  writeFileSync(pagePath, forge(readFileSync(pagePath), page));
-  return {
-    dir,
-    atlasPath: join(dir, 'skeleton.atlas'),
-    pagePath,
-    page: { name: page.name, width: page.width, height: page.height },
-    atlasText: packed.atlasText,
-    result: packed.result,
-  };
-}
 
 function runAtlasReaderSuite(): number | null {
   const dir = resolve(import.meta.dir, 'examples');
@@ -64700,217 +63954,7 @@ function runMotionParseSuite(): { failures: number; cases: number; specs: number
 // so the only honest way to test one is to say nothing.
 // ---------------------------------------------------------------------------
 
-/**
- * One page of three mesh parts whose figures come off their texels, packed and
- * then written three ways — at the size the atlas declares, at half resolution
- * under the same atlas text, and at half resolution re-declared with the
- * `scale:` header `A06` prints for it.
- *
- * The three parts are the three readers of a lifted part: an authored mesh that
- * names an `image` (its fit is measured against the art), a `grid` with a depth
- * sheet (the sheet's undrawn count reads the part's alpha), and a `contour`
- * (its outline IS the part's alpha). The art is the checkered placeholder shapes
- * the mesh suites already trace — the fan's disc and the contour blob — so no
- * figure here is about how anything looks.
- *
- * Built rather than found for PKR45's reason: every page of the example corpus
- * is the size its atlas says, so the corpus is the negative control and cannot
- * be the subject. The factor comes off the page edges `packAtlas` chose, and a
- * page with an odd edge has no exact half, which is returned as the reason
- * rather than measured around.
- */
-interface HalvedMeshPacks {
-  dir: string;
-  parts: string;
-  motionPath: string;
-  /**
-   * Every part (`all`), the two whose figures are withheld (`measured`), the fan alone, and the contour alone —
-   * and three readers of a sheet made at the art's size beside the grid (issue #762): a soft mask (`softened`), a
-   * depth sheet cut to the art (`tightSheet`), and a depth sheet at the half page's texel size (`texelSheet`).
-   * `coarseTraced` is the contour alone at the tolerance and margin the `scale:` page's texels were traced at
-   * before issue #779 — the suite's own two figures over the ratio — so on that page it is applied as exactly the
-   * texel figures `traced` is applied as on the half page's texels handed over loose (`halfParts`).
-   */
-  rigs: {
-    all: string;
-    measured: string;
-    fan: string;
-    traced: string;
-    coarseTraced: string;
-    softened: string;
-    tightSheet: string;
-    texelSheet: string;
-  };
-  /** The three `.atlas` files — the declared-size pack, the half-resolution one, and its `scale:` restatement. */
-  declared: string;
-  half: string;
-  honest: string;
-  /** The declared-size page doubled texel for texel, under `scale: 2` — a finer grid for the same drawings. */
-  twice: string;
-  /**
-   * Every region lifted off the half-resolution page at the `scale:` atlas's coordinates and written as a loose
-   * part: the texels a `scale: 0.5` page measures on, handed over by a route that has no scale to divide by.
-   */
-  halfParts: string;
-  /** The ratio the `honest` pack's header states, which is every other ratio here. */
-  ratio: number;
-  /** `A06`'s opening clause for each half-resolution page, derived from the atlas text and the file. */
-  said: string[];
-}
 
-function halvedMeshPacks(): HalvedMeshPacks | string {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-halved-mesh-'));
-  const parts = join(dir, 'parts');
-  mkdirSync(parts);
-  writeContourArt(join(parts, 'fan.png'), discArt(FAN_ART_R, FAN_SIZE), FAN_SIZE, FAN_SIZE);
-  writeContourArt(join(parts, 'blob.png'), contourBlob, CONTOUR_W, CONTOUR_H);
-  writeContourArt(join(parts, 'lattice.png'), contourBlob, CONTOUR_W, CONTOUR_H);
-  writeDepthSheet(join(parts, 'lattice_depth.png'), 'ramp', CONTOUR_W, CONTOUR_H, contourBlob);
-  const ratio = 0.5;
-  writeDepthSheet(join(parts, 'lattice_soft.png'), 'softmask', CONTOUR_W, CONTOUR_H, contourBlob);
-  writeDepthSheet(join(parts, 'lattice_tight.png'), 'tight', CONTOUR_W, CONTOUR_H, contourBlob);
-  writeDepthSheet(join(parts, 'lattice_texels.png'), 'ramp', CONTOUR_W * ratio, CONTOUR_H * ratio, contourBlob);
-  const latticeWith = (extra: Record<string, unknown>): Record<string, unknown> => ({
-    type: 'mesh',
-    image: 'lattice.png',
-    generator: { kind: 'grid', cols: 4, rows: 3, ...extra },
-  });
-  const attachments: Record<string, Record<string, unknown>> = {
-    fan: { ...fanMeshAttachment(FAN_RIM_COVERING, FAN_SIZE), image: 'fan.png' },
-    lattice: {
-      type: 'mesh',
-      image: 'lattice.png',
-      generator: { kind: 'grid', cols: 4, rows: 3, depth: { image: 'lattice_depth.png', near: 'white', zScale: DEPTH_Z_SCALE } },
-    },
-    blob: CONTOUR_ATTACHMENT,
-  };
-  const coarseContour = {
-    ...CONTOUR_ATTACHMENT,
-    generator: { ...CONTOUR_ATTACHMENT.generator, tolerance: CONTOUR_TOLERANCE / ratio, margin: CONTOUR_MARGIN / ratio },
-  };
-  const writeRig = (
-    file: string,
-    slots: readonly string[],
-    /** The attachment the rig's one mesh slot carries instead of its default — a lattice's or the contour's. */
-    replaced?: Record<string, unknown>,
-    extraBones: ReadonlyArray<Record<string, unknown>> = [],
-  ): string => {
-    const path = join(dir, file);
-    writeFileSync(
-      path,
-      `${JSON.stringify(
-        {
-          spec: 'rigc-rig/1',
-          name: 'contour_probe',
-          skeleton: { width: 512, height: 512 },
-          invariants: { meshSlots: slots.length, meshTriangles: 200 },
-          bones: [
-            { name: 'root' },
-            ...slots.map((slot, i) => ({ name: slot, parent: 'root', x: CONTOUR_BONE[0] + i * FAN_SIZE, y: CONTOUR_BONE[1] })),
-            ...extraBones,
-          ],
-          slots: slots.map((slot) => ({ name: slot, bone: slot, attachment: slot })),
-          skins: {
-            default: Object.fromEntries(
-              slots.map((slot) => [
-                slot,
-                { [slot]: (slot === 'lattice' || slot === 'blob') && replaced !== undefined ? replaced : attachments[slot] },
-              ]),
-            ),
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    return path;
-  };
-  const rigs = {
-    all: writeRig('all.rig.json', ['fan', 'lattice', 'blob']),
-    measured: writeRig('measured.rig.json', ['fan', 'lattice']),
-    fan: writeRig('fan.rig.json', ['fan']),
-    traced: writeRig('traced.rig.json', ['blob']),
-    coarseTraced: writeRig('coarse-traced.rig.json', ['blob'], coarseContour),
-    softened: writeRig('softened.rig.json', ['lattice'], latticeWith({ soft: { bone: 'wobble', mask: 'lattice_soft.png' } }), [
-      { name: 'wobble', parent: 'lattice', x: 0, y: 0 },
-    ]),
-    tightSheet: writeRig(
-      'tight.rig.json',
-      ['lattice'],
-      latticeWith({ depth: { image: 'lattice_tight.png', near: 'white', zScale: DEPTH_Z_SCALE } }),
-    ),
-    texelSheet: writeRig(
-      'texels.rig.json',
-      ['lattice'],
-      latticeWith({ depth: { image: 'lattice_texels.png', near: 'white', zScale: DEPTH_Z_SCALE } }),
-    ),
-  };
-  const motionPath = join(dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(CONTOUR_MOTION, null, 2)}\n`);
-  const loose = compile({ rigPath: rigs.all, motionPath, outDir: join(dir, 'loose'), imagesDir: parts });
-  const packed = packAtlas(packInputsOf(loose.images), { padding: DEFAULT_PADDING });
-  const declaredDir = join(dir, 'declared');
-  const halfDir = join(dir, 'half');
-  mkdirSync(declaredDir);
-  mkdirSync(halfDir);
-  const said: string[] = [];
-  for (const page of packed.pages) {
-    const full = page.plate;
-    if (full.width % 2 !== 0 || full.height % 2 !== 0) {
-      return `the packer put these parts on a ${full.width}x${full.height} page, which has no exact half`;
-    }
-    full.writePng(join(declaredDir, page.name));
-    const half = new Plate(full.width / 2, full.height / 2);
-    for (let y = 0; y < half.height; y++) {
-      for (let x = 0; x < half.width; x++) half.set(x, y, full.get(x * 2, y * 2));
-    }
-    half.writePng(join(halfDir, page.name));
-  }
-  writeFileSync(join(declaredDir, 'skeleton.atlas'), packed.atlasText);
-  writeFileSync(join(halfDir, 'skeleton.atlas'), packed.atlasText);
-  writeFileSync(join(halfDir, 'honest.atlas'), atlasOnItsFilesOwnGrid(packed.atlasText, ratio));
-  // The same page on a finer grid: every texel doubled, and the header saying so.
-  const twiceDir = join(dir, 'twice');
-  const halfParts = join(dir, 'half-parts');
-  mkdirSync(twiceDir);
-  mkdirSync(halfParts);
-  const upscale = 1 / ratio;
-  for (const page of packed.pages) {
-    const full = page.plate;
-    const fine = new Plate(full.width * upscale, full.height * upscale);
-    for (let y = 0; y < fine.height; y++) {
-      for (let x = 0; x < fine.width; x++) fine.set(x, y, full.get(Math.floor(x / upscale), Math.floor(y / upscale)));
-    }
-    fine.writePng(join(twiceDir, page.name));
-  }
-  writeFileSync(join(twiceDir, 'skeleton.atlas'), atlasOnItsFilesOwnGrid(packed.atlasText, upscale));
-  const honestAtlas = parseAtlasText(readFileSync(join(halfDir, 'honest.atlas'), 'utf8'));
-  for (const page of honestAtlas.pages) {
-    const texels = readPlate(join(halfDir, page.name));
-    for (const region of page.regions) extractRegion(texels, region).writePng(join(halfParts, `${region.name}.png`));
-  }
-  for (const page of parseAtlasText(packed.atlasText).pages) {
-    const file = readPngInfo(join(halfDir, page.name));
-    said.push(
-      `page "${page.name}" declares ${page.width}x${page.height} and its PNG is ${file.width}x${file.height} — ` +
-        `${(file.width / page.width).toFixed(4)} of the declared width and ${(file.height / page.height).toFixed(4)} ` +
-        'of the declared height',
-    );
-  }
-  return {
-    dir,
-    parts,
-    motionPath,
-    rigs,
-    declared: join(declaredDir, 'skeleton.atlas'),
-    half: join(halfDir, 'skeleton.atlas'),
-    honest: join(halfDir, 'honest.atlas'),
-    twice: join(twiceDir, 'skeleton.atlas'),
-    halfParts,
-    ratio,
-    said,
-  };
-}
 
 /** `explain` over one of those packs — or over the loose parts, with no pack at all. */
 function explainHalvedMesh(packs: HalvedMeshPacks, rig: string, atlasIn: string | null): ReturnType<typeof runCli> {
@@ -64921,35 +63965,7 @@ function explainHalvedMesh(packs: HalvedMeshPacks, rig: string, atlasIn: string 
   ]);
 }
 
-/**
- * The fixture's contour-only rig with its generator's fields replaced, written beside the others — so a case can
- * state a `maxVertices` read off a build rather than typed.
- */
-function tracedRigWith(packs: HalvedMeshPacks, file: string, generator: Record<string, unknown>): string {
-  interface TracedRig {
-    skins: { default: { blob: { blob: { generator: Record<string, unknown> } } } };
-  }
-  const rig = JSON.parse(readFileSync(packs.rigs.traced, 'utf8')) as TracedRig;
-  rig.skins.default.blob.blob.generator = { ...rig.skins.default.blob.blob.generator, ...generator };
-  const path = join(packs.dir, file);
-  writeFileSync(path, `${JSON.stringify(rig, null, 2)}\n`);
-  return path;
-}
 
-/** Compile one of those rigs against the fixture's parts, loose or through a pack; a refusal comes back as its message. */
-function compileHalvedMesh(packs: HalvedMeshPacks, rig: string, images: string, atlasIn: string | null): CompileResult | string {
-  try {
-    return compile({
-      rigPath: rig,
-      motionPath: packs.motionPath,
-      outDir: join(packs.dir, 'traced-grid'),
-      imagesDir: images,
-      ...(atlasIn === null ? {} : { atlasInPath: atlasIn }),
-    });
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-}
 
 /**
  * A compiled contour's outline in the drawing's pixels, read off the emitted skeleton: each hull vertex's uv times
@@ -112402,12 +111418,6 @@ function runtimeMarkFaults(
   return { faults, core, spine, both };
 }
 
-/**
- * The \`spine.sha256\` a hand-written model document states (issue #968): a
- * well-formed digest of no file — these documents are posed on their own, never
- * beside a Spine file the render would check it against.
- */
-const FORGED_SPINE_SHA256 = '0'.repeat(64);
 
 // ---------------------------------------------------------------------------
 // reading through the rig: chainfit (issue #284)
@@ -127880,16 +126890,7 @@ function bareBuildCopy(from: string, to: string): string {
   return to;
 }
 
-/** Every deterministic build file, excluding only the clock receipt, by name and bytes. */
-function buildBytes(dir: string): Map<string, Buffer> {
-  return new Map(readdirSync(dir).filter((name) => name !== RUN_STAMP_FILE).sort().map((name) => [name, readFileSync(join(dir, name))] as const));
-}
 
-/** The names two `buildBytes` maps disagree on. */
-function bytesApart(a: ReadonlyMap<string, Buffer>, b: ReadonlyMap<string, Buffer>): string[] {
-  const names = [...new Set([...a.keys(), ...b.keys()])].sort();
-  return names.filter((n) => !(a.get(n)?.equals(b.get(n) ?? Buffer.alloc(0)) ?? false));
-}
 
 /** How many gate reports a run printed with nothing failed, against how many it printed. */
 function gateReports(stdout: string): { green: number; all: number } {

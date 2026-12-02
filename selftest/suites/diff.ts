@@ -14,9 +14,9 @@ import { harnessTemp } from '../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
 
-type DiffAnimationPair = import('./src/diff.ts').DiffAnimationPair;
-type DiffReport = import('./src/diff.ts').DiffReport;
-type DiffSection = import('./src/diff.ts').DiffSection;
+type DiffAnimationPair = import('../../src/diff.ts').DiffAnimationPair;
+type DiffReport = import('../../src/diff.ts').DiffReport;
+type DiffSection = import('../../src/diff.ts').DiffSection;
 
 interface DiffTally {
   partOf(suite: 'diff', phase: 'identity' | 'measure', run: () => number): number;

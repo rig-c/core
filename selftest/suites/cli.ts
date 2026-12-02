@@ -138,7 +138,7 @@ function reportStatedByLines(stdout: string): ReportStatedByLines {
       gate.summary = { assertions: n[0], measured: n[1], passed: n[2], failed: n[3], skipped: n[4], notInProfile: n[5], profile: summary[7] };
       afterSummary = true;
       continue;
-    } else if (gate !== undefined && afterSummary && /^ {2}\.\. {4}\S+=\S*( \S+=\S*)*$/.test(line)) {
+    } else if (gate !== undefined && afterSummary && /^ {2}\.\. {4}\S[^\s=]*=\S*(?: \S[^\s=]*=\S*)*$/.test(line)) {
       gate.stats = line
         .slice('  ..    '.length)
         .split(' ')

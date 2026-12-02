@@ -2073,20 +2073,6 @@ function firstRegionName(atlasText: string): string {
 
 
 
-/**
- * Why a blank line inside a page block has no model-side twin (issue #1025, cut
- * 4c-1): it is the atlas TEXT's line layout, A07's subject. A08 fires on it only
- * as a consequence — the runtime reads the region line after the blank as a
- * page declaring no size, so the region it named is gone — and the document's
- * `pages` section cannot state that reading: forged through the section's own
- * writer (`ATLAS_EDIT_TWIN`), `readModel` refuses the document for that page's
- * size of 0 (`pages[1] …: width is 0, not a positive finite number`, measured on
- * M08 and S107), a refusal that names the page and not the attachment A08 names.
- */
-const BLANK_LINE_LAYOUT_ONLY: ModelTwin = {
-  encodingOnly:
-    "a blank line inside a page block is the atlas text's layout (A07's subject); the page the runtime reads after it declares no size, which the document's pages cannot state — the reader refuses that page's size of 0 by the page's name, not the attachment's",
-};
 
 /** A forge's handle on one skin of a document, by name. */
 type DocSkin = { name: string; bones: string[]; attachments: Record<string, Record<string, Record<string, unknown>>> };
@@ -2124,21 +2110,7 @@ function idleBonesTwin(group: Record<string, Record<string, unknown[]>>): ModelT
   };
 }
 
-/** A twin's way into a document: one animation's timelines on one slot, as the document lists them (`[{ name, keys }]`, in order). */
-type DocTimeline = { name: string; keys: Array<Record<string, unknown>> };
-function docSlotTimelines(doc: Record<string, unknown>, animation: string, slot: string): DocTimeline[] {
-  const animations = doc.animations as Array<{ name: string; slots: Array<{ name: string; timelines: DocTimeline[] }> }>;
-  const entry = animations.find((a) => a.name === animation)?.slots.find((x) => x.name === slot);
-  if (entry === undefined) throw new Error(`the document keys no slot "${slot}" in animation "${animation}"`);
-  return entry.timelines;
-}
 
-/** The keys of one timeline of `docSlotTimelines`, named. */
-function docKeys(timelines: DocTimeline[], name: string): Array<Record<string, unknown>> {
-  const found = timelines.find((t) => t.name === name);
-  if (found === undefined) throw new Error(`the slot keys no "${name}" timeline in the document`);
-  return found.keys;
-}
 
 /** The first constraint of `kind` the document declares. */
 function docConstraint(doc: Record<string, unknown>, kind: string): DocRecord {
@@ -2207,15 +2179,6 @@ function docRenameSlot(doc: Record<string, unknown>, from: string, to: string): 
   for (const animation of doc.animations as Array<{ slots: Array<{ name: string }> }>) for (const entry of animation.slots) if (entry.name === from) entry.name = to;
 }
 
-/** A slot taken out of the document — its record and the editor order's slot lists — the twin of a Spine break that deletes it from the `slots` array (`O26`); a slot a skin fills cannot be dropped this way. */
-function docDropSlot(doc: Record<string, unknown>, name: string): void {
-  for (const skin of doc.skins as Array<{ attachments: Record<string, unknown> }>) {
-    if (name in skin.attachments) throw new Error(`the document's skins fill slot "${name}", so dropping only its record is not the break`);
-  }
-  doc.slots = (doc.slots as Array<{ name: string }>).filter((s) => s.name !== name);
-  const order = doc.editorOrder as { skins: Array<{ slots: string[] }> } | undefined;
-  for (const skin of order?.skins ?? []) skin.slots = skin.slots.filter((s) => s !== name);
-}
 
 /**
  * The twin of a Spine break that declares `events` as `{ <name>: {} }` and
@@ -2237,15 +2200,6 @@ function docEventsTwin(declared: string[], keys: Array<Record<string, unknown>>)
   };
 }
 
-/**
- * A twin that edits the keys of one slot timeline of one animation, as the
- * document lists them (issue #1025, cut 4c-3) — the same keys the break edits
- * in the Spine file, in the document's spelling, which for a slot timeline is
- * the file's (`light`, `dark`, `color`, `value`, `time`).
- */
-function docSlotKeysTwin(animation: string, slot: string, timeline: string, edit: (keys: Array<Record<string, unknown>>) => void): ModelTwin {
-  return { forge: (doc) => edit(docKeys(docSlotTimelines(doc, animation, slot), timeline)) };
-}
 
 /** One attachment timeline's keys in one animation, as the document lists them (`attachments: [{ name: skin, slots: [{ name, attachments: [{ name, deform?, sequence? }] }] }]`). */
 function docAttachmentKeys(doc: Record<string, unknown>, animation: string, skin: string, slot: string, attachment: string, timeline: 'deform' | 'sequence'): Array<Record<string, unknown>> {
@@ -2256,25 +2210,6 @@ function docAttachmentKeys(doc: Record<string, unknown>, animation: string, skin
   return found as Array<Record<string, unknown>>;
 }
 
-/**
- * Why a break of A09's roster has no model-side twin (issue #1054). The rows
- * that take the Spine file's `animations` out (`M97`, `M97b`, `M97c`) fire A09's
- * "the spec declares X but the skeleton has none", and `S03`'s stray animation
- * its "the skeleton has X with no spec entry": both clauses compare two
- * rosters — the motion spec's declared animations, which `validate()` is
- * handed, and the ones the Spine file holds. Until #1054 the model side was
- * handed the spec's roster too and its twin took the document's animations out
- * beside it. Now the model side reads the declared durations off the document
- * itself, where each animation is stated once with its declared duration on
- * it, so a document cannot state an animation declared and absent, or present
- * and undeclared — forged either way, the declared roster moves with the held
- * one, measured: the twin read SKIP and PASS where spine-core read FAIL. A10's
- * half of the `M97` rows keeps its twin (`SETUP_FROM_THE_BREAK`).
- */
-const ANIMATION_ROSTER_ONLY: SingleTwin = {
-  encodingOnly:
-    "A09's roster clauses compare the motion spec's declared animations with the ones the Spine file holds; the document states each animation once, with its declared duration on it, and the model side reads both off it (issue #1054), so a declared animation the file lacks, or one the file holds and nobody declared, is a disagreement between the spec and the file that no document can state",
-};
 
 /** The setup numbers a bone states in the Spine file, under the document's field names — `inherit` is the document's `inheritMode`. */
 const BREAK_BONE_FIELDS: ReadonlyArray<readonly [string, string]> = [['x', 'x'], ['y', 'y'], ['rotation', 'rotation'], ['scaleX', 'scaleX'], ['scaleY', 'scaleY'], ['shearX', 'shearX'], ['shearY', 'shearY'], ['inherit', 'inheritMode']];
@@ -11938,38 +11873,6 @@ function shownRegion(skeletonText: string, atlasText: string, animation: string,
 
 
 
-/**
- * Compile the probe, then break the emitted ATLAS and gate that.
- *
- * The sibling of `gateProbeArtifacts`, which breaks the skeleton instead, and it
- * exists because only the atlas can reach one particular state: a skeleton that
- * is perfectly well-formed JSON beside an atlas the loader refuses, so that
- * `A00_ROUNDTRIP_PARSE` throws and every rule downstream of it is handed
- * nothing. That is the state issue #568 records, and it cannot be produced by
- * editing the skeleton — a skeleton broken enough to throw is also broken enough
- * for several other assertions to have a real opinion about.
- */
-function gateProbeAtlas(
-  dirs: ProbeDirs,
-  motion: Record<string, unknown>,
-  mutate: (atlasText: string) => string,
-  profile: ValidateProfile = 'spine',
-  twin?: ModelTwin,
-): ReturnType<typeof validate> {
-  const motionPath = join(dirs.dir, 'probe.motion.json');
-  writeFileSync(motionPath, `${JSON.stringify(motion, null, 2)}\n`);
-  const opts: Options = { rigPath: dirs.rigPath, motionPath, outDir: dirs.outDir, imagesDir: dirs.dir };
-  const result = compile(opts);
-  return validate({
-    skeletonText: result.skeletonText,
-    atlasText: mutate(result.atlasText),
-    atlasDir: opts.outDir,
-    declaredDurations: result.declaredDurations,
-    modelText: threadedModel(result, result.atlasText),
-    rig: result.rig,
-    profile,
-  }, twin);
-}
 
 /**
  * Remove the atlas's first page block — a page header and the region on it.
@@ -11992,191 +11895,10 @@ function dropFirstAtlasPage(atlasText: string): string {
   return `${lines.slice(end + 1).join('\n')}\n`;
 }
 
-/**
- * Double the first page's declared `size:`, reading both numbers off the line.
- *
- * The defect `A06_ATLAS_PAGE_SIZE_MATCHES_PNG` exists for, planted without a
- * literal: the page still names a real PNG, and what it claims about that PNG is
- * now false by a factor the line itself supplied.
- */
-function doubleFirstAtlasPageSize(atlasText: string): string {
-  const lines = atlasText.replace(/\n$/, '').split('\n');
-  const at = lines.findIndex((line) => line.startsWith('size:'));
-  const [width, height] = lines[at].slice('size:'.length).split(',').map((n) => Number(n.trim()));
-  lines[at] = `size: ${width * 2}, ${height * 2}`;
-  return `${lines.join('\n')}\n`;
-}
 
-/**
- * The same plant with the two axes stretched by DIFFERENT whole factors.
- *
- * Its sibling above is the case `A06_ATLAS_PAGE_SIZE_MATCHES_PNG` can offer a
- * repair for — one ratio is what a `scale:` line states — and this is the case it
- * cannot, because the header carries one number and this page needs two. Both
- * factors are applied to numbers the line itself supplied, so neither is a
- * measurement written down here.
- */
-function stretchFirstAtlasPageSize(atlasText: string): string {
-  const lines = atlasText.replace(/\n$/, '').split('\n');
-  const at = lines.findIndex((line) => line.startsWith('size:'));
-  const [width, height] = lines[at].slice('size:'.length).split(',').map((n) => Number(n.trim()));
-  lines[at] = `size: ${width * 2}, ${height * 3}`;
-  return `${lines.join('\n')}\n`;
-}
 
-/**
- * `validate()`'s source as the two roster scans below read it: `src/validate.ts`
- * with every body that moved to `src/assertions/bodies/` (issue #1025) put back
- * in place of the one-line `check` that calls it.
- *
- * ⭐ Why the scans read this and not the file. A body moved out of
- * `validate()` is still a body of `validate()` — its `check` call, and so its
- * place behind the round trip, did not move — and a scan that read only the
- * file would lose every moved rule from both rosters at once: measured on the
- * first cut, `S09`'s "behind the round trip" fell from 30 to 29 (A17's
- * `if (!atlas)` left the file) and `S48`'s quantified population from 40 to 37,
- * with `S50` red over the same three. The view is rebuilt from the files rather
- * than kept, so a body added under `bodies/` is read the moment its `check`
- * delegates to it.
- *
- * 🔒 A `check` that delegates to a function no file under `bodies/` exports
- * throws here by name rather than reading as a body with nothing in it, which
- * would drop that rule from both rosters in silence.
- */
-function validateSourceWithBodies(root: string): string {
-  const dir = join(root, 'src', 'assertions', 'bodies');
-  const bodies = new Map<string, string[]>();
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts')).sort()) {
-    const lines = readFileSync(join(dir, file), 'utf8').split('\n');
-    lines.forEach((line, i) => {
-      const opened = /^export function (\w+)\(/.exec(line);
-      if (opened === null) return;
-      const close = lines.indexOf('}', i + 1);
-      if (close < 0) throw new Error(`src/assertions/bodies/${file}: ${opened[1]} has no closing brace at column 0`);
-      bodies.set(opened[1], lines.slice(i + 1, close));
-    });
-  }
-  const out: string[] = [];
-  for (const line of readFileSync(join(root, 'src', 'validate.ts'), 'utf8').split('\n')) {
-    const delegating = /^( +)check\('(A\d\d_[A-Z0-9_]+)', \(\) => (\w+)\(.*\)\);$/.exec(line);
-    if (delegating === null) {
-      out.push(line);
-      continue;
-    }
-    const [, indent, code, fn] = delegating;
-    const body = bodies.get(fn);
-    if (body === undefined) throw new Error(`src/validate.ts: check('${code}') calls ${fn}, which no file under src/assertions/bodies/ exports`);
-    out.push(`${indent}check('${code}', () => {`);
-    for (const b of body) out.push(b === '' ? '' : `${indent}${b}`);
-    out.push(`${indent}});`);
-  }
-  return out.join('\n');
-}
 
-/**
- * The assertions whose bodies sit behind the round trip, read off
- * `src/validate.ts` itself.
- *
- * ⭐ **Derived, because a roster kept here would be the defect again.** #568 is
- * an inventory nobody was keeping: twenty rules moved behind a guard and the
- * report stopped mentioning them, and no list anywhere said which twenty. So
- * this reads the file for the two shapes the guard takes —
- *
- *   * a `check()` call INDENTED past the top level of `validate()`, which in
- *     this file means nested inside the `if (skeletonData)` block;
- *   * a body that opens by testing `!atlas`.
- *
- * ⚠️ The second shape is matched on the GUARD and never on what the guard does,
- * and that is the difference between a control and a tautology. Reading the
- * roster off `skip(…, SKIP_NO_ATLAS)` would name exactly the sites already
- * repaired, so re-planting the defect would shrink the roster to match and the
- * case would go green over the bug it exists to catch — measured: the first
- * spelling of this function found 24 sites on the repaired tree and 20 on the
- * re-planted one, silently dropping the four the repair was about. `if
- * (!atlas)` is written in both spellings and in neither is it optional.
- *
- * A derivation that came back empty would make the cases below vacuous, so the
- * emptiness is itself a probe at the call site.
- */
-function assertionsBehindTheRoundTrip(source: string): string[] {
-  const names = new Set<string>();
-  let current: string | null = null;
-  for (const line of source.split('\n')) {
-    // Comment lines are prose about the code, and this file's prose quotes the
-    // very guard being matched — the paragraph above A17 spells `if (!atlas)
-    // return;` to say what it used to be, which would otherwise attribute the
-    // guard to whichever assertion was declared last.
-    const body = line.trim();
-    if (body.startsWith('//') || body.startsWith('*') || body.startsWith('/*')) continue;
-    const opened = /^( +)check\('(A\d\d_[A-Z0-9_]+)'/.exec(line);
-    if (opened !== null) {
-      current = opened[2];
-      if (opened[1].length > 2) names.add(current);
-      continue;
-    }
-    if (current !== null && /if \(!atlas\)/.test(line)) names.add(current);
-  }
-  return [...names].sort();
-}
 
-/**
- * Every assertion that QUANTIFIES OVER A SUBJECT, read off `src/validate.ts` and
- * its own name — the population that must not report PASS when the artifact
- * carries no member of that subject (issue #580).
- *
- * ⭐ **Neither half may be the repair.** #568's lesson is that a roster taken off
- * what the repair wrote names exactly the sites already repaired, so re-planting
- * one shrinks the roster to match and the case goes green over the bug: reading
- * this off `skip(…, SKIP_NO_MESH_ATTACHMENT)` would do precisely that. So the
- * two halves are both things a re-plant cannot touch:
- *
- *   * **the body iterates at all** — `for`, `forEach` or `walkTimelines`. A rule
- *     with no iteration measures the artifact itself and has no subject list to
- *     be empty (`A00`, `A16`, `A18`). Deleting a guard does not delete
- *     the loop it guarded, and neither does turning its `skip` back into a bare
- *     `return`, which is #568's own defect shape.
- *   * **the name is not the ¬∃ form** — the criterion stated with the SKIP
- *     reasons (`src/assertions/reasons.ts` since issue #1025), applied to the
- *     name rather than to the code. `NO_⟨construct⟩` and
- *     nothing else is a rule whose pass is the count zero; a name that also
- *     carries a locus — `IDLE_NO_…` before the construct, `…_AFTER_STEPPING`
- *     after it — names a subject as well, and its absence is a SKIP.
- *
- * ⚠️ The second half is a reading of English and the preposition list is its
- * weak point: a future `NO_` rule whose locus is spelled with a word not in it
- * would be classified as pure ¬∃ and let through. That is a smaller hole than
- * the alternative — a table of assertion names with their verdicts beside them,
- * which is the "✅ applied" antipattern this repository has a judgment about —
- * and it is stated here rather than discovered later.
- */
-function subjectQuantifiedAssertions(source: string): string[] {
-  const iterates = new Set<string>();
-  let current: string | null = null;
-  let depth = 0;
-  for (const line of source.split('\n')) {
-    const body = line.trim();
-    if (body.startsWith('//') || body.startsWith('*') || body.startsWith('/*')) continue;
-    const opened = /^( +)check\('(A\d\d_[A-Z0-9_]+)'/.exec(line);
-    if (opened !== null) {
-      current = opened[2];
-      depth = opened[1].length;
-      continue;
-    }
-    if (current === null) continue;
-    // ⚠️ The close matters and the first spelling of this got it wrong: without
-    // it, `A18_DETERMINISTIC_EMIT` — whose body is two string comparisons —
-    // collected the `for (const name of ASSERTION_NAMES)` of the sweep that
-    // follows it at the same indent, and was reported as iterating.
-    if (line === `${' '.repeat(depth)}});`) {
-      current = null;
-      continue;
-    }
-    if (/\bfor \(|\.forEach\(|walkTimelines\(/.test(line)) iterates.add(current);
-  }
-  const noneOf = (name: string): boolean =>
-    /^A\d\d_NO_/.test(name) && !/_(AFTER|BEFORE|DURING|UNDER|WITHIN)_/.test(name);
-  return ASSERTION_NAMES.filter((name) => iterates.has(name) && !noneOf(name)).sort();
-}
 
 /** Every verdict row `reportLines` printed, by kind, counted as the reader counts them. */
 function verdictRows(report: ReturnType<typeof validate>): {
@@ -29914,11 +29636,6 @@ function memberMotion(
   };
 }
 
-/** The emitted value of one bone timeline's key, off the compiled skeleton. */
-function emittedBoneKeys(result: CompileResult, animation: string, bone: string, timeline: string): Array<Record<string, unknown>> {
-  const bones = (result.skeleton.animations[animation] as { bones?: Record<string, Record<string, Array<Record<string, unknown>>>> }).bones;
-  return bones?.[bone]?.[timeline] ?? [];
-}
 
 /** Every member's emitted value at one key index, in member order. */
 function emittedMemberValues(result: CompileResult, timeline: string, key: number, members: string[] = MEMBER_GROUP): number[] {
@@ -40815,34 +40532,6 @@ function onsetShapes(seed: number, parts: number): Array<{ region: string; width
 // in the two corners the emit loop never reached.
 // ---------------------------------------------------------------------------
 
-/**
- * Every motion spec committed to this repository, for the corpus control.
- *
- * "Committed" is read off the disk, so what the walk skips is part of the claim:
- * `node_modules` and the fetched `examples/` corpus are not this repository's
- * specs; `scratch/` is the gitignored local-only preservation area (its README
- * says so) and may hold anything; a dot-directory is somebody's tooling. And the
- * walk reads entries with `lstat`, not `stat`: a tree preserved under `scratch/`
- * carried a symlink whose target had not travelled with it, `statSync` threw
- * ENOENT on the link, and the whole suite exited 1 on a file no assertion was
- * reading (2026-09-04). A link is not a committed file either way, so it is
- * skipped rather than followed.
- */
-function everySpec(dir: string, marker: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir).sort()) {
-    if (name === 'node_modules' || name === 'examples' || name === 'scratch' || name.startsWith('.')) continue;
-    const path = join(dir, name);
-    const entry = lstatSync(path);
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory()) {
-      everySpec(path, marker, out);
-      continue;
-    }
-    if (!name.endsWith('.json')) continue;
-    if (readFileSync(path, 'utf8').includes(marker)) out.push(path);
-  }
-  return out;
-}
 
 /**
  * The motion half, which is what this walk was written for. The rig half
@@ -93323,6 +93012,19 @@ import { runGalleryTranscriptSuite } from './selftest/suites/gallery-transcript.
 import { runSliderReaderSuite } from './selftest/suites/slider-reader.ts';
 import { runDocScriptSuite } from './selftest/suites/doc-script.ts';
 import { runDocsQuoteSuite } from './selftest/suites/docs-transcript.ts';
+import { gateProbeAtlas, doubleFirstAtlasPageSize, stretchFirstAtlasPageSize } from './selftest/support/atlas-page-probes.ts';
+import { everySpec } from './selftest/support/authoring-spec-scan.ts';
+import {
+  BLANK_LINE_LAYOUT_ONLY,
+  type DocTimeline,
+  docSlotTimelines,
+  docKeys,
+  docDropSlot,
+  docSlotKeysTwin,
+  ANIMATION_ROSTER_ONLY,
+} from './selftest/support/document-timeline-probes.ts';
+import { emittedBoneKeys } from './selftest/support/emitted-bone-keys.ts';
+import { validateSourceWithBodies, assertionsBehindTheRoundTrip, subjectQuantifiedAssertions } from './selftest/support/validator-source-probes.ts';
 
 
 

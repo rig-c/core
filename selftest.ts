@@ -2,6 +2,7 @@
 import { firstFew, probeDetail, reportCase } from './selftest/support/report.ts';
 import { checkSelftestStateSplit } from './selftest/support/state-split-evidence.ts';
 import { codeOnly } from './selftest/support/code-only.ts';
+import { coreTreeProblems, specifiersOf, srcPopulation } from './selftest/support/core-source-scan.ts';
 import { raisedBy } from './selftest/support/plant-faults.ts';
 import { writeJsonAsAuthored } from './selftest/support/authored-json.ts';
 import { refusal, type ProbeDirs } from './selftest/support/probe-refusal.ts';
@@ -61,6 +62,7 @@ import { runModelDocumentSuite } from './selftest/suites/model-document.ts';
 import { runModelAtlasSuite } from './selftest/suites/model-atlas.ts';
 import { runModelAnimationsSuite } from './selftest/suites/model-animations.ts';
 import { runPoseSuite } from './selftest/suites/pose.ts';
+import { runRuntimePoserSuite } from './selftest/suites/runtime-poser.ts';
 import { overlapsFileOf, overlapsOf, overlapsText } from './src/overlaps.ts';
 import { runParallaxSuite } from './selftest_parallax.ts';
 import { runExtremesSuite } from './selftest_extremes.ts';
@@ -15642,64 +15644,6 @@ function runSetupMesh1538Suite(): number {
       else { binding.x = -0; refused(signed, 'signed zero'); }
     }
     say('S1538_10_OBJECT_KEY_ORDER_IS_NOT_A_DIFFERENT_DEFINITION', probes, `reordered object keys at attachment, vertices and weighted-binding levels accepted with identical named geometry; ${different.length + 1} genuine value, shape, array-order and signed-zero differences refused by slot, attachment and skins`);
-  }
-  return bad;
-}
-
-// ---------------------------------------------------------------------------
-// the runtime poser (issue #1591)
-// ---------------------------------------------------------------------------
-import { runtimePoserCases } from './tools/runtime_poser_cases.ts';
-import { runtimeStage1Cases } from './tools/runtime_stage1_cases.ts';
-import { runtimeStage2Cases } from './tools/runtime_stage2_cases.ts';
-import { runtimeStage3Cases } from './tools/runtime_stage3_cases.ts';
-function runRuntimePoserSuite(): number {
-  console.log('\n── the runtime poser: a production in-place poser held equal to the oracle at tolerance 0 by core_gate\'s third dumper (issue #1591) ──');
-  let bad = 0;
-  const why = 'issue #1591: the runtime poser is a second implementation of every construct it covers, so it is held to the oracle at tolerance 0 rather than trusted, and every construct it does not cover is refused by name';
-  const say = (name: string, probes: string[], detail: string): void => {
-    bad += reportCase(name, probes.length === 0, probeDetail(probes.length === 0, probes, detail), why);
-  };
-  const root = import.meta.dir;
-  const work = mkdtempSync(join(harnessTemp(), 'rigc-runtime-poser-'));
-  try {
-    runtimeStage1Cases(say);
-    runtimeStage2Cases(say);
-    runtimeStage3Cases(say);
-    runtimePoserCases(say, { root, work, random: seededRandom });
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-
-  // --- RP10: src/runtime/ links nothing from spine-core and nothing impure, and the oracle does not import it --
-  {
-    const population = srcPopulation(root);
-    const probes = coreTreeProblems(population, 'src/runtime/');
-    const files = [...population.keys()].filter((p) => p.startsWith('src/runtime/'));
-    const base = population.get('src/runtime/model.ts') ?? '';
-    const plants: Array<[string, string]> = [
-      ['a value import of the runtime package', `${base}\nimport { Skeleton } from '@esotericsoftware/spine-core';\n`],
-      ['a type import of the runtime package', `${base}\nimport type { Skeleton } from '@esotericsoftware/spine-core';\n`],
-      ['a clock', `${base}\nconst at = performance.now();\n`],
-      ['a module outside src/', `${base}\nimport { r } from '../../tools/pose_oracle.ts';\n`],
-      ['a src module that links the runtime package', `${base}\nimport { validate } from '../validate.ts';\n`],
-    ];
-    for (const [label, text] of plants) {
-      const planted = new Map(population);
-      planted.set('src/runtime/model.ts', text);
-      if (coreTreeProblems(planted, 'src/runtime/').length <= probes.length) probes.push(`${label}, planted in src/runtime/model.ts, raised nothing`);
-    }
-    // The oracle is the reference: no file under src/core/ reaches the runtime poser, so the two are not checking each other's assumptions.
-    const oracleImports = (pop: ReadonlyMap<string, string>): string[] => [...pop].filter(([p]) => p.startsWith('src/core/')).flatMap(([p, text]) => specifiersOf(codeOnly(text)).filter(({ spec }) => spec.startsWith('.') && join(dirname(p), spec).split('\\').join('/').startsWith('src/runtime/')).map(({ spec }) => `${p} imports "${spec}"`));
-    probes.push(...oracleImports(population));
-    const reached = new Map(population);
-    reached.set('src/core/raw.ts', `${population.get('src/core/raw.ts') ?? ''}\nimport { RuntimePose } from '../runtime/index.ts';\n`);
-    if (oracleImports(reached).length === 0) probes.push('an import of the runtime poser planted in src/core/raw.ts was not seen');
-    say(
-      'RP10_SRC_RUNTIME_LINKS_NOTHING_FROM_SPINE_CORE_NOTHING_IMPURE_AND_THE_ORACLE_DOES_NOT_IMPORT_IT',
-      probes,
-      `${files.length} file(s) under src/runtime/ and the src/ modules they reach by value: no import of the runtime package, as a value or a type, no child process, network, file system or clock, nothing outside src/; ${plants.length} plants each raise a problem; no file under src/core/ imports src/runtime/, and one planted there is seen`,
-    );
   }
   return bad;
 }
@@ -92861,82 +92805,6 @@ function corpusHoleLines(name: string, probes: readonly string[]): string[] {
  * `TY22` builds no path under `examples/` and does not enrol its own suite as a corpus reader in `TY20`.
  */
 const CORE_CORPUS_CASES: Array<{ name: string; verdict: CorpusCaseVerdict; absent: boolean }> = [];
-
-/** Module specifiers the core may not import, as a value or as a type: the runtime, and every impure door. */
-const CORE_FORBIDDEN_MODULES: readonly RegExp[] = [
-  /^@esotericsoftware\/spine-core(\/|$)/,
-  /^(node:)?(child_process|net|http|https|http2|dgram|dns|tls|fs|fs\/promises|os|worker_threads|cluster|perf_hooks)$/,
-];
-/** Calls the core may not make: a clock, randomness, the network, the process. */
-const CORE_FORBIDDEN_CALLS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bDate\.now\s*\(|\bnew\s+Date\b/, 'a clock'],
-  [/\bperformance\.now\s*\(/, 'a clock'],
-  [/\bMath\.random\s*\(/, 'randomness'],
-  [/\bfetch\s*\(/, 'the network'],
-  [/\bprocess\.|\bBun\./, 'the process'],
-];
-
-/** Every module specifier a source text names: static and type imports, re-exports, dynamic imports, requires. */
-function specifiersOf(code: string): Array<{ spec: string; typeOnly: boolean }> {
-  const out: Array<{ spec: string; typeOnly: boolean }> = [];
-  for (const m of code.matchAll(/\b(import|export)\s+(type\s+)?[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) out.push({ spec: m[3], typeOnly: m[2] !== undefined });
-  for (const m of code.matchAll(/\bimport\s*['"]([^'"]+)['"]/g)) out.push({ spec: m[1], typeOnly: false });
-  for (const m of code.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push({ spec: m[1], typeOnly: false });
-  return out;
-}
-
-/**
- * The core's tree rule over a population of `path -> text`: every file under
- * `src/core/`, and every module under `src/` it reaches by a value import,
- * names no forbidden module and makes no forbidden call; the core itself also
- * imports nothing outside `src/`. Comments are not code (`codeOnly`).
- */
-function coreTreeProblems(population: ReadonlyMap<string, string>, prefix = 'src/core/'): string[] {
-  const problems: string[] = [];
-  const core = [...population.keys()].filter((p) => p.startsWith(prefix)).sort();
-  const seen = new Set<string>();
-  const queue = [...core];
-  while (queue.length > 0) {
-    const rel = queue.shift() as string;
-    if (seen.has(rel)) continue;
-    seen.add(rel);
-    const text = population.get(rel);
-    if (text === undefined) {
-      problems.push(`${rel} is imported by the core and is not in the population read`);
-      continue;
-    }
-    const code = codeOnly(text);
-    const inCore = rel.startsWith(prefix);
-    for (const { spec, typeOnly } of specifiersOf(code)) {
-      if (CORE_FORBIDDEN_MODULES.some((re) => re.test(spec)) && (inCore || !typeOnly)) problems.push(`${rel} imports "${spec}"${inCore ? '' : ', and the core reaches it'}`);
-      if (!spec.startsWith('.')) continue;
-      const target = join(dirname(rel), spec).split('\\').join('/');
-      if (inCore && target === 'src/transform.ts') problems.push(`${rel} imports "${spec}" — the compiler's adapter, which itself calls the core's evaluator (issue #1015, under the runtime's arithmetic since #1021), so the core reaching it would be a cycle`);
-      if (!target.startsWith('src/')) {
-        if (inCore) problems.push(`${rel} imports "${spec}", outside src/`);
-        continue;
-      }
-      if (!typeOnly) queue.push(target);
-    }
-    for (const [re, what] of CORE_FORBIDDEN_CALLS) if (re.test(code)) problems.push(`${rel} reaches ${what} (${re.source})`);
-  }
-  if (core.length === 0) problems.push(`no file under ${prefix} was read, so the rule held nothing`);
-  return problems;
-}
-
-/** Every `.ts` file under `src/`, read off the disk (a file not yet committed included), repo-relative. */
-function srcPopulation(root: string): Map<string, string> {
-  const out = new Map<string, string>();
-  const walk = (rel: string): void => {
-    for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
-      const child = `${rel}/${entry.name}`;
-      if (entry.isDirectory()) walk(child);
-      else if (entry.name.endsWith('.ts')) out.set(child, readFileSync(join(root, child), 'utf8'));
-    }
-  };
-  walk('src');
-  return out;
-}
 
 /** The functions that form the oracle's bone rows (`CO62`): `stepRows` rounds them, the two exports hand them out. */
 const ROW_FORMING = new Set(['stepRows', 'posedBoneWorld', 'posedBoneRows']);

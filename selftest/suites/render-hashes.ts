@@ -2,7 +2,7 @@ import { writeSeriesProbe, SERIES_COUNT } from '../support/series-probe.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { codeOnly } from '../support/code-only.ts';
 import { specifiersOf } from '../support/core-source-scan.ts';
-import { type ProbeDirs } from './selftest/support/probe-refusal.ts';
+import type { ProbeDirs } from '../support/probe-refusal.ts';
 import { runCli } from '../support/run-cli.ts';
 import { ROOT } from '../support/root.ts';
 import { harnessTemp } from '../support/harness-temp.ts';
@@ -78,7 +78,7 @@ import {
 import { CoreInputError, readModel, underSkin } from '../../src/core/index.ts';
 import { clipThrough, clipTriangles } from '../../src/core/clipping.ts';
 import { CORE_RAW_WALK, corePoser, type CorePoserPlants, type CoreRawWalk, type PieceArrays, physicsClockStep } from '../../src/render_core.ts';
-import type { FramingSets, MakeCorePoser } from './src/render_shared.ts';
+import type { FramingSets, MakeCorePoser } from '../../src/render_shared.ts';
 import { eventsFired } from '../../src/core/events.ts';
 import { meshPageUvs, regionPageUvs } from '../../src/core/uvs.ts';
 import { poseRawAnimationEach, poseRawSetup, type RawPose } from '../../src/core/raw.ts';

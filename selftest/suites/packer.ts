@@ -17,7 +17,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { TextureAtlas } from '@esotericsoftware/spine-core';
 import { buildAtlasText, compile } from '../../src/compile.ts';
 import { modelDocument, pagesOfAtlas } from '../../src/model.ts';
-import type { CompiledImage, CompileResult } from './src/types.ts';
+import type { CompiledImage, CompileResult } from '../../src/types.ts';
 import {
   DEFAULT_PADDING,
   DEFAULT_PAGE_SIZE,
@@ -41,7 +41,7 @@ import { BACKGROUND, framingViewport, posableFromText, PROTOCOL_FPS, renderFrame
 import { readPngInfo } from '../../src/png.ts';
 import { runtimeFacts, runtimeRigFacts, VALIDATE_PROFILES, type ValidateProfile } from '../../src/validate.ts';
 import { validateModel, type ModelReport } from '../../src/assertions/model/index.ts';
-import { type Fixture } from './fixtures/public.ts';
+import type { Fixture } from '../../fixtures/public.ts';
 import { Plate, readPlate } from '../../tools/plate.ts';
 import { a49PackedFootprintsDoNotOverlap } from '../../src/assertions/bodies/a49.ts';
 import { regionFootprints } from '../../src/assertions/footprints.ts';

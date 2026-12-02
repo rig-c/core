@@ -141634,10 +141634,10 @@ function runRunTallySuite(live: RunTally): number {
   // 🔒 Every child carries `--only draw-order`, the cheapest suite, so a claim
   // pass that lets an argument through costs that child a second instead of
   // starting a whole run — on 2026-10-04 a plant started one on a shared
-  // machine. The plants are this file copied, with one edit each, into a
-  // directory of links to the tree, and read by the same children. The arities
-  // and the near-miss rule are held without a process; CONTRIBUTING.md's copy
-  // of the table is held to the text `--help` prints.
+  // machine. Each plant runs one edited copy of this file beside a copy of
+  // selftest/ and links to the rest of the tree. The arities and the near-miss
+  // rule are held without a process; CONTRIBUTING.md's table is held to the
+  // text `--help` prints.
   {
     const probes: string[] = [];
     const read: string[] = [];
@@ -141761,7 +141761,7 @@ function runRunTallySuite(live: RunTally): number {
       if (jobsRow === '' || planted === null || !planted.includes('(planted)')) probes.push(`a CONTRIBUTING.md whose --jobs row was edited read as ${JSON.stringify(planted)}`);
       else read.push(`its plant is read: ${planted.replace(/"[^"]*\(planted\)"/, '"…(planted)"').slice(0, 80)}…`);
     }
-    // The plants: this file, edited once, run from a directory of links to every other entry of the tree.
+    // Copy the moved suite sources beside the edited runner so their relative imports start here.
     const source = readFileSync(join(import.meta.dir, 'selftest.ts'), 'utf8');
     const plantRun = (name: string, edit: (text: string) => string | null, args: readonly string[]): Ty45Run | string => {
       const edited = edit(source);
@@ -141770,10 +141770,11 @@ function runRunTallySuite(live: RunTally): number {
       const links: string[] = [];
       try {
         for (const entry of readdirSync(import.meta.dir).sort()) {
-          if (entry === 'selftest.ts' || entry === '.git') continue;
+          if (entry === 'selftest.ts' || entry === 'selftest' || entry === '.git') continue;
           symlinkSync(join(import.meta.dir, entry), join(dir, entry));
           links.push(join(dir, entry));
         }
+        cpSync(join(import.meta.dir, 'selftest'), join(dir, 'selftest'), { recursive: true });
         writeFileSync(join(dir, 'selftest.ts'), edited);
         return runChild(dir, args);
       } finally {

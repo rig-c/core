@@ -5650,7 +5650,7 @@ function runCurrencySuite(): number {
         else {
           for (const [variable, field] of Object.entries(ENV_WANT)) {
             const value = checking[0].env?.[variable] ?? '';
-            if (!new RegExp(`^\\$\\{\\{\\s*${field.replace(/\./g, '\\.')}\\s*\\}\\}$`).test(value)) faults.push(`${FILE}: the checking step's env ${variable} is ${JSON.stringify(value)}, where it reads \${{ ${field} }}`);
+            if (!new RegExp(`^\\$\\{\\{\\s*${literalPattern(field)}\\s*\\}\\}$`).test(value)) faults.push(`${FILE}: the checking step's env ${variable} is ${JSON.stringify(value)}, where it reads \${{ ${field} }}`);
           }
         }
         const checkout = steps.find((step) => /actions\/checkout/.test(step.uses ?? ''));

@@ -1,8 +1,11 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
+import type { Expression, Node } from 'typescript';
 
 const ENTRY = 'selftest.ts';
 const DIRECTORY = 'selftest';
+const ROOT_SUPPORT = 'selftest/support/root.ts';
+const IMPORT_META_PATHS = new Set(['dir', 'dirname', 'path', 'url', 'filename']);
 
 /** Sorted checkout-relative paths, with slash separators on every platform. */
 export function selftestSourcePaths(root: string): string[] {
@@ -70,13 +73,45 @@ function staticClosure(root: string): Set<string> {
   return visited;
 }
 
+function relocatedPathFaults(root: string, paths: readonly string[]): string[] {
+  // Digest-only callers of selftestSourcePaths do not need the parser.
+  const ts: typeof import('typescript') = require('typescript');
+  const faults: string[] = [];
+  for (const path of paths) {
+    const source = ts.createSourceFile(path, readFileSync(join(root, path), 'utf8'), ts.ScriptTarget.Latest, true);
+    function visit(node: Node): void {
+      let spelling: string | undefined;
+      if (ts.isPropertyAccessExpression(node) && IMPORT_META_PATHS.has(node.name.text)) {
+        let receiver: Expression = node.expression;
+        while (ts.isParenthesizedExpression(receiver)) receiver = receiver.expression;
+        if (ts.isMetaProperty(receiver) && receiver.keywordToken === ts.SyntaxKind.ImportKeyword && receiver.name.text === 'meta') {
+          spelling = `import.meta.${node.name.text}`;
+        }
+      } else if (ts.isIdentifier(node) && (node.text === '__dirname' || node.text === '__filename')) {
+        const parent = node.parent;
+        const named = 'name' in parent && parent.name === node && !ts.isShorthandPropertyAssignment(parent);
+        const renamed = 'propertyName' in parent && parent.propertyName === node;
+        if (!named && !renamed) spelling = node.text;
+      }
+      if (spelling !== undefined) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        faults.push(`SELFTEST_MODULE_PATH: ${path}:${line + 1} uses ${spelling}; use ROOT from ${ROOT_SUPPORT}`);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  return faults;
+}
+
 /**
  * Check the root's checkout-local runtime static imports and re-exports, and
  * match each direct selftest/suites/<only-name>.ts to its --only name. Pass the
  * completed tally.registered roster from the runner's actual tally.of calls.
  * The import graph checks that the file is loaded. The roster checks that its
  * expected name is registered. Inline suites and root siblings use their
- * existing names without any filename requirement.
+ * existing names without any filename requirement. Files under selftest/suites/
+ * and selftest/support/ use ROOT for checkout paths, with an exception for its definition.
  * A filesystem, resolution or scan error throws and must fail the check.
  */
 export function selftestPopulationFaults(root: string, registered: readonly string[]): string[] {
@@ -99,5 +134,8 @@ export function selftestPopulationFaults(root: string, registered: readonly stri
       faults.push(`SELFTEST_SUITE_REGISTRATION: ${path} requires exactly one --only ${name} registration, found ${count}`);
     }
   }
+  const extracted = paths.filter((path) =>
+    (path.startsWith('selftest/suites/') || path.startsWith('selftest/support/')) && path !== ROOT_SUPPORT);
+  if (extracted.length > 0) faults.push(...relocatedPathFaults(checkout, extracted));
   return faults;
 }

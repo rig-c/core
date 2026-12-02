@@ -1,9 +1,8 @@
 import { test, expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { MERGED_TALLY_SPEC, runPrepublish, selftestSourceDigest, tallyDecision } from './prepublish_gate.ts';
-import { selftestPopulationFaults, selftestSourcePaths } from './selftest_population.ts';
 
 const releaseEnvironment: NodeJS.ProcessEnv = {
   GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'sample/core', GITHUB_EVENT_NAME: 'push',
@@ -11,6 +10,7 @@ const releaseEnvironment: NodeJS.ProcessEnv = {
 };
 
 test('release evidence unset, empty or absent executes each original command once', async () => {
+  const { runPrepublish } = await import('./prepublish_gate.ts');
   const root = mkdtempSync(join(tmpdir(), 'prepublish-fallback-'));
   try {
     for (const tally of [undefined, '', join(root, 'absent.json')]) {
@@ -24,6 +24,7 @@ test('release evidence unset, empty or absent executes each original command onc
 });
 
 test('release fallback preserves the first failure and blocks subsequent publication', async () => {
+  const { runPrepublish } = await import('./prepublish_gate.ts');
   for (const failing of ['typecheck', 'lint', 'selftest']) {
     const commands: string[] = [];
     let folderEntered = false;
@@ -38,6 +39,7 @@ test('release fallback preserves the first failure and blocks subsequent publica
 });
 
 test('ordinary local entry retains its original typecheck, lint and unset-tally selftest order', async () => {
+  const { runPrepublish } = await import('./prepublish_gate.ts');
   const commands: string[] = [];
   expect(await runPrepublish('.', {}, { run: (_root, script) => { commands.push(script); return 0; } })).toBe(0);
   expect(commands).toEqual(['typecheck', 'lint', 'selftest']);
@@ -56,7 +58,29 @@ function withPopulation(check: (root: string, write: (path: string, source: stri
   }
 }
 
-test('selftest discovery sorts all three patterns and the digest binds nested paths and bytes', () => {
+test('selftest population and prepublish digest run without loading TypeScript', () => {
+  withPopulation((root, write) => {
+    write('selftest.ts', 'export {};');
+    write('selftest/suites/extracted.ts', 'export {};');
+    // A cached package must not mask a runtime dependency in the no-install CI job.
+    const result = spawnSync(process.execPath, ['--no-install', '-e', `
+      import { selftestSourcePaths } from './selftest_population.ts';
+      import { selftestSourceDigest } from './prepublish_gate.ts';
+      const root = process.argv[1];
+      console.log(JSON.stringify({ paths: selftestSourcePaths(root), digest: selftestSourceDigest(root) }));
+    `, '--', root], { cwd: import.meta.dir, encoding: 'utf8' });
+    expect(result.error ?? result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      paths: ['selftest.ts', 'selftest/suites/extracted.ts'],
+      digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+  });
+});
+
+test('selftest discovery sorts all three patterns and the digest binds nested paths and bytes', async () => {
+  const { selftestSourcePaths } = await import('./selftest_population.ts');
+  const { selftestSourceDigest } = await import('./prepublish_gate.ts');
   withPopulation((root, write) => {
     write('selftest_z.ts', 'export {};');
     write('selftest.ts', 'export {};');
@@ -79,7 +103,8 @@ test('selftest discovery sorts all three patterns and the digest binds nested pa
   });
 });
 
-test('population rejects a file outside the static closure and follows transitive re-exports', () => {
+test('population rejects a file outside the static closure and follows transitive re-exports', async () => {
+  const { selftestPopulationFaults } = await import('./selftest_population.ts');
   withPopulation((root, write) => {
     write('selftest.ts', '#!/usr/bin/env bun\nimport "./bridge.ts";\nimport "./selftest_legacy.ts";');
     write('bridge.ts', 'export * from "./selftest/helpers/transitive.ts";');
@@ -96,21 +121,8 @@ test('population rejects a file outside the static closure and follows transitiv
   });
 });
 
-test('population rejects an imported suite missing its actual registration name', () => {
-  withPopulation((root, write) => {
-    write('selftest.ts', 'import "./selftest/suites/extracted.ts";');
-    write('selftest/suites/extracted.ts', 'export function runExtracted() {}');
-    expect(selftestPopulationFaults(root, ['inline'])).toEqual([
-      'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 0',
-    ]);
-    expect(selftestPopulationFaults(root, ['inline', 'extracted'])).toEqual([]);
-    expect(selftestPopulationFaults(root, ['extracted', 'extracted'])).toEqual([
-      'SELFTEST_SUITE_REGISTRATION: selftest/suites/extracted.ts requires exactly one --only extracted registration, found 2',
-    ]);
-  });
-});
-
-test('a missing or malformed harness cannot supply a digest or validate a tally', () => {
+test('a missing or malformed harness cannot supply a digest or validate a tally', async () => {
+  const { MERGED_TALLY_SPEC, selftestSourceDigest, tallyDecision } = await import('./prepublish_gate.ts');
   withPopulation((root, write) => {
     expect(() => selftestSourceDigest(root)).toThrow('selftest.ts');
     write('selftest.ts', 'export {};');

@@ -33,11 +33,11 @@ import {
 } from '../../scripts/prepublish_gate.ts';
 import { selftestPopulationFaults } from '../../scripts/selftest_population.ts';
 
-type CorpusCaseVerdict = import('./selftest/suites/core.ts').CorpusCaseVerdict;
-type MergedTally = import('./scripts/prepublish_gate.ts').MergedTally;
-type TallyDecision = import('./scripts/prepublish_gate.ts').TallyDecision;
-type TallyHarnessSources = import('./selftest/support/harness-sources.ts').TallyHarnessSources;
-type TallyTree = import('./scripts/prepublish_gate.ts').TallyTree;
+type CorpusCaseVerdict = import('./core.ts').CorpusCaseVerdict;
+type MergedTally = import('../../scripts/prepublish_gate.ts').MergedTally;
+type TallyDecision = import('../../scripts/prepublish_gate.ts').TallyDecision;
+type TallyHarnessSources = import('../support/harness-sources.ts').TallyHarnessSources;
+type TallyTree = import('../../scripts/prepublish_gate.ts').TallyTree;
 
 // The runner supplies the original constructors, functions and state for these controls.
 export interface RunTallyReferences {}

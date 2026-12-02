@@ -137977,6 +137977,47 @@ function runRunTallySuite(live: RunTally): number {
     'extracted suites and support modules resolve checkout paths through the shared ROOT',
   );
 
+  checkPopulation(
+    'TY52_EXTRACTED_SELFTESTS_CANNOT_IMPORT_THE_RUNNER',
+    (write, expectFaults) => {
+      const suite = 'selftest/suites/runner-import.ts';
+      const suiteNested = 'selftest/suites/nested';
+      const support = 'selftest/support/nested';
+      const suiteRunner = '../../selftest.ts';
+      const nestedRunner = '../../../selftest.ts';
+      const quotedRunner = JSON.stringify(nestedRunner);
+      const suiteClean = [
+        'import "../support/nested/typed.ts";',
+        '// import "../../selftest.ts";',
+        '/* export type * from "../../selftest.ts"; */',
+        'void "require(\'../../selftest.ts\')";',
+        'void \x60import("../../selftest.ts")\x60;',
+        'void /import\\("\\.\\.\\/\\.\\.\\/selftest.ts"\\)/;',
+      ].join('\n');
+      const fixtures = [
+        { path: suite, clean: suiteClean, plant: 'import { runner } from "../../selftest.ts";', specifier: suiteRunner },
+        { path: suiteNested + '/dynamic.js', clean: 'export {};', plant: 'void import(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: suiteNested + '/reexport.mjs', clean: 'export {};', plant: 'export { runner } from ' + quotedRunner + ';', specifier: nestedRunner },
+        { path: suiteNested + '/view.jsx', clean: 'void <p>import("../../../selftest.ts")</p>;', plant: 'void import(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/bridge.cjs', clean: 'void 0;', plant: 'require(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/equals.cts', clean: 'export {};', plant: 'import type R = require(' + quotedRunner + ');', specifier: nestedRunner },
+        { path: support + '/reexport.mts', clean: 'export {};', plant: 'export type { T } from ' + quotedRunner + ';', specifier: nestedRunner },
+        { path: support + '/typed.ts', clean: 'export {};', plant: 'import { type T } from "../../../selftest";', specifier: '../../../selftest' },
+        { path: support + '/view.tsx', clean: 'const count: number = 1; void <p>{count}</p>;', plant: 'import type { T } from ' + quotedRunner + ';', specifier: nestedRunner },
+      ];
+      write('selftest.ts', 'import "./' + suite + '";\nexport const runner = 1;\nexport type T = number;');
+      for (const fixture of fixtures) write(fixture.path, fixture.clean);
+      expectFaults(['runner-import'], []);
+
+      for (const fixture of fixtures) write(fixture.path, fixture.clean + '\n' + fixture.plant);
+      expectFaults(['runner-import'], fixtures.map(({ path, clean, specifier }) =>
+        'SELFTEST_RUNNER_IMPORT: ' + path + ':' + (clean.split('\n').length + 1) + ' imports ' + JSON.stringify(specifier),
+      ).sort());
+    },
+    'ordinary imports and decoys are clean, and nine suite and support plants across eight extensions are named by file and line',
+    'extracted modules may depend on support code without creating an import cycle through the runner',
+  );
+
   // --- TY22: the core suite names an absent corpus as a HOLE, and a present corpus that reaches nothing stays a FAIL --
   //
   // Issue #1004. `TY20` held that every corpus suite CARRIES the HOLE sentence,

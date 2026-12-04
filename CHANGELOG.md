@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.12.1
+
+Every file `build` writes is byte-identical to v3.12.0's.
+
+### Bug Fixes
+
+* Resolve each `render --seam`, `--pass-through` and `--angle-range` entry at the `:` where both sides are known slot or bone names, so a name containing `:` (such as a composed build's prefixed slots) can be named. An entry that resolved before resolves to the same pair with the same outputs. An entry whose `:` positions match more than one pair is refused naming each reading, and a multi-`:` entry with no known pair is refused naming the entry and the roster; these replace the former `has N ":"` refusal for those entries, and an entry with no `:` keeps `has 0 ":" — it takes <form>` without the trailing `, one ":" per pair`. A name containing `,` stays unaddressable by these comma-separated flags (#1803) (b5ef330c)
+* Remove unused symbols and duplicate imports in `src/`, so a consumer type-checking the raw `.ts` sources with `noUnusedLocals` and `noUnusedParameters` sees no findings from this package (#1805) (c12d6a5a)
+
 ## 3.12.0
 
 Every file `build` writes is byte-identical to v3.11.0's.

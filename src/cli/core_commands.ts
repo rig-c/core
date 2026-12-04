@@ -831,7 +831,7 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
     }
   }
   if (framesAt !== undefined) {
-    for (const flag of ['geometry', 'folds', 'extremes', 'extremes-only', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges']) {
+    for (const flag of ['geometry', 'folds', 'extremes', 'extremes-only', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'loop-seam', 'loop-seam-bar', 'loop-seam-cap']) {
       if (flags[flag] !== undefined) {
         throw new UsageError(
           `--frames-at takes no --${flag}: a frame selection rasterises and writes only the named PNGs while --${flag} ` +

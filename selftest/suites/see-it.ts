@@ -1206,7 +1206,7 @@ function runSeeItSuite(): number {
     // R24: --geometry (and whole-set output flags) combined with --frames-at refusal
     {
       const probes: string[] = [];
-      for (const extra of [['--geometry'], ['--sheet'], ['--folds'], ['--extremes-only'], ['--parallax', 'none']] as const) {
+      for (const extra of [['--geometry'], ['--sheet'], ['--folds'], ['--extremes-only'], ['--loop-seam'], ['--parallax', 'none']] as const) {
         const comboOut = join(framesAtWork, `refuse-combo-${extra[0].slice(2)}`);
         const res = runCli(['render', '--candidate', dirs.outDir, '--frames-at', '0,12', ...extra, '--out', comboOut]);
         if (res.status !== 2 || !res.stderr.includes('frames-at') || !res.stderr.includes(extra[0]) || existsSync(comboOut)) {
@@ -1217,7 +1217,7 @@ function runSeeItSuite(): number {
       say(
         'R24_FRAMES_AT_REFUSES_GEOMETRY_AND_WHOLE_SET_EXPORT_FLAGS_BY_NAME',
         ok,
-        probeDetail(ok, probes, 'exit 2 and nothing written when --frames-at is combined with --geometry, --sheet, --folds, --extremes-only or --parallax'),
+        probeDetail(ok, probes, 'exit 2 and nothing written when --frames-at is combined with --geometry, --sheet, --folds, --extremes-only, --loop-seam or --parallax'),
         'issue #1831 bar 4: whole-set exports are refused by name beside --frames-at rather than silently truncated or rasterising unselected frames',
       );
     }

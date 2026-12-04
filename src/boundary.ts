@@ -88,7 +88,7 @@ export function boundaryComparison(reference: string, current: string, sidecar: 
     const frames: Array<{ set: string; file: string } & DistanceReading> = [];
     for (const set of sidecar.sets) {
       const match = before.sets.find((other) => other.dir === set.dir);
-      if (!match || SCHEDULE_FIELDS.some((key) => match[key] !== set[key])) {
+      if (!match || SCHEDULE_FIELDS.some((key) => match[key] !== set[key]) || JSON.stringify(match.frames ?? null) !== JSON.stringify(set.frames ?? null)) {
         return skip(`set ${JSON.stringify(set.dir)} has a different frame schedule`);
       }
       if (!set.dir || set.dir === '..' || set.dir === '.' || set.dir.includes('/') || set.dir.includes('\\')) {

@@ -1220,6 +1220,15 @@ const FLAG_MEANINGS: Record<string, string> = {
     'draw every slot but these, comma-separated — `--slot` the other way round, on the same grid, recorded and ' +
     'refused the same way. Not with `--slot`: the two are one statement',
   max: 'longest side of a rendered frame, in pixels (default 256)',
+  'frames-at':
+    'rasterise and write only these 0-based frame indices on the --fps grid, comma-separated (e.g. `0,24`), under ' +
+    'their original `f####.png` names and times. The framing box is still fitted over every animation at 60 fps and ' +
+    "the pose schedule still steps every frame from 0 through the take's end (physics, constraints and sliders " +
+    "advance as in the full render), so each written PNG is byte-identical to the full render's frame at that index. " +
+    "contact.png is not written under a selection; frames.json keeps each set's full-take `sampled` and `duration`, " +
+    'sets `written` to the selected count, and lists `sets[].frames` (`[{ index, time }, …]`). Refused by name on an ' +
+    'empty list, non-integer, duplicate, an index out of range for any rendered set (naming the set, index and last ' +
+    'index), or alongside whole-set reading/sheet flags (--geometry, --folds, --extremes, --sheet, …)',
   show:
     `what \`inspect\` draws, comma-separated, from [${SHOW_SPELLINGS.join(', ')}] (default \`${DEFAULT_SHOW.join(',')}\`): art = the ` +
     "build's own frame; grid = lines at whole multiples of a step in world units, labelled; density = each region and mesh " +
@@ -1376,6 +1385,7 @@ const FLAG_VALUES: Record<string, string> = {
   slot: '<name[,name…]>',
   hide: '<name[,name…]>',
   max: '<px>',
+  'frames-at': '<i[,j…]>',
   show: '<view[,view…]>',
   at: '<s[,s…]>',
   zoom: '<name|folds>[:<pad>]',
@@ -1866,6 +1876,7 @@ export const COMMANDS: CommandDoc[] = [
     spineFormat: false,
     usage: [
       'rigc render --candidate <dir | skeleton.json> [--animation <name>] [--skin <name>] [--fps 12] [--max 256] [--geometry] [--folds] [--extremes | --extremes-only] [--poser core|spine] [--out render/]',
+      'rigc render … --frames-at <i[,j…]>   (write only selected f####.png frames, with the full run\'s framing and pose schedule)',
       'rigc render … --slot <name[,name…]> | --hide <name[,name…]>   (a subset of the slots, on the whole rig\'s grid)',
       'rigc render … --environment <schedule.json>   (the wind and gravity the physics answers, in time)',
       'rigc render … --preroll <n>   (n whole loops walked on a looping track first, so the loop recorded has its physics warm)',
@@ -1877,7 +1888,7 @@ export const COMMANDS: CommandDoc[] = [
       'rigc render … --viewport <x,y,w,h> | --viewport-from <frames.json>   (a box given, not fitted: two renders on one pixel grid)',
       'rigc render … --sheet [--sheet-format json-hash] [--page-edges pot|free]   (deterministic sprite sheets + JSON hash table + sheet-manifest.json per set)',
     ],
-    flags: ['candidate', 'atlas', 'animation', 'skin', 'slot', 'hide', 'fps', 'max', 'viewport', 'viewport-from', 'geometry', 'folds', 'extremes', 'extremes-only', 'parallax', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'environment', 'preroll', 'loop-seam', 'loop-seam-bar', 'loop-seam-cap', 'physics', 'boundary-from', 'poser', 'out'],
+    flags: ['candidate', 'atlas', 'animation', 'skin', 'slot', 'hide', 'fps', 'max', 'frames-at', 'viewport', 'viewport-from', 'geometry', 'folds', 'extremes', 'extremes-only', 'parallax', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'environment', 'preroll', 'loop-seam', 'loop-seam-bar', 'loop-seam-cap', 'physics', 'boundary-from', 'poser', 'out'],
     overrides: {
       'page-edges': {
         meaning:

@@ -267,13 +267,29 @@ export interface FrameSet {
   written: number;
   stride: number;
   /**
-   * The last sampled frame's time, in seconds.
+   * The last sampled frame's time, in seconds — the full take's end time, even
+   * when `render --frames-at` writes only a selection of frames.
    *
-   * ⚠️ Which indices are on disk is deliberately NOT recorded here. The
-   * directory is the only author of that fact, and a second copy of it in this
-   * file could only ever be the stale one.
+   * ⚠️ On a full or strided render, which indices are on disk is NOT recorded
+   * here (the directory is the only author of that fact, and `frames` is
+   * omitted so every full render's `frames.json` stays byte-identical). Under
+   * `render --frames-at`, `frames` below lists the selected frames under their
+   * original indices and times.
    */
   duration: number;
+  /**
+   * The selected frames written under `render --frames-at` (issue #1831), in
+   * ascending index order, each under its original `index` and `time` on the
+   * `--fps` grid.
+   *
+   * ⭐ Absent on a full render, for `skin`'s reason in `FramesSidecar`: a full
+   * render's `frames.json` stays byte-identical to what it was before this
+   * field existed. Present whenever `--frames-at` was given — even when every
+   * frame of a short take was named — while `sampled` and `duration` stay the
+   * full take's values and `written` counts `frames.length`, so a reader of the
+   * sidecar can always tell a selection from an unselected short take.
+   */
+  frames?: Array<{ index: number; time: number }>;
   /** Whole warm-up loops selected for this set by the loop-seam bar. */
   preroll?: number;
   /**

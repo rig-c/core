@@ -555,6 +555,65 @@ function readLoopSeamFlags(flags: Record<string, string>): { bar: LoopSeamBar; c
   return { bar: { channelDelta, pixelsAbove }, cap: Number(cap) };
 }
 
+/**
+ * `--frames-at <i,j,…>` read (issue #1831): 0-based integer frame indices on
+ * the `--fps` grid, sorted ascending — or refused by name before anything is
+ * read off the candidate (an empty list, an empty entry, a non-integer or a
+ * duplicate). Range against each rendered set's last index is checked once the
+ * candidate's durations are in hand (`framesAtRefusal`). `undefined` without
+ * the flag, which is the full render it always was.
+ */
+export function readFramesAtFlag(flags: Record<string, string>): number[] | undefined {
+  const given = flags['frames-at'];
+  if (given === undefined) return undefined;
+  if (given.trim() === '') {
+    throw new UsageError('--frames-at "": empty frame list — pass one or more nonnegative integer frame indices, comma-separated (e.g. --frames-at 0,24)');
+  }
+  const seen = new Set<number>();
+  for (const rawToken of given.split(',')) {
+    const token = rawToken.trim();
+    if (token === '') {
+      throw new UsageError(`--frames-at ${JSON.stringify(given)}: empty entry in frame list — pass nonnegative integer frame indices, comma-separated (e.g. --frames-at 0,24)`);
+    }
+    if (!/^-?\d+$/.test(token) || token === '-0') {
+      throw new UsageError(`--frames-at ${JSON.stringify(given)}: ${JSON.stringify(token)} is not an integer frame index — expected nonnegative integers`);
+    }
+    const value = Number(token);
+    if (!Number.isSafeInteger(value)) {
+      throw new UsageError(`--frames-at ${JSON.stringify(given)}: ${JSON.stringify(token)} is not a safe integer frame index`);
+    }
+    if (seen.has(value)) {
+      throw new UsageError(`--frames-at ${JSON.stringify(given)}: duplicate frame index ${value} — list each selected frame index once`);
+    }
+    seen.add(value);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+/**
+ * Out-of-range refusal for `--frames-at` across every set this invocation
+ * renders (issue #1831): names the set, the offending index and that set's
+ * last index, before anything is written.
+ */
+export function framesAtRefusal(
+  framesAt: readonly number[],
+  fps: number,
+  sets: ReadonlyArray<{ name: string; animation: string | null; last: number }>,
+): string | null {
+  for (const set of sets) {
+    for (const index of framesAt) {
+      if (index < 0 || index > set.last) {
+        const target = set.animation === null ? `setup-pose set ${JSON.stringify(set.name)}` : `animation ${JSON.stringify(set.animation)}`;
+        return (
+          `--frames-at: frame ${index} is out of range for ${target} at ${fps} fps ` +
+          `(last index is ${set.last}, valid indices 0..${set.last} across ${set.last + 1} sampled frame(s))`
+        );
+      }
+    }
+  }
+  return null;
+}
+
 /** The most steps a walk's step list holds: the longest array the language makes (`2^32 − 1`). */
 const WALK_STEPS_HELD = 2 ** 32 - 1;
 
@@ -749,6 +808,7 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
   // The pre-roll (issue #1684), read and refused as early, and refused beside a schedule: under a pre-roll a schedule's
   // `t` could be read on the recording's clock or on the walk's, the two give different physics, and nothing settles it.
   const preroll = readPrerollFlag(flags);
+  const framesAt = readFramesAtFlag(flags);
   const loopSearch = readLoopSeamFlags(flags);
   const wantsLoopSeam = flags['loop-seam'] !== undefined || loopSearch !== undefined;
   if (flags.physics !== undefined && flags.physics !== 'on' && flags.physics !== 'off') throw new UsageError(`--physics ${JSON.stringify(flags.physics)}: required on or off`);
@@ -764,9 +824,19 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
   const given = readGivenViewport(flags);
   const extremesOnly = flags['extremes-only'] !== undefined;
   if (extremesOnly) {
-    for (const flag of ['sheet', 'sheet-format', 'page-edges', 'geometry', 'folds', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'boundary-from', 'loop-seam']) {
+    for (const flag of ['frames-at', 'sheet', 'sheet-format', 'page-edges', 'geometry', 'folds', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'boundary-from', 'loop-seam']) {
       if (flags[flag] !== undefined) {
         throw new UsageError(`--extremes-only takes no --${flag}: it writes only extremes.json and, when readable, extremes.png. Drop --${flag}, or use --extremes for ordinary frames and additional outputs`);
+      }
+    }
+  }
+  if (framesAt !== undefined) {
+    for (const flag of ['geometry', 'folds', 'extremes', 'extremes-only', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges']) {
+      if (flags[flag] !== undefined) {
+        throw new UsageError(
+          `--frames-at takes no --${flag}: a frame selection rasterises and writes only the named PNGs while --${flag} ` +
+            `writes or reads a whole-set artifact. Drop --${flag} for the selected frames, or drop --frames-at for the full set`,
+        );
       }
     }
   }
@@ -900,7 +970,7 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
     posersAsked(flags),
   );
   if (flags.parallax !== undefined) {
-    for (const flag of ['animation', 'fps', 'slot', 'hide', 'geometry', 'folds', 'extremes', 'extremes-only', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'environment', 'preroll', 'loop-seam', 'physics', 'boundary-from', 'viewport', 'viewport-from']) {
+    for (const flag of ['animation', 'fps', 'frames-at', 'slot', 'hide', 'geometry', 'folds', 'extremes', 'extremes-only', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'environment', 'preroll', 'loop-seam', 'physics', 'boundary-from', 'viewport', 'viewport-from']) {
       if (flags[flag] !== undefined) throw new UsageError(`--parallax takes no --${flag}: it samples one named dial on its own 9-value grid; drop --${flag} or run ordinary render separately`);
     }
     if (flags.poser !== undefined && flags.poser !== 'core') throw new UsageError('--parallax requires --poser core: it reads only a rigc compiled model');
@@ -1010,6 +1080,16 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
       const refusal = prerollRefusal(preroll, fps, poser.animations.filter((a) => only === undefined || a.name === only), physicsDeclared);
       if (refusal !== null) throw new UsageError(refusal);
     }
+    if (framesAt !== undefined) {
+      const targetSets =
+        poser.animations.length === 0
+          ? [{ name: SETUP_POSE_DIR, animation: null, last: 0 }]
+          : poser.animations
+              .filter((a) => only === undefined || a.name === only)
+              .map((a) => ({ name: a.name, animation: a.name, last: Math.round(a.duration * fps) }));
+      const refusal = framesAtRefusal(framesAt, fps, targetSets);
+      if (refusal !== null) throw new UsageError(refusal);
+    }
     // `null` is a skeleton that posed no vertex at all. One that posed a vertex
     // it cannot frame — Infinity or NaN — is thrown from the framing as a
     // `GeometryError` naming the number (issue #873), and one whose every vertex
@@ -1056,6 +1136,18 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
       only === undefined
         ? sampleAll(poser, fps, sampling)
         : new Map([[only, sampleAnimation(poser, only, fps, sampling)]]);
+    if (framesAt !== undefined) {
+      const refusal = framesAtRefusal(
+        framesAt,
+        fps,
+        [...sampled.entries()].map(([name, setFrames]) => ({
+          name,
+          animation: name === SETUP_POSE_DIR && facts.animations.length === 0 ? null : name,
+          last: setFrames.length - 1,
+        })),
+      );
+      if (refusal !== null) throw new UsageError(refusal);
+    }
     const seamSamples = new Map<string, {
       text: string;
       first?: Uint8Array;
@@ -1365,10 +1457,12 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
     if (existsSync(dir)) rmSync(dir, { recursive: true });
     mkdirSync(dir, { recursive: true });
     const seamSample = seamSamples.get(name);
-    for (let i = 0; i < frames.length; i++) {
-      const file = join(dir, `f${String(i).padStart(4, '0')}.png`);
-      if (i === 0 && seamSample?.first !== undefined) writeFileSync(file, seamSample.first);
-      else renderFrame(frames[i], pages, viewport, BACKGROUND).writePng(file);
+    const indicesToWrite = framesAt ?? frames.map((_, idx) => idx);
+    for (const i of indicesToWrite) {
+      const frame = frames[i];
+      const file = join(dir, `f${String(frame.index).padStart(4, '0')}.png`);
+      if (frame.index === 0 && seamSample?.first !== undefined) writeFileSync(file, seamSample.first);
+      else renderFrame(frame, pages, viewport, BACKGROUND).writePng(file);
     }
     if (seamSample !== undefined) {
       if (seamSample.wrap !== undefined) writeFileSync(join(dir, LOOP_WRAP_FILE), seamSample.wrap);
@@ -1376,8 +1470,10 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
       writeFileSync(join(dir, LOOP_SEAM_FILE), `${seamSample.text}\n`);
     }
     // One frame has nothing to compare itself against, so it gets no sheet — it
-    // would be the same picture with a border and a "0" on it.
-    const sheet = frames.length > 1;
+    // would be the same picture with a border and a "0" on it. Under `--frames-at`
+    // the sheet is likewise omitted (issue #1831): `check` reads `contact.png`
+    // as a full `sampled`-tile grid whenever fewer stills sit on disk.
+    const sheet = framesAt === undefined && frames.length > 1;
     if (sheet) contactSheet(frames, pages, viewport, SHEET_TILE).writePng(join(dir, SHEET_FILE));
     const geometryOut = geometryTexts.get(name);
     if (geometryOut !== undefined) writeFileSync(join(dir, GEOMETRY_FILE), geometryOut);
@@ -1409,20 +1505,26 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
     }
     const duration = frames[frames.length - 1].time;
     const physics = physicsDeclared.length === 0 ? undefined : physicsSteppedOf(frames, fps);
+    const selectedFrames =
+      framesAt === undefined
+        ? undefined
+        : framesAt.map((i) => ({ index: frames[i].index, time: frames[i].time }));
     sets.push({
       dir: dirName,
       animation: name === SETUP_POSE_DIR && facts.animations.length === 0 ? null : name,
       fps,
       sampled: frames.length,
-      written: frames.length,
+      written: selectedFrames === undefined ? frames.length : selectedFrames.length,
       stride: 1,
       duration,
+      ...(selectedFrames === undefined ? {} : { frames: selectedFrames }),
       ...(seamSample?.selectedPreroll === undefined ? {} : { preroll: seamSample.selectedPreroll }),
       ...(physics === undefined ? {} : { physics: { stepped: physics.stepped.length, fps } }),
       ...(overlapReading === undefined ? {} : { overlaps: overlapsRecord(overlapReading.file, overlapReading.plates.size) }),
       ...(sheetPack === undefined ? {} : { sheet: sheetSidecarRecord(sheetPack) }),
     });
     const how = frames.length === 1 ? 'a single pose' : `${duration.toFixed(3)}s`;
+    const countSaid = selectedFrames === undefined ? `${frames.length} frame(s)` : `${selectedFrames.length} of ${frames.length} frame(s)`;
     const folding = foldReading?.meshes.filter((m) => m.worst !== null).length ?? 0;
     const foldNote = foldReading === undefined ? '' : ` + ${FOLDS_FILE} (${folding} of ${foldReading.meshes.length} mesh(es) fold)`;
     const passing = passReading?.pairs.filter((p) => p.frames.length > 0).length ?? 0;
@@ -1438,7 +1540,7 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
         ? ''
         : ` + ${sheetPack.pages.map((p) => `${p.image} + ${p.table}`).join(' + ')} + ${SHEET_MANIFEST_FILE} (${sheetPack.pages.length} page(s), ${sheetPack.pageEdges})`;
     const extras = `${sheet ? ` + ${SHEET_FILE}` : ''}${sheetNote}${geometryOut === undefined ? '' : ` + ${GEOMETRY_FILE}`}${foldNote}${passNote}${seamNote}${overlapNote}`;
-    console.log(`  ..    ${name.padEnd(16)} ${frames.length} frame(s), ${how}${extras} -> ${dir}`);
+    console.log(`  ..    ${name.padEnd(16)} ${countSaid}, ${how}${extras} -> ${dir}`);
     if (physics !== undefined) console.log(`  ..    ${physicsLine(physics.stepped, physicsDeclared, fps, frames.length, physicsMode)}`);
     for (const mesh of foldReading?.meshes ?? []) {
       const key = `${mesh.slot}\u0000${mesh.attachment}`;

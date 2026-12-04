@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.13.0
+
+Every file `build` writes is byte-identical to v3.12.0's.
+
+Nothing changes for existing callers: without `--frames-at`, `render` writes the same outputs as v3.12.0 apart from `render-run.json`'s package version and timestamps.
+
+### Features
+
+* Add `render --frames-at <i,j,…>`, which rasterises and writes only the selected 0-based frame indices on the `--fps` grid under their original `f####.png` names. The framing box is still fitted over every frame and the pose schedule still steps every frame (physics, constraints and sliders advance as in the full render), so each written PNG is byte-identical to the full render's frame at that index. Under a selection `contact.png` is not written, and each set in `frames.json` keeps the full take's `sampled` and `duration`, sets `written` to the selected count, and adds `frames` (`[{ index, time }, …]`, ascending, original indices and times); a full render's `frames.json` has no `frames` key. Refused by name with exit 2 and nothing written: an empty list or entry, a non-integer, a duplicate, an index past any rendered set's last index (naming the set, the index and that last index), and the whole-set outputs `--geometry`, `--folds`, `--extremes`, `--extremes-only`, `--pass-through`, `--seam`, `--seam-cells`, `--overlaps`, `--angle-range`, `--sheet`, `--sheet-format`, `--page-edges`, `--parallax`, `--loop-seam`, `--loop-seam-bar` and `--loop-seam-cap`. `check` reads a selection directory by original frame index (#1831) (66a645e2)
+
+### Bug Fixes
+
+* Resolve each `render --seam`, `--pass-through` and `--angle-range` entry at the `:` where both sides are known slot or bone names, so a name containing `:` (such as a composed build's prefixed slots) can be named. An entry that resolved before resolves to the same pair with the same outputs. An entry whose `:` positions match more than one pair is refused naming each reading, and a multi-`:` entry with no known pair is refused naming the entry and the roster; these replace the former `has N ":"` refusal for those entries, and an entry with no `:` keeps `has 0 ":" — it takes <form>` without the trailing `, one ":" per pair`. A name containing `,` stays unaddressable by these comma-separated flags (#1803) (b5ef330c)
+* Remove unused symbols and duplicate imports in `src/`, so a consumer type-checking the raw `.ts` sources with `noUnusedLocals` and `noUnusedParameters` sees no findings from this package (#1805) (c12d6a5a)
+
 ## 3.12.0
 
 Every file `build` writes is byte-identical to v3.11.0's.

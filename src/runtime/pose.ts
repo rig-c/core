@@ -692,6 +692,7 @@ export class RuntimePose {
 
   /** The per-pass values start at setup, before any slider writes. */
   private physicsValues(anim: RuntimeAnimation | null, t: number, resets: boolean): void {
+    if (!this.hasPhysics) return;
     const cs = this.model.constraints;
     for (let k = 0; k < cs.length; k++) {
       const c = cs[k];

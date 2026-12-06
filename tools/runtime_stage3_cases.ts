@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readModel, underNoSkin, underSkin } from '../src/core/index.ts';
 import { openTrack } from '../src/core/track.ts';
-import { physicsClockStep, type RawPose } from '../src/core/raw.ts';
+import { physicsClockStep, poseRawSetup, type RawPose } from '../src/core/raw.ts';
 import { compileRuntime, RuntimeInputError, RuntimePose, RuntimeRefusal, type RuntimePlant } from '../src/runtime/index.ts';
 import { runtimeOfTexts, sliderPhysicsPair, sliderPhysicsShape, SLIDER_PHYSICS_PROBES } from './core_gate.ts';
 import { allocationPerFrame, probeModel, stepAgainstTrack } from './runtime_poser_cases.ts';
@@ -1127,6 +1127,67 @@ export function localTransformProbe(localSource: boolean, localTarget: boolean, 
   });
 }
 
+function zeroTransformMixCases(say: Say): void {
+  const channels = [
+    ['mixRotate', 'rotate'], ['mixX', 'x'], ['mixY', 'y'],
+    ['mixScaleX', 'scaleX'], ['mixScaleY', 'scaleY'], ['mixShearY', 'shearY'],
+  ] as const;
+  const fixture = {
+    bones: [
+      { name: 'root', rotation: 13 },
+      { name: 'driver', parent: 'root', x: 17, y: -9, rotation: 43, scaleX: 1.5, scaleY: 0.75, shearY: 11 },
+      { name: 'target', parent: 'root', x: -4, y: 7, rotation: -23, scaleX: 0.75, scaleY: 1.25, shearY: -3 },
+    ],
+    slots: [{ name: 's', bone: 'target', setup: 'p' }],
+    attachments: { s: { p: { kind: 'region', width: 13, height: 9, atlas: { width: 13, height: 9, offsetX: 0, offsetY: 0, originalWidth: 13, originalHeight: 9 } } } },
+  };
+  const properties = Object.fromEntries(channels.map(([, property]) => [property, { to: { [property]: {} } }]));
+  const mixes = (value: number, only?: typeof channels[number][0]): Record<string, number> =>
+    Object.fromEntries(channels.map(([name]) => [name, only === undefined || only === name ? value : 0]));
+  const targetCells = (raw: RawPose): number[] => {
+    const b = raw.bones.find(({ name }) => name === 'target')!;
+    return [b.a, b.b, b.c, b.d, b.worldX, b.worldY];
+  };
+  const neutral = targetCells(poseRawSetup(underNoSkin(readModel(probeModel(fixture)))));
+  const dt = 0.125;
+  const deltas = Array<number>(7).fill(dt);
+  type MixKey = { time: number } & Record<string, number>;
+  const check = (label: string, setup: Record<string, number>, keys: MixKey[], activeAt: (t: number) => boolean): string[] => {
+    const text = probeModel({ ...fixture,
+      constraints: [{ kind: 'transform', name: 'mix', source: 'driver', bones: ['target'], localSource: true, localTarget: true, properties, ...setup }],
+      animations: [{ name: 'a', duration: 1,
+        bones: [{ name: 'driver', timelines: [{ name: 'rotate', keys: key(0, 10) }] }],
+        constraints: { ik: [], path: [], physics: [], slider: [], transform: keys.length === 0 ? [] : [{ name: 'mix', keys }] },
+      }],
+    });
+    const live = stepAgainstTrack(text, 'a', deltas);
+    if (live.first !== null) return [`${label}: ${live.first}`];
+    if (live.poses !== deltas.length + 1 || live.values === 0) return [`${label}: only ${live.poses} poses and ${live.values} values compared`];
+
+    // The oracle must show the active samples moving the target, and the zero
+    // samples returning it to the constraint-free pose.
+    const track = openTrack(underNoSkin(readModel(text)), 'a', { loop: true, reset: 'animation' });
+    const problems: string[] = [];
+    const frames = [track.first, ...deltas.map(delta => track.step(delta))];
+    for (const [index, raw] of frames.entries()) {
+      const time = index * dt;
+      if (raw.animationTime !== time) problems.push(`${label}: oracle sampled ${raw.animationTime}, expected ${time}`);
+      const moved = targetCells(raw).some((value, i) => !Object.is(value, neutral[i]));
+      if (moved !== activeAt(time)) problems.push(`${label} at ${time}: oracle target ${moved ? 'moved' : 'held setup'}`);
+    }
+    return problems;
+  };
+
+  const pulse = [0, 0.25, 0.5, 0.75, 1].map(time => ({ time, ...mixes(time === 0.5 ? 0.375 : 0) }));
+  say('RP57_TRANSFORM_MIX_ZERO_ACTIVE_ZERO_ON_ONE_TRACK_MATCHES_ORACLE',
+    check('keyed mix', mixes(0), pulse, t => t > 0.25 && t < 0.75),
+    `${deltas.length + 1} live poses match the oracle, including interpolated samples and zero mixes on either side`);
+
+  const single = channels.flatMap(([name]) => [0.375, -0.375].flatMap(value => check(`${name}=${value}`, mixes(value, name), [], () => true)));
+  say('RP58_EACH_SINGLE_NONZERO_TRANSFORM_MIX_MATCHES_ORACLE', single,
+    `${channels.length} channels, positive and negative in isolation, ${deltas.length + 1} live poses per fixture match the oracle`);
+}
+
 export function runtimeStage6Cases(say: Say): void {
   const groups: Array<[string, boolean, boolean]> = [['local-source', true, false], ['local-target', false, true], ['local-both', true, true]];
   const props = ['rotate', 'x', 'y', 'scaleX', 'scaleY', 'shearY'];
@@ -1177,6 +1238,7 @@ export function runtimeStage6Cases(say: Say): void {
     } finally { rmSync(work, { recursive: true, force: true }); }
     say('RP42_LOCAL_TRANSFORMS_STEADY_STATE_ZERO_ALLOCATION', problems, details.join('; '));
   }
+  zeroTransformMixCases(say);
   runtimeStage7Cases(say);
 }
 

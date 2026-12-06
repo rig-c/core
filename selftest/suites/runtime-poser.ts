@@ -336,7 +336,7 @@ function browserPoseShapeProbes(): string[] {
     // Match the browser bundle's assignment-based class field initialization.
     const config = join(work, 'tsconfig.json');
     writeFileSync(config, JSON.stringify({ compilerOptions: { target: 'ESNext', useDefineForClassFields: false } }));
-    const child = spawnSync(process.execPath, ['--tsconfig-override', config, import.meta.path, '--rp64-own-shape'], { encoding: 'utf8' });
+    const child = spawnSync(process.execPath, ['--tsconfig-override', config, join(ROOT, 'selftest', 'suites', 'runtime-poser.ts'), '--rp64-own-shape'], { encoding: 'utf8' });
     if (child.status === 0) return [];
     const detail = child.stderr?.trim();
     return detail ? detail.split('\n') : [child.error?.message ?? `shape probe exited ${child.signal ?? child.status}`];

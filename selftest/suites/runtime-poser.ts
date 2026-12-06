@@ -170,7 +170,7 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
       }
     }
   }
-  say('RP59_DEFORM_RESET_PRESERVES_BYTES_ACROSS_WALK_AND_LINKED_SWITCHES', transitions,
+  say('RP60_DEFORM_RESET_PRESERVES_BYTES_ACROSS_WALK_AND_LINKED_SWITCHES', transitions,
     `issue #1835: ${sequence.length} frames with walk → deform → walk → deform, attachment switches in both directions and an inheriting linked mesh; full deform buffer against expected bytes and both live vertex rows against the raw oracle at every frame`);
 
   const borrowed = new RuntimePose(model);
@@ -191,7 +191,7 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
   if (!sameFloatBytes(alias, zero)) aliasProbes.push('walk after setup and animation selection did not clear the original alias without borrowing again');
   if (borrowed.deform !== raw) aliasProbes.push('deform buffer identity changed');
   if (!(Object.getOwnPropertyDescriptor(borrowed, 'deform') === undefined)) aliasProbes.push('deform is an own property');
-  say('RP60_WALK_CLEARS_BYTES_WRITTEN_THROUGH_A_BORROWED_DEFORM_BUFFER', aliasProbes,
+  say('RP61_WALK_CLEARS_BYTES_WRITTEN_THROUGH_A_BORROWED_DEFORM_BUFFER', aliasProbes,
     'issue #1835: write through a Float64Array alias between deform-free frames, including after setup and animation selection with no fresh borrow; every byte returns to +0 in the same buffer, with no own deform property');
 
   const sliderNames = ['write', 'hide', 'show'];
@@ -227,7 +227,7 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
   const after = slider.vertices.subarray(sliderSource.offset, sliderSource.offset + sliderSource.count);
   if (slider.shown[0] !== sliderModel.slots[0].setupAttachment || !sameFloatBytes(drawn, after)) sliderProbes.push('expected the setup mesh and identical vertices before and after the sliders turn off');
   if (!sameFloatBytes(slider.deform, new Float64Array(sliderModel.deformCount))) sliderProbes.push('slider deform bytes survived into the zero-mix walk frame');
-  say('RP61_WALK_CLEARS_SLIDER_DEFORM_BYTES_AFTER_ATTACHMENT_FLAGS_CLEAR', sliderProbes,
+  say('RP62_WALK_CLEARS_SLIDER_DEFORM_BYTES_AFTER_ATTACHMENT_FLAGS_CLEAR', sliderProbes,
     'issue #1835: one slider writes deform and two others switch away and back, leaving raw bytes with no active deform; next frame disables all sliders and must clear those bytes');
 
   // Borrow only the witness's buffer so it takes the old every-frame reset path.
@@ -292,7 +292,7 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
     else Object.defineProperty(prototype, 'fill', descriptor);
   }
   if (!sameFloatBytes(unexposed.deform, witnessBytes)) fillProbes.push('final raw deform bytes differ from the every-frame reset');
-  say('RP62_UNEXPOSED_POSE_SKIPS_DEFORM_FILLS_ONLY_WHEN_UNNEEDED', fillProbes,
+  say('RP63_UNEXPOSED_POSE_SKIPS_DEFORM_FILLS_ONLY_WHEN_UNNEEDED', fillProbes,
     `issue #1835: ${frames.length} frames with scoped Float64Array.fill counting and byte parity against an always-reset pose; skips before a deform key and on stable attachments, resets after a caller edit to shown`);
 }
 

@@ -44,7 +44,7 @@ import { RuntimeDrawClipper } from './clip_draw.ts';
 import type { CorePhysicsRecord } from '../core/constraints_physics.ts';
 import { freshPhysicsState, resetPhysicsState, stepRuntimePhysics, type PhysicsState } from './physics.ts';
 import { COLLAPSED_X_AXIS_SQ, RUNTIME_DEG, RUNTIME_PI } from '../core/world.ts';
-import { channelValue, keyAt, deformFraction, CURVE_LINEAR, CURVE_STEPPED } from './curves.ts';
+import { channelValue, keyAt, deformFraction, CURVE_LINEAR, CURVE_STEPPED, POLYLINE } from './curves.ts';
 import {
   DRAW_MESH,
   DRAW_NONE,
@@ -413,10 +413,17 @@ export class RuntimePose {
           L[at] = multiply[c] === 1 ? S[at] * value : S[at] + value;
         }
       } else {
-        // Bézier channels have their own polyline times and search.
+        // Each channel uses its own polyline times and the search from channelValue.
+        const p = curve.polylines;
+        const start = i * curve.channels;
         for (let c = 0; c < fields.length; c++) {
           const at = o + fields[c];
-          const value = channelValue(curve, i, c, t);
+          const polyline = (start + c) * POLYLINE;
+          let q = 2;
+          while (q < POLYLINE - 2 && p[polyline + q] < t) q += 2;
+          const x0 = p[polyline + q - 2];
+          const y0 = p[polyline + q - 1];
+          const value = y0 + ((t - x0) / (p[polyline + q] - x0)) * (p[polyline + q + 1] - y0);
           L[at] = multiply[c] === 1 ? S[at] * value : S[at] + value;
         }
       }

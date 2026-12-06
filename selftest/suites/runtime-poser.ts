@@ -405,13 +405,13 @@ function timelineTransitionModel(): CompiledDocument {
       } },
       { name: 'plain', duration: 1 },
       { name: 'linear', duration: 6, bones: [{ name: 'root', timelines: [
-        { name: 'translatex', keys: [{ time: 0, value: 0, curve: 'linear' }, { time: 6, value: 1 }] },
+        { name: 'translatex', keys: [{ time: 0, value: 0 }, { time: 6, value: 1 }] },
       ] }] },
     ],
   }));
 }
 
-function timelineTransitionCases(): { probes: string[]; detail: string } {
+function runTimelineTransitionCase(): number {
   const doc = timelineTransitionModel();
   let view = underSkin(doc, 'default');
   let pose = new RuntimePose(compileRuntime(view));
@@ -433,6 +433,7 @@ function timelineTransitionCases(): { probes: string[]; detail: string } {
       cells++;
       if (!Object.is(actual, base)) probes.push(`${label} t=${time}: ${field} runtime ${show(actual)}, base ${show(base)}`);
     };
+    same('base animation time', expected.animationTime, time);
     same('animation time', pose.time, time);
     same('track time', pose.trackTime, track);
     same('local bone count', locals.length, expected.bones.length);
@@ -494,8 +495,9 @@ function timelineTransitionCases(): { probes: string[]; detail: string } {
   check('restart after setup', 0.9375, 0);
   animation = 'plain';
   pose.setAnimation(animation);
-  pose.apply(0.5);
-  check('change to unkeyed animation', 0.5, 0);
+  // With no keys, the base walk's duration is zero.
+  pose.apply(0);
+  check('change to unkeyed animation', 0, 0);
   animation = 'linear';
   pose.setAnimation(animation);
   pose.apply(6);
@@ -503,10 +505,13 @@ function timelineTransitionCases(): { probes: string[]; detail: string } {
   // 5 / 6 and 5 * (1 / 6) differ by one ULP at setup x = +0.
   pose.apply(5);
   check('linear backward seek', 5, 0);
-  return {
-    probes,
-    detail: `${frames} ordered poses / ${cells} exact comparisons of clocks, bone locals and world transforms, and drawn badge vertices; late keys, signed scale including -0, keyed path and transform mixes, wrap, seek, setup, animation and skin changes`,
-  };
+  const detail = `${frames} ordered poses / ${cells} exact comparisons of clocks, bone locals and world transforms, and drawn badge vertices; late keys, signed scale including -0, keyed path and transform mixes, wrap, seek, setup, animation and skin changes`;
+  return reportCase(
+    'RP65_ORDERED_TIMELINE_TRANSITIONS_MATCH_BASE_ORACLE_BIT_FOR_BIT',
+    probes.length === 0,
+    probeDetail(probes.length === 0, firstFew(probes, 'differences'), detail, () => `${probes.length} differences from the base core poser`),
+    'issue #1841: the same runtime pose must agree bit for bit with a fresh base core pose through ordered timeline and state changes',
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -565,16 +570,7 @@ function runRuntimePoserSuite(): number {
   deformResetCases(say);
   say('RP64_RUNTIME_POSE_OWN_KEYS_KEEP_EXACT_ORDER_THROUGH_FIRST_APPLY', browserPoseShapeProbes(),
     'issue #1835: 55 ordered own keys immediately after construction and after the first walk apply, with the browser bundle’s class field initialization');
-  {
-    const { probes, detail } = timelineTransitionCases();
-    bad += reportCase(
-      'RP57_ORDERED_TIMELINE_TRANSITIONS_MATCH_BASE_ORACLE_BIT_FOR_BIT',
-      probes.length === 0,
-      probeDetail(probes.length === 0, firstFew(probes, 'differences'), detail, () => `${probes.length} differences from the base core poser`),
-      'issue #1841: the same runtime pose must agree bit for bit with a fresh base core pose through ordered timeline and state changes',
-    );
-  }
-  return bad;
+  return bad + runTimelineTransitionCase();
 }
 
 if (import.meta.main && process.argv[2] === '--rp64-own-shape') {

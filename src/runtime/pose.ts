@@ -1519,10 +1519,13 @@ export class RuntimePose {
    * then repose the union in bone order (`repose` in that module). No read-back for a local target.
    */
   private solveTransform(c: RuntimeTransform, k: number): void {
-    const W = this.world;
-    const w = this.w;
     const mixes = this.mixes;
     const o6 = k * 6;
+    // If all live mixes are zero, the loop only reads the source and copies to scratch.
+    if (mixes[o6 + P_ROTATE] === 0 && mixes[o6 + P_X] === 0 && mixes[o6 + P_Y] === 0 &&
+        mixes[o6 + P_SCALE_X] === 0 && mixes[o6 + P_SCALE_Y] === 0 && mixes[o6 + 5] === 0) return;
+    const W = this.world;
+    const w = this.w;
     let n = 0;
     for (let bk = 0; bk < c.bones.length; bk++) {
       const bi = c.bones[bk];

@@ -1,8 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readModel, underSkin } from '../../src/core/index.ts';
+import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
 import { physicsClockStep } from '../../src/core/raw.ts';
+import { openTrack } from '../../src/core/track.ts';
 import { compileRuntime, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
 import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
@@ -92,6 +93,209 @@ function mixedPhysicsScene(): { probes: string[]; detail: string } {
   return { probes, detail: `${frames} scene frames, two rigs, ${bytes} bytes against main; ${differentWorlds} frames with different physics and plain world transforms; setup, stepped clock, loop wrap, seeks and restore` };
 }
 
+function sameFloatBytes(actual: Float64Array, expected: Float64Array): boolean {
+  const bytes = new Uint8Array(actual.buffer, actual.byteOffset, actual.byteLength);
+  const want = new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength);
+  return bytes.length === want.length && bytes.every((value, i) => value === want[i]);
+}
+
+function deformResetCases(say: (name: string, probes: string[], detail: string) => void): void {
+  const source = {
+    kind: 'mesh', uvs: [0, 0, 1, 0, 0, 1], triangles: [0, 1, 2],
+    vertices: { weighted: false, xy: [1, 2, 11, 2, 1, 12] },
+  };
+  const other = { ...source, vertices: { weighted: false, xy: [20, 2, 30, 2, 20, 12] } };
+  const bones = [{ name: 'root' }];
+  const meshSlot = { name: 'mesh', bone: 'root', setup: 'source' };
+  const deformAt = (time: number) => [{ name: 'default', slots: [{ name: 'mesh', attachments: [{ name: 'source', deform: [{ time, vertices: [3, -1] }] }] }] }];
+  const deform = deformAt(0);
+  // The key shifts the first setup vertex from (1, 2) to (4, 1).
+  const held = new Float64Array([4, 1, 11, 2, 1, 12]);
+  const switchAt = (keys: Array<{ time: number; name: string }>) => [
+    { name: 'mesh', timelines: [{ name: 'attachment', keys }] },
+  ];
+  const doc = underNoSkin(readModel(probeModel({
+    bones,
+    slots: [meshSlot, { name: 'link', bone: 'root', setup: 'linked' }],
+    attachments: {
+      mesh: { source, other },
+      link: { linked: { kind: 'linkedmesh', skin: 'default', slot: 'mesh', source: 'source', timelines: true } },
+    },
+    animations: [
+      { name: 'walk', duration: 1, bones: [{ name: 'root', timelines: [{ name: 'translatex', keys: [{ time: 0, value: 0 }, { time: 1, value: 8 }] }] }] },
+      { name: 'bend', duration: 1, attachments: deform, slots: switchAt([{ time: 0, name: 'source' }, { time: 0.5, name: 'other' }]) },
+      { name: 'late-bend', duration: 1, attachments: deformAt(0.5) },
+      { name: 'swap', duration: 1, slots: switchAt([{ time: 0, name: 'other' }]) },
+    ],
+  })));
+  const model = compileRuntime(doc);
+  const sequence = [
+    { name: 'walk', time: 0.25, mesh: 'source', deformed: [] },
+    { name: 'bend', time: 0.25, mesh: 'source', deformed: ['source', 'linked'] },
+    { name: 'walk', time: 0.25, mesh: 'source', deformed: [] },
+    { name: 'walk', time: 0.5, mesh: 'source', deformed: [] },
+    { name: 'bend', time: 0.25, mesh: 'source', deformed: ['source', 'linked'] },
+    { name: 'bend', time: 0.75, mesh: 'other', deformed: ['linked'] },
+    { name: 'bend', time: 0.25, mesh: 'source', deformed: ['source', 'linked'] },
+  ];
+  const transitions: string[] = [];
+  if (model.deformCount !== 3 * held.length || model.animation('walk').deforms.length !== 0) transitions.push('expected three deform ranges and no walk deform timelines');
+  for (const [end, frame] of sequence.entries()) {
+    // Replay each prefix so the raw-byte read happens only after the transition under test.
+    const pose = new RuntimePose(model);
+    let current = '';
+    for (let i = 0; i <= end; i++) {
+      const { name, time } = sequence[i];
+      if (name !== current) {
+        pose.setAnimation(name);
+        current = name;
+      }
+      pose.apply(time);
+      pose.computeVertices();
+    }
+    const where = `frame ${end + 1} ${frame.name}@${frame.time}`;
+    const shown = Array.from(pose.shown, index => model.attachments[index]?.placeholder);
+    if (shown[0] !== frame.mesh || shown[1] !== 'linked') transitions.push(`${where}: shown ${shown.join(', ')}, expected ${frame.mesh}, linked`);
+    const expected = new Float64Array(model.deformCount);
+    for (const at of model.attachments) if (frame.deformed.includes(at.placeholder)) expected.set(held, at.deformOffset);
+    if (!sameFloatBytes(pose.deform, expected)) transitions.push(`${where}: raw deform bytes differ`);
+
+    const oracle = openTrack(doc, frame.name, { loop: false, reset: 'animation' }).step(frame.time);
+    if (oracle.drawn.length !== 2) transitions.push(`${where}: oracle drew ${oracle.drawn.length} rows, expected 2`);
+    for (const draw of oracle.drawn) {
+      const slot = model.slots.findIndex(s => s.name === draw.slot);
+      const at = model.attachments[pose.shown[slot]];
+      if (!at || at.name !== draw.attachment || !sameFloatBytes(pose.vertices.subarray(at.offset, at.offset + at.count), Float64Array.from(draw.vertices))) {
+        transitions.push(`${where}: ${draw.slot}/${draw.attachment} vertex bytes differ from the oracle`);
+      }
+    }
+  }
+  say('RP57_DEFORM_RESET_PRESERVES_BYTES_ACROSS_WALK_AND_LINKED_SWITCHES', transitions,
+    `issue #1835: ${sequence.length} frames with walk → deform → walk → deform, attachment switches in both directions and an inheriting linked mesh; full deform buffer against expected bytes and both live vertex rows against the raw oracle at every frame`);
+
+  const borrowed = new RuntimePose(model);
+  borrowed.setAnimation('walk');
+  borrowed.apply(0.25);
+  const raw = borrowed.deform;
+  const alias = new Float64Array(raw.buffer, raw.byteOffset, raw.length);
+  alias[0] = -0;
+  alias[1] = 19;
+  borrowed.apply(0.5);
+  const aliasProbes: string[] = [];
+  const zero = new Float64Array(model.deformCount);
+  if (!sameFloatBytes(alias, zero)) aliasProbes.push('walk did not clear caller-written -0 and 19 in the original buffer');
+  borrowed.setupPose();
+  borrowed.setAnimation('walk');
+  alias[0] = 23;
+  borrowed.apply(0.75);
+  if (!sameFloatBytes(alias, zero)) aliasProbes.push('walk after setup and animation selection did not clear the original alias without borrowing again');
+  if (borrowed.deform !== raw) aliasProbes.push('deform buffer identity changed');
+  if (!Object.prototype.propertyIsEnumerable.call(borrowed, 'deform')) aliasProbes.push('deform is no longer an own enumerable property');
+  say('RP58_WALK_CLEARS_BYTES_WRITTEN_THROUGH_A_BORROWED_DEFORM_BUFFER', aliasProbes,
+    'issue #1835: write through a Float64Array alias between deform-free frames, including after setup and animation selection with no fresh borrow; every byte returns to +0 in the same own enumerable buffer');
+
+  const sliderNames = ['write', 'hide', 'show'];
+  const sliderModel = compileRuntime(underNoSkin(readModel(probeModel({
+    bones,
+    slots: [meshSlot],
+    attachments: { mesh: { source, other } },
+    constraints: sliderNames.map(name => ({ kind: 'slider', name, animation: name, time: 0, mix: 1 })),
+    animations: [
+      { name: 'write', duration: 1, attachments: deform },
+      { name: 'hide', duration: 1, slots: switchAt([{ time: 0, name: 'other' }]) },
+      { name: 'show', duration: 1, slots: switchAt([{ time: 0, name: 'source' }]) },
+      { name: 'walk', duration: 1, constraints: { ik: [], transform: [], path: [], physics: [], slider: sliderNames.map(name => ({
+        name, timelines: [{ name: 'mix', keys: [{ time: 0, value: 1, curve: 'stepped' }, { time: 0.5, value: 0 }] }],
+      })) } },
+    ],
+  }))));
+  const slider = new RuntimePose(sliderModel);
+  slider.setAnimation('walk');
+  slider.apply(0.25);
+  slider.computeVertices();
+  const sliderSource = sliderModel.attachments[sliderModel.slots[0].setupAttachment];
+  const drawn = slider.vertices.slice(sliderSource.offset, sliderSource.offset + sliderSource.count);
+  // Inspect a parallel pose so borrowing the buffer cannot affect the tested reset.
+  const witness = new RuntimePose(sliderModel);
+  witness.setAnimation('walk');
+  witness.apply(0.25);
+  const written = witness.deform.subarray(sliderSource.deformOffset, sliderSource.deformOffset + held.length);
+  const sliderProbes: string[] = [];
+  if (slider.shown[0] !== sliderModel.slots[0].setupAttachment || !sameFloatBytes(written, held)) sliderProbes.push('sliders did not leave deform bytes on the re-selected source mesh');
+  slider.apply(0.75);
+  slider.computeVertices();
+  const after = slider.vertices.subarray(sliderSource.offset, sliderSource.offset + sliderSource.count);
+  if (slider.shown[0] !== sliderModel.slots[0].setupAttachment || !sameFloatBytes(drawn, after)) sliderProbes.push('expected the setup mesh and identical vertices before and after the sliders turn off');
+  if (!sameFloatBytes(slider.deform, new Float64Array(sliderModel.deformCount))) sliderProbes.push('slider deform bytes survived into the zero-mix walk frame');
+  say('RP59_WALK_CLEARS_SLIDER_DEFORM_BYTES_AFTER_ATTACHMENT_FLAGS_CLEAR', sliderProbes,
+    'issue #1835: one slider writes deform and two others switch away and back, leaving raw bytes with no active deform; next frame disables all sliders and must clear those bytes');
+
+  // Borrow only the witness's buffer so it takes the old every-frame reset path.
+  const unexposed = new RuntimePose(model);
+  const alwaysReset = new RuntimePose(model);
+  const witnessBytes = alwaysReset.deform;
+  for (const pose of [unexposed, alwaysReset]) {
+    pose.setAnimation('walk');
+    pose.apply(0);
+    pose.computeVertices();
+  }
+  const frames = [
+    { name: 'walk', time: 0.25, fills: 0 },
+    { name: 'late-bend', time: 0.25, fills: 0 },
+    { name: 'late-bend', time: 0.75, fills: 1 },
+    { name: 'walk', time: 0.25, fills: 1 },
+    { name: 'walk', time: 0.5, fills: 0 },
+    { name: 'swap', time: 0.25, fills: 1 },
+    { name: 'swap', time: 0.5, fills: 0 },
+    { name: 'walk', time: 0.5, fills: 1 },
+    { name: 'walk', time: 0.75, fills: 0 },
+    { name: 'walk', time: 0.75, fills: 1, shown: -1 },
+  ];
+  const fillProbes: string[] = [];
+  const prototype = Float64Array.prototype;
+  const fill = prototype.fill;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'fill');
+  let fills = 0;
+  Object.defineProperty(prototype, 'fill', {
+    configurable: true,
+    value(this: Float64Array, value: number, start?: number, end?: number): Float64Array {
+      if (this.length === model.deformCount) fills++;
+      return fill.call(this, value, start, end);
+    },
+  });
+  try {
+    let current = 'walk';
+    for (const frame of frames) {
+      if (frame.name !== current) {
+        unexposed.setAnimation(frame.name);
+        alwaysReset.setAnimation(frame.name);
+        current = frame.name;
+      }
+      if (frame.shown !== undefined) {
+        unexposed.shown[0] = frame.shown;
+        alwaysReset.shown[0] = frame.shown;
+      }
+      alwaysReset.apply(frame.time);
+      alwaysReset.computeVertices();
+      fills = 0;
+      unexposed.apply(frame.time);
+      unexposed.computeVertices();
+      const where = `${frame.name}@${frame.time}`;
+      if (fills !== frame.fills) fillProbes.push(`${where}: ${fills} deform fills, expected ${frame.fills}`);
+      if (unexposed.shown.some((at, slot) => at !== alwaysReset.shown[slot]) ||
+          !sameFloatBytes(unexposed.world, alwaysReset.world) || !sameFloatBytes(unexposed.vertices, alwaysReset.vertices)) {
+        fillProbes.push(`${where}: attachments, world or vertex bytes differ from the every-frame reset`);
+      }
+    }
+  } finally {
+    if (descriptor === undefined) Reflect.deleteProperty(prototype, 'fill');
+    else Object.defineProperty(prototype, 'fill', descriptor);
+  }
+  if (!sameFloatBytes(unexposed.deform, witnessBytes)) fillProbes.push('final raw deform bytes differ from the every-frame reset');
+  say('RP60_UNEXPOSED_POSE_SKIPS_DEFORM_FILLS_ONLY_WHEN_UNNEEDED', fillProbes,
+    `issue #1835: ${frames.length} frames with scoped Float64Array.fill counting and byte parity against an always-reset pose; skips before a deform key and on stable attachments, resets after a caller edit to shown`);
+}
+
 // ---------------------------------------------------------------------------
 // the runtime poser (issue #1591)
 // ---------------------------------------------------------------------------
@@ -145,6 +349,7 @@ function runRuntimePoserSuite(): number {
       `${files.length} file(s) under src/runtime/ and the src/ modules they reach by value: no import of the runtime package, as a value or a type, no child process, network, file system or clock, nothing outside src/; ${plants.length} plants each raise a problem; no file under src/core/ imports src/runtime/, and one planted there is seen`,
     );
   }
+  deformResetCases(say);
   return bad;
 }
 

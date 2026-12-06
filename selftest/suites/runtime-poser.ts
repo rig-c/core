@@ -1,6 +1,10 @@
+import { Buffer } from 'node:buffer';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
+import { readModel, underSkin } from '../../src/core/index.ts';
+import { physicsClockStep } from '../../src/core/raw.ts';
+import { compileRuntime, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
+import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
 import { runtimeStage2Cases } from '../../tools/runtime_stage2_cases.ts';
 import { runtimeStage3Cases } from '../../tools/runtime_stage3_cases.ts';
@@ -10,6 +14,83 @@ import { harnessTemp } from '../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
 import { seededRandom } from '../support/seeded-draws.ts';
+
+function mixedPhysicsScene(): { probes: string[]; detail: string } {
+  const scene = [true, false].map((physics) => {
+    const ik = { kind: 'ik', name: 'aim', bones: ['arm'], target: 'root', mix: 0.25 };
+    const spring = { kind: 'physics', name: 'j', bone: 'spring', x: 1, y: 1, rotate: 0.7, fps: 120, wind: 0.4, gravity: 1.1, mix: 0 };
+    const atlas = { width: 10, height: 10, offsetX: 0, offsetY: 0, originalWidth: 10, originalHeight: 10 };
+    const text = probeModel({
+      bones: [{ name: 'root', rotation: 13 }, { name: 'arm', parent: 'root', x: -5 }, { name: 'spring', parent: 'root', x: 7, y: 3, length: 20 }],
+      slots: [{ name: 's', bone: 'spring', setup: 'p' }],
+      attachments: { s: { p: { kind: 'region', width: 10, height: 10, atlas } } },
+      constraints: physics ? [ik, spring] : [ik],
+      events: [{ name: 'cue' }],
+      animations: [{
+        name: 'a', duration: 1,
+        bones: [{ name: 'root', timelines: [{ name: 'rotate', keys: [{ time: 0, value: 0 }, { time: 1, value: 70 }] }] }],
+        // The plain rig can still carry global physics keys with no targets.
+        constraints: { ik: [], transform: [], path: [], slider: [], physics: [{ name: physics ? 'j' : '*', timelines: [
+          { name: 'mix', keys: [{ time: 0, value: 0, curve: 'stepped' }, { time: 0.25, value: 1 }] },
+          { name: 'reset', keys: [{ time: 0.5 }, { time: 0.875 }] },
+        ] }] },
+        events: [{ time: 0.25, name: 'cue' }, { time: 0.625, name: 'cue' }],
+      }],
+    });
+    const model = compileRuntime(underSkin(readModel(text), 'default'));
+    const pose = new RuntimePose(model, { clock: physicsClockStep });
+    const baseline = new RuntimePose(model, { clock: physicsClockStep });
+    // The unguarded physicsValues from main at 9c0fdc6e. Run it on a separate
+    // pose so the reference uses local floating-point results and never the guard under test.
+    baseline['physicsValues'] = function (this: RuntimePose, anim: RuntimeAnimation | null, t: number, resets: boolean): void {
+      const cs = this.model.constraints;
+      for (let k = 0; k < cs.length; k++) {
+        const c = cs[k];
+        if (c.kind !== 'physics') continue;
+        const r = this['physicsRecords'][k]!;
+        r.inertia = c.setup.inertia; r.strength = c.setup.strength; r.damping = c.setup.damping;
+        r.massInverse = c.setup.massInverse; r.wind = c.setup.wind; r.gravity = c.setup.gravity; r.mix = c.setup.mix;
+      }
+      if (anim !== null) this['physicsTimelines'](anim.physics, t, 1, false, true, resets);
+      if (resets) this['physicsLast'] = t;
+    };
+    return { physics, pose, baseline };
+  });
+
+  const probes: string[] = [];
+  let frames = 0, bytes = 0, differentWorlds = 0;
+  const fields = ['locals', 'world', 'light', 'dark', 'shown', 'drawOrder', 'vertices', 'deform'] as const;
+  const asBytes = (values: Float64Array | Int32Array): Buffer => Buffer.from(values.buffer, values.byteOffset, values.byteLength);
+  const clocks = (pose: RuntimePose, physics: boolean): Float64Array => new Float64Array([
+    pose.trackTime, pose.time, pose.physicsTime, ...(physics ? [pose['physicsLast']] : []),
+  ]);
+  const frame = (label: string, apply: (pose: RuntimePose) => void): void => {
+    frames++;
+    for (const { physics, pose, baseline } of scene) {
+      apply(pose); apply(baseline);
+      pose.computeVertices(); baseline.computeVertices();
+      const compare = (name: string, actual: Buffer, expected: Buffer): void => {
+        bytes += expected.length;
+        if (!actual.equals(expected)) probes.push(`${label}, ${physics ? 'physics' : 'no physics'}, ${name}: differs from main`);
+      };
+      for (const field of fields) compare(field, asBytes(pose[field]), asBytes(baseline[field]));
+      compare(physics ? 'clocks and reset cursor' : 'clocks', asBytes(clocks(pose, physics)), asBytes(clocks(baseline, physics)));
+      compare('events', Buffer.from(JSON.stringify(pose.events)), Buffer.from(JSON.stringify(baseline.events)));
+    }
+    if (!asBytes(scene[0].baseline.world).equals(asBytes(scene[1].baseline.world))) differentWorlds++;
+  };
+
+  frame('setup', (pose) => pose.setupPose('reset'));
+  for (const { pose, baseline } of scene) { pose.setAnimation('a'); baseline.setAnimation('a'); }
+  for (const [i, dt] of [0.125, 0.125, 0.125, 0.25].entries()) frame(`step ${i + 1}`, (pose) => pose.step(dt));
+  frame('backward seek with physics', (pose) => pose.apply(0.375, 'update'));
+  frame('wrap', (pose) => pose.step(0.5));
+  frame('static seek', (pose) => pose.apply(0.75));
+  frame('restore', (pose) => pose.restore('a', 2.375, 0.375));
+  for (const [i, dt] of [0.125, 0.25, 0.375].entries()) frame(`restored step ${i + 1}`, (pose) => pose.step(dt));
+  if (differentWorlds === 0) probes.push('the reference physics never moved either rig away from the other');
+  return { probes, detail: `${frames} scene frames, two rigs, ${bytes} bytes against main; ${differentWorlds} frames with different physics and plain world transforms; setup, stepped clock, loop wrap, seeks and restore` };
+}
 
 // ---------------------------------------------------------------------------
 // the runtime poser (issue #1591)
@@ -21,6 +102,8 @@ function runRuntimePoserSuite(): number {
   const say = (name: string, probes: string[], detail: string): void => {
     bad += reportCase(name, probes.length === 0, probeDetail(probes.length === 0, probes, detail), why);
   };
+  const mixed = mixedPhysicsScene();
+  say('RP59_MIXED_PHYSICS_SCENE_MATCHES_MAIN_THROUGH_STEP_AND_SEEK', mixed.probes, mixed.detail);
   const root = ROOT;
   const work = mkdtempSync(join(harnessTemp(), 'rigc-runtime-poser-'));
   try {

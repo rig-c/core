@@ -190,9 +190,9 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
   borrowed.apply(0.75);
   if (!sameFloatBytes(alias, zero)) aliasProbes.push('walk after setup and animation selection did not clear the original alias without borrowing again');
   if (borrowed.deform !== raw) aliasProbes.push('deform buffer identity changed');
-  if (!Object.prototype.propertyIsEnumerable.call(borrowed, 'deform')) aliasProbes.push('deform is no longer an own enumerable property');
+  if (!(Object.getOwnPropertyDescriptor(borrowed, 'deform') === undefined)) aliasProbes.push('deform is an own property');
   say('RP58_WALK_CLEARS_BYTES_WRITTEN_THROUGH_A_BORROWED_DEFORM_BUFFER', aliasProbes,
-    'issue #1835: write through a Float64Array alias between deform-free frames, including after setup and animation selection with no fresh borrow; every byte returns to +0 in the same own enumerable buffer');
+    'issue #1835: write through a Float64Array alias between deform-free frames, including after setup and animation selection with no fresh borrow; every byte returns to +0 in the same buffer, with no own deform property');
 
   const sliderNames = ['write', 'hide', 'show'];
   const sliderModel = compileRuntime(underNoSkin(readModel(probeModel({

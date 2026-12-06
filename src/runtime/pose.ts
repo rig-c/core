@@ -142,7 +142,7 @@ export class RuntimePose {
   /** Buffered clipping output; null when the compiled model has no clipping attachments. */
   readonly clipping: RuntimeDrawClipper | null;
   /** Held/interpolated deform values, one pair per binding when weighted. */
-  readonly deform: Float64Array;
+  declare readonly deform: Float64Array;
   private readonly deformBuffer: Float64Array;
   private deformExposed: boolean;
   private deformWritten: boolean;
@@ -199,6 +199,16 @@ export class RuntimePose {
   private readonly sliderAt: Float64Array;
   private readonly clock: ((dt: number) => number) | undefined;
 
+  static {
+    Object.defineProperty(RuntimePose.prototype, 'deform', {
+      configurable: true,
+      get(this: RuntimePose): Float64Array {
+        this.deformExposed = true;
+        return this.deformBuffer;
+      },
+    });
+  }
+
   constructor(model: RuntimeModel, options: RuntimePoseOptions = {}) {
     this.model = model;
     this.clipping = model.attachments.some(at => at.clip !== undefined) ? new RuntimeDrawClipper(model) : null;
@@ -224,19 +234,9 @@ export class RuntimePose {
     for (let s = 0; s < ns; s++) this.drawOrder[s] = s;
     this.vertices = new Float64Array(model.vertexCount);
     this.deformBuffer = new Float64Array(model.deformCount);
-    this.deform = this.deformBuffer;
     this.deformExposed = false;
     this.deformWritten = false;
     this.deformReset = false;
-    // Keep deform visible to instance enumeration and hand out the same buffer each time.
-    Object.defineProperty(this, 'deform', {
-      configurable: true,
-      enumerable: true,
-      get: () => {
-        this.deformExposed = true;
-        return this.deformBuffer;
-      },
-    });
     this.deformed = new Uint8Array(model.attachments.length);
     this.cursors = new Int32Array(Math.max(1, model.cursors)).fill(-1);
     this.ikMix = new Float64Array(nc);

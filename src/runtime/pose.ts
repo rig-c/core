@@ -142,8 +142,14 @@ export class RuntimePose {
   /** Buffered clipping output; null when the compiled model has no clipping attachments. */
   readonly clipping: RuntimeDrawClipper | null;
   /** Held/interpolated deform values, one pair per binding when weighted. */
-  readonly deform: Float64Array;
+  declare readonly deform: Float64Array;
+  private readonly deformBuffer: Float64Array;
+  private deformExposed: boolean;
+  private deformWritten: boolean;
+  private deformReset: boolean;
   private readonly deformed: Uint8Array;
+  private readonly previousShown: Int32Array;
+  private hasAttachmentTimeline: boolean;
   /** The running sum of `step`'s steps, and the animation time the last pose was posed at. */
   trackTime = 0;
   time = 0;
@@ -193,6 +199,16 @@ export class RuntimePose {
   private readonly sliderAt: Float64Array;
   private readonly clock: ((dt: number) => number) | undefined;
 
+  static {
+    Object.defineProperty(RuntimePose.prototype, 'deform', {
+      configurable: true,
+      get(this: RuntimePose): Float64Array {
+        this.deformExposed = true;
+        return this.deformBuffer;
+      },
+    });
+  }
+
   constructor(model: RuntimeModel, options: RuntimePoseOptions = {}) {
     this.model = model;
     this.clipping = model.attachments.some(at => at.clip !== undefined) ? new RuntimeDrawClipper(model) : null;
@@ -212,10 +228,15 @@ export class RuntimePose {
     this.light = new Float64Array(ns * 4);
     this.dark = new Float64Array(ns * 3);
     this.shown = new Int32Array(ns);
+    this.previousShown = new Int32Array(ns);
+    this.hasAttachmentTimeline = false;
     this.drawOrder = new Int32Array(ns);
     for (let s = 0; s < ns; s++) this.drawOrder[s] = s;
     this.vertices = new Float64Array(model.vertexCount);
-    this.deform = new Float64Array(model.deformCount);
+    this.deformBuffer = new Float64Array(model.deformCount);
+    this.deformExposed = false;
+    this.deformWritten = false;
+    this.deformReset = false;
     this.deformed = new Uint8Array(model.attachments.length);
     this.cursors = new Int32Array(Math.max(1, model.cursors)).fill(-1);
     this.ikMix = new Float64Array(nc);
@@ -244,6 +265,7 @@ export class RuntimePose {
   /** The animation this pose plays (a covered one: `model.animation` throws a `RuntimeRefusal` for a refused one), from track time 0. */
   setAnimation(name: string): void {
     this.current = this.model.animation(name);
+    this.hasAttachmentTimeline = this.current.slots.some(tl => tl.attachments !== null);
     this.physicsTime = 0;
     this.physicsLast = -1;
     this.physicsReady = false;
@@ -279,8 +301,8 @@ export class RuntimePose {
     this.physicsValues(null, 0, false);
     this.locals.set(this.model.setup);
     this.hierarchy();
-    this.slotValues(null, 0);
-    this.deformValues(null, 0);
+    const attachmentsChanged = this.slotValues(null, 0);
+    this.deformValues(null, 0, attachmentsChanged);
     this.constraintValues(null, 0);
     this.solveConstraints();
     this.sliderAttachments();
@@ -303,8 +325,8 @@ export class RuntimePose {
     this.time = t;
     this.boneTimelines(anim, t);
     this.hierarchy();
-    this.slotValues(anim, t);
-    this.deformValues(anim, t);
+    const attachmentsChanged = this.slotValues(anim, t);
+    this.deformValues(anim, t, attachmentsChanged);
     this.constraintValues(anim, t);
     this.solveConstraints();
     this.sliderAttachments();
@@ -950,6 +972,7 @@ export class RuntimePose {
     const at = this.model.attachments[c.attachment];
     const W = this.world;
     const pts = this.pathWorldPts;
+    const deform = this.deformBuffer;
     const deformed = this.deformed[c.attachment] !== 0;
     if (at.bindingCounts.length === 0) {
       const b = c.slotBone * WORLDS;
@@ -959,7 +982,7 @@ export class RuntimePose {
       const d = W[b + W_D];
       const wx = W[b + W_X];
       const wy = W[b + W_Y];
-      const local = deformed ? this.deform : at.local;
+      const local = deformed ? deform : at.local;
       const lo = deformed ? at.deformOffset : 0;
       for (let q = 0; q < c.pathVertices; q += 2) {
         const x = local[lo + q];
@@ -983,8 +1006,8 @@ export class RuntimePose {
       for (; n < end; n++) {
         const b = bones[n] * WORLDS;
         const weight = weights[n];
-        const x = deformed ? xs[n] + this.deform[at.deformOffset + n * 2] : xs[n];
-        const y = deformed ? ys[n] + this.deform[at.deformOffset + n * 2 + 1] : ys[n];
+        const x = deformed ? xs[n] + deform[at.deformOffset + n * 2] : xs[n];
+        const y = deformed ? ys[n] + deform[at.deformOffset + n * 2 + 1] : ys[n];
         wx += (x * W[b + W_A] + y * W[b + W_B] + W[b + W_X]) * weight;
         wy += (x * W[b + W_C] + y * W[b + W_D] + W[b + W_Y]) * weight;
       }
@@ -1206,7 +1229,10 @@ export class RuntimePose {
         if (i < 0) continue;
         if (tl.attachments !== null) {
           const next = tl.attachments[i];
-          if (next !== this.shown[tl.slot] && next >= 0) this.deformed[next] = 0;
+          if (next !== this.shown[tl.slot]) {
+            this.resetDeform();
+            if (next >= 0) this.deformed[next] = 0;
+          }
           this.shown[tl.slot] = next;
         }
         else {
@@ -1235,6 +1261,7 @@ export class RuntimePose {
       const k = index, c = cs[k];
       if (c.kind !== 'slider' || !c.applied || this.sliderMix[k] === 0) return;
       const a = c.animation, t = this.sliderAt[k], alpha = this.sliderMix[k];
+      const deform = this.deformBuffer;
       for (let q = 0; q < a.deforms.length; q++) {
         const tl = a.deforms[q], i = keyAt(tl.curve, this.cursors, tl.cursor, t);
         if (i < 0) continue;
@@ -1245,12 +1272,14 @@ export class RuntimePose {
           if (index < 0 || !this.model.slots[slot].live) continue;
           const at = this.model.attachments[index];
           if (at.timeline !== tl.identity || at.deformCount === 0) continue;
+          this.resetDeform();
+          this.deformWritten = true;
           const current = this.deformed[index] !== 0;
           for (let f = 0; f < tl.count; f++) {
             const v = tl.held[start + f], target = held ? v : v + (tl.held[start + tl.count + f] - v) * p;
             const setup = at.draw === DRAW_MESH ? at.local[f] : 0, n = at.deformOffset + f;
-            const from = current ? this.deform[n] : setup;
-            this.deform[n] = alpha === 1 && (!c.setup.additive || !current) ? target : c.setup.additive ? from + (target - setup) * alpha : from + (target - from) * alpha;
+            const from = current ? deform[n] : setup;
+            deform[n] = alpha === 1 && (!c.setup.additive || !current) ? target : c.setup.additive ? from + (target - setup) * alpha : from + (target - from) * alpha;
           }
           this.deformed[index] = 1;
         }
@@ -1760,14 +1789,28 @@ export class RuntimePose {
   // ---------------------------------------------------------------------------
 
   /** Every slot's colour and what it shows (`posedSlots`): the setup's, then each of its timelines at `t` in order. */
-  private slotValues(anim: RuntimeAnimation | null, t: number): void {
+  private slotValues(anim: RuntimeAnimation | null, t: number): boolean {
     const slots = this.model.slots;
     const light = this.light;
     const dark = this.dark;
+    const shown = this.shown;
+    const drawOrder = this.drawOrder;
+    // Attachment changes only affect the reset decision when exposure and prior writes do not already force it.
+    const needsAttachmentCheck = !this.deformExposed && !this.deformWritten;
+    const previous = needsAttachmentCheck && anim !== null && this.hasAttachmentTimeline ? this.previousShown : null;
+    // A timeline can restore the previous attachment after setup, so compare its final result.
+    if (previous !== null) previous.set(shown);
+    let checkSetup = needsAttachmentCheck && previous === null;
+    let attachmentsChanged = false;
     for (let s = 0; s < slots.length; s++) {
       const slot = slots[s];
-      this.shown[s] = slot.setupAttachment;
-      this.drawOrder[s] = s;
+      const setupAttachment = slot.setupAttachment;
+      if (checkSetup && shown[s] !== setupAttachment) {
+        attachmentsChanged = true;
+        checkSetup = false;
+      }
+      shown[s] = setupAttachment;
+      drawOrder[s] = s;
       const o = s * 4;
       light[o] = slot.light[0];
       light[o + 1] = slot.light[1];
@@ -1781,12 +1824,12 @@ export class RuntimePose {
         dark[d + 2] = setupDark[2];
       }
     }
-    if (anim === null) return;
+    if (anim === null) return attachmentsChanged;
     if (!this.model.omitDrawOrder && anim.drawOrder !== null) {
       const di = keyAt(anim.drawOrder.curve, this.cursors, anim.drawOrder.cursor, t);
       if (di >= 0) {
         const ns = slots.length, orders = anim.drawOrder.orders, base = di * ns;
-        for (let s = 0; s < ns; s++) this.drawOrder[s] = orders[base + s];
+        for (let s = 0; s < ns; s++) drawOrder[s] = orders[base + s];
       }
     }
     const timelines = anim.slots;
@@ -1795,7 +1838,7 @@ export class RuntimePose {
       const i = keyAt(tl.curve, this.cursors, tl.cursor, t);
       const attachments = tl.attachments;
       if (attachments !== null) {
-        this.shown[tl.slot] = i < 0 ? slots[tl.slot].setupAttachment : attachments[i];
+        shown[tl.slot] = i < 0 ? slots[tl.slot].setupAttachment : attachments[i];
         continue;
       }
       const channels = tl.channels as Int32Array;
@@ -1813,13 +1856,28 @@ export class RuntimePose {
         }
       }
     }
+    if (previous !== null) {
+      for (let s = 0; s < slots.length; s++) if (previous[s] !== shown[s]) return true;
+    }
+    return attachmentsChanged;
   }
 
-  /** Reset on every pose, then match source identity after switches; no old frame's offsets survive. */
-  private deformValues(anim: RuntimeAnimation | null, t: number): void {
+  /** Reset the flags and values at most once per pose, before the first write that needs it. */
+  private resetDeform(): void {
+    if (this.deformReset) return;
     this.deformed.fill(0);
-    this.deform.fill(0);
+    this.deformBuffer.fill(0);
+    this.deformReset = true;
+    this.deformWritten = false;
+  }
+
+  private deformValues(anim: RuntimeAnimation | null, t: number, attachmentsChanged: boolean): void {
+    this.deformReset = false;
+    // A borrowed array can be written between any two frames. A slider can clear
+    // an attachment's active flag while leaving the written bytes in its range.
+    if (this.deformExposed || this.deformWritten || attachmentsChanged) this.resetDeform();
     if (anim === null || this.model.omitDeform) return;
+    const deform = this.deformBuffer;
     for (let k = 0; k < anim.deforms.length; k++) {
       const tl = anim.deforms[k];
       const i = keyAt(tl.curve, this.cursors, tl.cursor, t);
@@ -1832,10 +1890,12 @@ export class RuntimePose {
         if (index < 0 || !this.model.slots[s].live) continue;
         const at = this.model.attachments[index];
         if (at.timeline !== tl.identity || at.deformCount === 0) continue;
+        this.resetDeform();
+        this.deformWritten = true;
         this.deformed[index] = 1;
         for (let q = 0; q < tl.count; q++) {
           const v = tl.held[start + q];
-          this.deform[at.deformOffset + q] = held ? v : v + (tl.held[start + tl.count + q] - v) * p;
+          deform[at.deformOffset + q] = held ? v : v + (tl.held[start + tl.count + q] - v) * p;
         }
       }
     }
@@ -1855,12 +1915,16 @@ export class RuntimePose {
     const W = this.world;
     const out = this.vertices;
     const shown = this.shown;
+    const deform = this.deformBuffer;
+    const deformed = this.deformed;
+    const deformAfterWeights = m.deformAfterWeights;
     const attachments = m.attachments;
     for (let s = 0; s < shown.length; s++) {
       const index = shown[s];
       if (index < 0) continue;
       const at = attachments[index];
       if (at.draw === DRAW_NONE) continue;
+      const hasDeform = deformed[index] !== 0;
       let o = at.offset;
       if (at.draw === DRAW_REGION || at.draw === DRAW_MESH) {
         const b = at.bone * WORLDS;
@@ -1870,8 +1934,9 @@ export class RuntimePose {
         const d = W[b + W_D];
         const wx = W[b + W_X];
         const wy = W[b + W_Y];
-        const local = this.deformed[index] && at.draw === DRAW_MESH ? this.deform : at.local;
-        const lo = this.deformed[index] && at.draw === DRAW_MESH ? at.deformOffset : 0;
+        const meshDeformed = hasDeform && at.draw === DRAW_MESH;
+        const local = meshDeformed ? deform : at.local;
+        const lo = meshDeformed ? at.deformOffset : 0;
         if (at.draw === DRAW_REGION) {
           for (let q = 0; q < 8; q += 2) {
             const lx = local[q];
@@ -1895,6 +1960,8 @@ export class RuntimePose {
       const xs = at.bindingX;
       const ys = at.bindingY;
       const weights = at.bindingWeights;
+      const deformOffset = at.deformOffset;
+      const afterWeights = hasDeform && deformAfterWeights;
       let n = 0;
       for (let v = 0; v < counts.length; v++) {
         let wx = 0;
@@ -1904,12 +1971,11 @@ export class RuntimePose {
           const b = bones[n] * WORLDS;
           const weight = weights[n];
           // The pair belongs to this influence, before its transform and weight, never to the logical vertex.
-          const deformed = this.deformed[index] !== 0;
-          const x = deformed ? xs[n] + this.deform[at.deformOffset + n * 2] : xs[n];
-          const y = deformed ? ys[n] + this.deform[at.deformOffset + n * 2 + 1] : ys[n];
-          if (deformed && m.deformAfterWeights) {
-            wx += (xs[n] * W[b + W_A] + ys[n] * W[b + W_B] + W[b + W_X]) * weight + this.deform[at.deformOffset + n * 2];
-            wy += (xs[n] * W[b + W_C] + ys[n] * W[b + W_D] + W[b + W_Y]) * weight + this.deform[at.deformOffset + n * 2 + 1];
+          const x = hasDeform ? xs[n] + deform[deformOffset + n * 2] : xs[n];
+          const y = hasDeform ? ys[n] + deform[deformOffset + n * 2 + 1] : ys[n];
+          if (afterWeights) {
+            wx += (xs[n] * W[b + W_A] + ys[n] * W[b + W_B] + W[b + W_X]) * weight + deform[deformOffset + n * 2];
+            wy += (xs[n] * W[b + W_C] + ys[n] * W[b + W_D] + W[b + W_Y]) * weight + deform[deformOffset + n * 2 + 1];
             continue;
           }
           wx += (x * W[b + W_A] + y * W[b + W_B] + W[b + W_X]) * weight;

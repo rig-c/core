@@ -2,10 +2,12 @@ import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
-import { physicsClockStep } from '../../src/core/raw.ts';
+import { readModel, underNoSkin, underSkin, type CompiledDocument } from '../../src/core/index.ts';
+import { physicsClockStep, setupPoseIn, walkIn } from '../../src/core/raw.ts';
 import { openTrack } from '../../src/core/track.ts';
+import type { ModelBone } from '../../src/model.ts';
 import { compileRuntime, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
+import { LOCALS, WORLDS } from '../../src/runtime/model.ts';
 import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
 import { runtimeStage2Cases } from '../../tools/runtime_stage2_cases.ts';
@@ -13,7 +15,7 @@ import { runtimeStage3Cases } from '../../tools/runtime_stage3_cases.ts';
 import { codeOnly } from '../support/code-only.ts';
 import { coreTreeProblems, specifiersOf, srcPopulation } from '../support/core-source-scan.ts';
 import { harnessTemp } from '../support/harness-temp.ts';
-import { probeDetail, reportCase } from '../support/report.ts';
+import { firstFew, probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
 import { seededRandom } from '../support/seeded-draws.ts';
 
@@ -345,6 +347,168 @@ function browserPoseShapeProbes(): string[] {
   }
 }
 
+function timelineTransitionModel(): CompiledDocument {
+  const badge = (x: number) => ({
+    kind: 'region', x, y: -1.25, rotation: 12, width: 8, height: 6,
+    atlas: { width: 8, height: 6, originalWidth: 8, originalHeight: 6, offsetX: 0, offsetY: 0 },
+  });
+  return readModel(probeModel({
+    bones: [
+      { name: 'root', y: 3.5, rotation: 7 },
+      { name: 'carrier', parent: 'root', x: 2.5, y: -3, scaleX: -1.25, scaleY: 0.75, shearY: 9 },
+      { name: 'follower', parent: 'root', x: 3, y: 1, length: 14, rotation: 11 },
+      { name: 'marker', parent: 'follower', x: 9, y: 4, rotation: -13 },
+      { name: 'accent', parent: 'marker', x: 3.25, y: -2, skinRequired: true },
+    ],
+    slots: [{ name: 'path', bone: 'root', setup: 'curve' }, { name: 'badge', bone: 'marker', setup: 'mark' }],
+    attachments: {
+      path: { curve: {
+        kind: 'path', closed: false, constantSpeed: true, vertexCount: 6, lengths: [42.5, 91.25],
+        vertices: { weighted: false, xy: [-15, -5, 0, 0, 15, 8, 35, 22, 55, 18, 75, -6] },
+      } },
+      badge: { mark: badge(2) },
+    },
+    skins: [{ name: 'alt', bones: ['accent'], constraints: {}, attachments: { badge: { mark: badge(-4) } } }],
+    constraints: [
+      { kind: 'path', name: 'follow', bones: ['follower'], slot: 'path', positionMode: 'percent', spacingMode: 'length',
+        rotateMode: 'chainScale', position: 0.15, spacing: 2.5, mixRotate: 0.85, mixX: 0.9, mixY: 0.75 },
+      { kind: 'transform', name: 'mark', source: 'carrier', bones: ['marker'], localSource: true, localTarget: true,
+        mixX: 0.5, properties: { x: { to: { x: { offset: 5 } } } } },
+    ],
+    animations: [
+      { name: 'walk', duration: 1, bones: [{ name: 'carrier', timelines: [
+        { name: 'translatex', keys: [
+          { time: 0.25, value: 3.125, curve: [0.31, 6.25, 0.47, -1.625] },
+          { time: 0.5, value: -4.375, curve: 'stepped' }, { time: 0.75, value: 7.125 }, { time: 1, value: 1.75 },
+        ] },
+        { name: 'scale', keys: [
+          { time: 0.375, x: -0.625, y: -1.25 }, { time: 0.625, x: 1.375, y: 0.75, curve: 'stepped' },
+          { time: 0.75, x: 0, y: 1.125 }, { time: 1, x: -1.125, y: -0.625 },
+        ] },
+      ] }], constraints: {
+        ik: [], physics: [], slider: [],
+        transform: [{ name: 'mark', keys: [
+          { time: 0.25, mixX: 0.875 }, { time: 0.625, mixX: 0, curve: 'stepped' }, { time: 0.875, mixX: 0.75 },
+        ] }],
+        path: [{ name: 'follow', timelines: [
+          { name: 'position', keys: [
+            { time: 0.25, value: 0.2, curve: [0.33, 0.25, 0.52, 0.78] },
+            { time: 0.625, value: 0.82, curve: 'stepped' }, { time: 0.875, value: 0.41 },
+          ] },
+          { name: 'spacing', keys: [{ time: 0.375, value: 1.125 }, { time: 0.875, value: 6.75 }] },
+          { name: 'mix', keys: [
+            { time: 0.25, mixRotate: 0.6, mixX: 0.85, mixY: 0.45 },
+            { time: 0.625, mixRotate: 0, mixX: 0, mixY: 0, curve: 'stepped' },
+            { time: 0.875, mixRotate: 0.9, mixX: 1, mixY: 0.75 },
+          ] },
+        ] }],
+      } },
+      { name: 'plain', duration: 1 },
+      { name: 'linear', duration: 6, bones: [{ name: 'root', timelines: [
+        { name: 'translatex', keys: [{ time: 0, value: 0, curve: 'linear' }, { time: 6, value: 1 }] },
+      ] }] },
+    ],
+  }));
+}
+
+function timelineTransitionCases(): { probes: string[]; detail: string } {
+  const doc = timelineTransitionModel();
+  let view = underSkin(doc, 'default');
+  let pose = new RuntimePose(compileRuntime(view));
+  let animation = 'walk';
+  let frames = 0, cells = 0;
+  const probes: string[] = [];
+  const check = (label: string, time: number, track: number, setup = false): void => {
+    let locals: readonly ModelBone[] = [];
+    const oracle = { readLocals: (bones: readonly ModelBone[]) => { locals = bones; } };
+    // The base core scans keys from the start and solves a fresh pose. It reads
+    // no runtime cursor, pose buffer, or clock. The fixture has no physics.
+    const mode = { loop: false, keep: true };
+    const expected = setup
+      ? setupPoseIn(view, oracle, mode)
+      : walkIn(view, animation, [time], oracle, 'animation', mode)[1];
+    frames++;
+    const show = (value: unknown): string => Object.is(value, -0) ? '-0' : String(value);
+    const same = (field: string, actual: unknown, base: unknown): void => {
+      cells++;
+      if (!Object.is(actual, base)) probes.push(`${label} t=${time}: ${field} runtime ${show(actual)}, base ${show(base)}`);
+    };
+    same('animation time', pose.time, time);
+    same('track time', pose.trackTime, track);
+    same('local bone count', locals.length, expected.bones.length);
+    for (const [i, bone] of expected.bones.entries()) {
+      same(`bone ${i} name`, pose.model.boneNames[i], bone.name);
+      same(`${bone.name} active`, pose.model.active[i], Number(bone.active));
+      const local = locals[i];
+      if (local !== undefined) {
+        same(`local ${i} name`, local.name, bone.name);
+        const fields = ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY'] as const;
+        for (const [j, field] of fields.entries()) {
+          same(`${bone.name} local ${field}`, pose.locals[i * LOCALS + j], local[field] ?? (field === 'scaleX' || field === 'scaleY' ? 1 : 0));
+        }
+      }
+      const fields = ['a', 'b', 'c', 'd', 'worldX', 'worldY'] as const;
+      for (const [j, field] of fields.entries()) same(`${bone.name} world ${field}`, pose.world[i * WORLDS + j], bone[field]);
+    }
+    pose.computeVertices();
+    const badge = expected.drawn.find(draw => draw.slot === 'badge');
+    const slot = pose.model.slots.findIndex(slot => slot.name === 'badge');
+    const attachment = pose.model.attachments[pose.shown[slot]];
+    if (badge === undefined || attachment === undefined) {
+      probes.push(`${label} t=${time}: badge missing from runtime or base`);
+    } else {
+      same('badge attachment', attachment.name, badge.attachment);
+      same('badge coordinate count', attachment.count, badge.vertices.length);
+      for (const [i, value] of badge.vertices.entries()) same(`badge coordinate ${i}`, pose.vertices[attachment.offset + i], value);
+    }
+  };
+
+  pose.setupPose();
+  check('initial setup', 0, 0, true);
+  pose.setAnimation(animation);
+  for (const t of [0, 0.25, 0.40625, 0.5625, 0.625, 0.75, 0.9375, 0.40625, 0.125]) {
+    pose.apply(t);
+    check('forward then backward seek', t, 0);
+  }
+  pose.step(0.9375);
+  check('last segment before wrap', 0.9375, 0.9375);
+  pose.step(0.1875);
+  check('wrap before first key', 0.125, 1.125);
+  pose.step(0.375);
+  check('continue through late keys', 0.5, 1.5);
+  for (const skin of ['alt', 'default']) {
+    const { trackTime, time } = pose;
+    view = underSkin(doc, skin);
+    pose = new RuntimePose(compileRuntime(view));
+    pose.restore(animation, trackTime, time);
+    check(`restore ${skin} skin`, 0.5, 1.5);
+    pose.apply(0.125);
+    check(`backward seek in ${skin} skin`, 0.125, 1.5);
+    pose.apply(0.5);
+    check(`return to keyed pose in ${skin} skin`, 0.5, 1.5);
+  }
+  pose.setupPose();
+  check('setup after constrained animation', 0, 1.5, true);
+  pose.setAnimation(animation);
+  pose.apply(0.9375);
+  check('restart after setup', 0.9375, 0);
+  animation = 'plain';
+  pose.setAnimation(animation);
+  pose.apply(0.5);
+  check('change to unkeyed animation', 0.5, 0);
+  animation = 'linear';
+  pose.setAnimation(animation);
+  pose.apply(6);
+  check('linear last key', 6, 0);
+  // 5 / 6 and 5 * (1 / 6) differ by one ULP at setup x = +0.
+  pose.apply(5);
+  check('linear backward seek', 5, 0);
+  return {
+    probes,
+    detail: `${frames} ordered poses / ${cells} exact comparisons of clocks, bone locals and world transforms, and drawn badge vertices; late keys, signed scale including -0, keyed path and transform mixes, wrap, seek, setup, animation and skin changes`,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // the runtime poser (issue #1591)
 // ---------------------------------------------------------------------------
@@ -401,6 +565,15 @@ function runRuntimePoserSuite(): number {
   deformResetCases(say);
   say('RP64_RUNTIME_POSE_OWN_KEYS_KEEP_EXACT_ORDER_THROUGH_FIRST_APPLY', browserPoseShapeProbes(),
     'issue #1835: 55 ordered own keys immediately after construction and after the first walk apply, with the browser bundle’s class field initialization');
+  {
+    const { probes, detail } = timelineTransitionCases();
+    bad += reportCase(
+      'RP57_ORDERED_TIMELINE_TRANSITIONS_MATCH_BASE_ORACLE_BIT_FOR_BIT',
+      probes.length === 0,
+      probeDetail(probes.length === 0, firstFew(probes, 'differences'), detail, () => `${probes.length} differences from the base core poser`),
+      'issue #1841: the same runtime pose must agree bit for bit with a fresh base core pose through ordered timeline and state changes',
+    );
+  }
   return bad;
 }
 

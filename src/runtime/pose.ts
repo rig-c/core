@@ -44,7 +44,7 @@ import { RuntimeDrawClipper } from './clip_draw.ts';
 import type { CorePhysicsRecord } from '../core/constraints_physics.ts';
 import { freshPhysicsState, resetPhysicsState, stepRuntimePhysics, type PhysicsState } from './physics.ts';
 import { COLLAPSED_X_AXIS_SQ, RUNTIME_DEG, RUNTIME_PI } from '../core/world.ts';
-import { channelValue, keyAt, deformFraction, CURVE_STEPPED } from './curves.ts';
+import { channelValue, keyAt, deformFraction, CURVE_LINEAR, CURVE_STEPPED } from './curves.ts';
 import {
   DRAW_MESH,
   DRAW_NONE,
@@ -376,13 +376,49 @@ export class RuntimePose {
     const timelines = anim.bones;
     for (let k = 0; k < timelines.length; k++) {
       const tl = timelines[k];
-      const i = keyAt(tl.curve, this.cursors, tl.cursor, t);
+      const curve = tl.curve;
+      const i = keyAt(curve, this.cursors, tl.cursor, t);
       const o = tl.bone * LOCALS;
       const fields = tl.fields;
-      for (let c = 0; c < fields.length; c++) {
-        const at = o + fields[c];
-        if (tl.multiply[c] === 1) L[at] = S[at] * (i < 0 ? 1 : channelValue(tl.curve, i, c, t));
-        else L[at] = S[at] + (i < 0 ? 0 : channelValue(tl.curve, i, c, t));
+      const multiply = tl.multiply;
+      if (i < 0) {
+        // Write even before the first key: a delayed channel can overlap an earlier
+        // timeline, and adding +0 to a setup -0 produces +0.
+        for (let c = 0; c < fields.length; c++) {
+          const at = o + fields[c];
+          L[at] = multiply[c] === 1 ? S[at] * 1 : S[at] + 0;
+        }
+        continue;
+      }
+      const kind = curve.kinds[i];
+      if (i + 1 >= curve.keys || kind === CURVE_STEPPED) {
+        const values = curve.values;
+        const start = i * curve.channels;
+        for (let c = 0; c < fields.length; c++) {
+          const at = o + fields[c];
+          const value = values[start + c];
+          L[at] = multiply[c] === 1 ? S[at] * value : S[at] + value;
+        }
+      } else if (kind === CURVE_LINEAR) {
+        const values = curve.values;
+        const channels = curve.channels;
+        const start = i * channels;
+        const next = (i + 1) * channels;
+        const t0 = curve.times[i];
+        const fraction = (t - t0) / (curve.times[i + 1] - t0);
+        for (let c = 0; c < fields.length; c++) {
+          const at = o + fields[c];
+          const v0 = values[start + c];
+          const value = v0 + fraction * (values[next + c] - v0);
+          L[at] = multiply[c] === 1 ? S[at] * value : S[at] + value;
+        }
+      } else {
+        // Bézier channels have their own polyline times and search.
+        for (let c = 0; c < fields.length; c++) {
+          const at = o + fields[c];
+          const value = channelValue(curve, i, c, t);
+          L[at] = multiply[c] === 1 ? S[at] * value : S[at] + value;
+        }
       }
     }
   }

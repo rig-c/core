@@ -142,7 +142,7 @@ export class RuntimePose {
   /** Buffered clipping output; null when the compiled model has no clipping attachments. */
   readonly clipping: RuntimeDrawClipper | null;
   /** Held/interpolated deform values, one pair per binding when weighted. */
-  readonly deform!: Float64Array;
+  readonly deform: Float64Array;
   private readonly deformBuffer: Float64Array;
   private deformExposed: boolean;
   private deformWritten: boolean;
@@ -224,6 +224,7 @@ export class RuntimePose {
     for (let s = 0; s < ns; s++) this.drawOrder[s] = s;
     this.vertices = new Float64Array(model.vertexCount);
     this.deformBuffer = new Float64Array(model.deformCount);
+    this.deform = this.deformBuffer;
     this.deformExposed = false;
     this.deformWritten = false;
     this.deformReset = false;

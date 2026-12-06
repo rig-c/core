@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
 import { physicsClockStep } from '../../src/core/raw.ts';
@@ -296,6 +297,54 @@ function deformResetCases(say: (name: string, probes: string[], detail: string) 
     `issue #1835: ${frames.length} frames with scoped Float64Array.fill counting and byte parity against an always-reset pose; skips before a deform key and on stable attachments, resets after a caller edit to shown`);
 }
 
+function runtimePoseOwnShape(): string[] {
+  // Frozen browser key order from the issue #1835 structural measurement.
+  const expectedKeys = [
+    'trackTime', 'time', 'fired', 'eventTime', 'current', 'pathSegmentEnds', 'w',
+    'physicsTime', 'physicsLast', 'physicsPhase', 'physicsReady', 'environment',
+    'model', 'clipping', 'clock', 'hasPhysics', 'physicsStates', 'physicsRecords',
+    'sliderTime', 'sliderMix', 'sliderAt', 'physicsScope', 'locals', 'world', 'light', 'dark',
+    'shown', 'previousShown', 'hasAttachmentTimeline', 'drawOrder', 'vertices',
+    'deformBuffer', 'deformExposed', 'deformWritten', 'deformReset', 'deformed', 'cursors',
+    'ikMix', 'ikSoftness', 'ikFlags', 'mixes', 'pathValues', 'pathSlotSign', 'pathSpaces',
+    'pathLengths', 'pathPositions', 'pathWorldPts', 'pathChain', 'pathCurveEnds',
+    'changed', 'inWorld', 'changedMark', 'inWorldMark', 'below', 'visit',
+  ];
+  const model = compileRuntime(underNoSkin(readModel(probeModel({
+    bones: [{ name: 'root' }],
+    animations: [{ name: 'walk', duration: 1, bones: [{ name: 'root', timelines: [{ name: 'translatex', keys: [{ time: 0, value: 0 }, { time: 1, value: 8 }] }] }] }],
+  }))));
+  const fresh = new RuntimePose(model);
+  const shapeProbes: string[] = [];
+  const checkShape = (phase: string): void => {
+    const actual = Reflect.ownKeys(fresh);
+    const mismatch = expectedKeys.findIndex((key, i) => actual[i] !== key);
+    if (mismatch === -1 && actual.length === expectedKeys.length) return;
+    const index = mismatch === -1 ? expectedKeys.length : mismatch;
+    shapeProbes.push(`${phase}: found ${actual.length} own keys, expected ${expectedKeys.length}; key at index ${index}: found ${String(actual[index])}, expected ${String(expectedKeys[index])}`);
+  };
+  checkShape('after construction');
+  fresh.setAnimation('walk');
+  fresh.apply(0.25);
+  checkShape('after first apply');
+  return shapeProbes;
+}
+
+function browserPoseShapeProbes(): string[] {
+  const work = mkdtempSync(join(harnessTemp(), 'rigc-runtime-pose-shape-'));
+  try {
+    // Match the browser bundle's assignment-based class field initialization.
+    const config = join(work, 'tsconfig.json');
+    writeFileSync(config, JSON.stringify({ compilerOptions: { target: 'ESNext', useDefineForClassFields: false } }));
+    const child = spawnSync(process.execPath, ['--tsconfig-override', config, import.meta.path, '--rp64-own-shape'], { encoding: 'utf8' });
+    if (child.status === 0) return [];
+    const detail = child.stderr?.trim();
+    return detail ? detail.split('\n') : [child.error?.message ?? `shape probe exited ${child.signal ?? child.status}`];
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // the runtime poser (issue #1591)
 // ---------------------------------------------------------------------------
@@ -350,7 +399,17 @@ function runRuntimePoserSuite(): number {
     );
   }
   deformResetCases(say);
+  say('RP64_RUNTIME_POSE_OWN_KEYS_KEEP_EXACT_ORDER_THROUGH_FIRST_APPLY', browserPoseShapeProbes(),
+    'issue #1835: 55 ordered own keys immediately after construction and after the first walk apply, with the browser bundle’s class field initialization');
   return bad;
+}
+
+if (import.meta.main && process.argv[2] === '--rp64-own-shape') {
+  const probes = runtimePoseOwnShape();
+  if (probes.length > 0) {
+    console.error(probes.join('\n'));
+    process.exitCode = 1;
+  }
 }
 
 export { runRuntimePoserSuite };

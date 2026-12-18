@@ -3414,6 +3414,10 @@ export function runCoreSuite(child: CoreUnitChild | null = null): number {
     const probes: string[] = [];
     const population = srcPopulation(root);
     const live = rowFormingCalls(population);
+    const formedList = (sites: readonly string[]): string => sites.map((site) => site.replace(/:\d+:/, ':')).sort().join('; ');
+    const formed = formedList(live.formed);
+    const reversed = rowFormingCalls(new Map([...population].reverse()));
+    if (formedList(reversed.formed) !== formed) probes.push('the informational row-forming sites changed order when the source population was reversed');
     probes.push(...live.faults.map((f) => `forms the rows in a walk: ${f}`));
     const swap = (file: string, from: string, to: string): Map<string, string> | null => {
       const text = population.get(file) ?? '';
@@ -3448,7 +3452,7 @@ export function runCoreSuite(child: CoreUnitChild | null = null): number {
     say(
       'CO62_NO_WALK_FORMS_THE_ORACLES_BONE_ROWS_AND_THE_LIVE_STEP_BACK_ON_THE_ROW_FORMING_VARIANT_IS_READ_RED',
       ok,
-      probeDetail(ok, probes, `${[...population.keys()].filter((p) => p.startsWith('src/core/')).length} module(s) under src/core/ read: no call forms the rows in [${[...WALK_MODULES].join(', ')}], nor in any function of ${BONE_POSER_MODULE} reached from the ${live.entries.length} they call [${live.entries.join(', ')}]; the rows are formed at ${live.formed.length} site(s) where they are the reason [${live.formed.map((f) => f.replace(/:\d+:/, ':')).join('; ')}]; planted, each read red at its own site — ${read.join('; ')}`),
+      probeDetail(ok, probes, `${[...population.keys()].filter((p) => p.startsWith('src/core/')).length} module(s) under src/core/ read: no call forms the rows in [${[...WALK_MODULES].join(', ')}], nor in any function of ${BONE_POSER_MODULE} reached from the ${live.entries.length} they call [${live.entries.join(', ')}]; the rows are formed at ${live.formed.length} site(s) where they are the reason [${formed}]; planted, each read red at its own site — ${read.join('; ')}`),
       'the live step formed the oracle\'s bone rows on every pose and discarded them; no walk pose carries a row and their rounding refuses nothing, so a walk poses the world alone, and only a reading of the tree can show a row formed for nothing, because it moves no number',
     );
   }

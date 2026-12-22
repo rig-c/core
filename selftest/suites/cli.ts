@@ -1522,6 +1522,39 @@ function cliFlagControls(say: (name: string, ok: boolean, detail: string, why: s
       'a missing required argument can also exit 2, so the first diagnostic must identify the unknown flag itself',
     );
 
+    // The refusal of `render --sets` / `--set` says where attachment sets are applied (issue #1848), and no other flag's or command's does.
+    const setsClause = '; attachment sets are applied by the player (@rig-c/play, setSets), and a sheet for a set is rendered there';
+    const setsFault = (label: string, run: ReturnType<typeof runEntryIn>, wanted: string): string | null => {
+      const first = run.stderr?.split('\n')[0] ?? '';
+      return run.status === 2 && run.stdout === '' && first === wanted
+        ? null
+        : `${label}: exit ${String(run.status)}, first line ${JSON.stringify(first)}, wanted ${JSON.stringify(wanted)}`;
+    };
+    const setsFaults: string[] = [];
+    for (const { entry, docs } of entries) {
+      for (const [command, flag, clause] of [
+        ['render', '--sets', setsClause],
+        ['render', '--set', setsClause],
+        ['render', sentinel, ''],
+        ['diff', '--sets', ''],
+      ]) {
+        const declared = docs.find((doc) => doc.name === command)?.flags ?? [];
+        const wanted = `rigc: ${command} takes no ${flag}; it takes --${[...declared, 'help'].join(', --')}`;
+        const run = runEntryIn(ROOT, entry, [command, flag, 'blue'], work);
+        const fault = setsFault(`${entry} ${command} ${flag}`, run, wanted + clause);
+        if (fault !== null) setsFaults.push(fault);
+        if (clause !== '' && setsFault('plant', run, wanted) === null) setsFaults.push(`${entry} ${command} ${flag}: the refusal without the clause passes`);
+      }
+    }
+    const setsWritten = readdirSync(work);
+    if (setsWritten.length > 0) setsFaults.push(`refused subprocesses wrote ${setsWritten.join(', ')}`);
+    say(
+      'CLI128_RENDER_SETS_REFUSAL_SAYS_WHERE_ATTACHMENT_SETS_ARE_APPLIED',
+      setsFaults.length === 0,
+      probeDetail(setsFaults.length === 0, setsFaults, 'render --sets and --set exit 2 on both entries with the clause at the end of the first line; render with another unknown flag and diff --sets carry no clause; nothing written'),
+      'issue #1848: a refusal that only names the flag leaves the caller asking core for what the player does',
+    );
+
     // Admit the test flag for diff on this child only, through the same declaration the dispatcher reads.
     const bypassScript = `
       import { COMMANDS } from ${JSON.stringify(join(ROOT, 'src', 'cli', 'shared.ts'))};

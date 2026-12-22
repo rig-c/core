@@ -140,12 +140,14 @@ rigc runs on [Bun](https://bun.sh) (`engines.bun` declares `>=1.4.0`). The
 package ships its TypeScript sources and Bun runs them, so there is no build step
 and no `dist/` that can drift from the repository it was cut from. What is
 measured is the install itself — pack, install into an empty directory, build,
-render — on Linux, macOS and Windows runners on the Bun `setup-bun` resolves that
-day (the `installs` and `installs-matrix` jobs in
+render — on Linux, macOS and Windows runners on the newest Bun that day
+(the `installs` and `installs-matrix` jobs in
 [`ci.yml`](.github/workflows/ci.yml),
 repository material, not in the npm package); a platform whose leg is red there
-is not one the package is known to run on. The declared `>=1.4.0` floor itself is
-not pinned in CI — older `1.4.x` releases are untested until a report arrives.
+is not one the package is known to run on. The selftest and the
+release run on the Bun that `packageManager` in `package.json` pins. The declared
+`>=1.4.0` floor itself is not tested in CI — older `1.4.x` releases are untested
+until a report arrives.
 
 From a source checkout, `bun run verify:nova -- --label "<issue + purpose>"
 --owner "<who>" --session "<session id>" [--bun <version>]` sends the full

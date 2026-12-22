@@ -268,7 +268,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      # The newest Bun on purpose: with no input the action would take the version
+      # `packageManager` in package.json pins, and a stranger's install does not.
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       # npm is what packs and installs, and the `bin` shim is a Node script, so
       # the runner's own node is not incidental here — it is half of what is
@@ -295,14 +299,15 @@ jobs:
         run: bun run smoke
 
   # The same smoke where the `installs` job above does not reach (issue #1214):
-  # a macOS runner and a Windows runner, each on the Bun `oven-sh/setup-bun`
-  # resolves today, as `installs` is on Linux. The smoke only, as `installs` is:
-  # the selftest is the tree's question and this is the install's.
+  # a macOS runner and a Windows runner, each on the newest Bun
+  # (`bun-version: latest`), as `installs` is on Linux. The smoke only, as
+  # `installs` is: the selftest is the tree's question and this is the install's.
   #
   # ⚖️ `package.json` declares `engines.bun` (`>=1.4.0`), and that floor is
-  # declared rather than tested in CI: every leg here runs the Bun the action
-  # resolves, and older-version compatibility on the 1.4 line is handled as an
-  # issue when a report arrives (issue #1570).
+  # declared rather than tested in CI: every leg here runs the newest Bun, the
+  # selftest runs the one `packageManager` pins (issue #1850), and
+  # older-version compatibility on the 1.4 line is handled as an issue when a
+  # report arrives (issue #1570).
   #
   # 🪟 Windows needed repairs in `scripts/install_smoke.ts`, each named where
   # it is made: `command -v` through cmd.exe, the `.bin/rigc` shell-script
@@ -330,6 +335,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
       - uses: actions/setup-node@v4
         with:
           node-version: 22

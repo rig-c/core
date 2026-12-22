@@ -4169,7 +4169,7 @@ function runCurrencySuite(): number {
         probeDetail(
           confirmationHeld,
           [...standing, ...plantProbes],
-          `release.yml's ${jobCount} job(s) read as a workflow whose release-please is held to a push, whose publish is held to the tag ` +
+          `release.yml's ${jobCount} job(s) read as a workflow whose push runs are held to version tags, whose publish is held to the tag ` +
             'a plan job resolved, and whose confirming job refuses an empty `version`, with every `bun run smoke` call passing the same wait under a timeout that ' +
             'covers it, and RELEASING.md carrying that wait, a row for each exit code `--help` lists, and the ' +
             `by-hand command the run above printed — over ${plants.length} plant(s): ${plantCases.join('; ')}`,
@@ -4404,7 +4404,7 @@ function runCurrencySuite(): number {
   // cap adds 900 s registry wait + 454 s margin = 3600 s. This sums observed
   // shard work rather than measuring a one-process fallback. That trade is
   // only sound in one order, and
-  // CUR119 holds it: release-please first, the gate on the tag `plan` resolved
+  // CUR119 holds it: `plan` first, the gate on the tag `plan` resolved
   // under the one condition `plan` resolved, the publish after the gate with
   // the corpus fetched and the tally downloaded first, `RIGC_PREPUBLISH_TALLY`
   // set on the publish step and nowhere else, the OIDC token on the publish job
@@ -4757,7 +4757,7 @@ function runCurrencySuite(): number {
         probeDetail(
           held,
           [...standing, ...probes],
-          `release.yml's ${Object.keys((readYaml(releaseText) as GraphWorkflow).jobs ?? {}).length} job(s) read as release-please held to a push and the resolve step right after it, then ${SHARDS_FILE} on the resolved tag under ` +
+          `release.yml's ${Object.keys((readYaml(releaseText) as GraphWorkflow).jobs ?? {}).length} job(s) read as a plan job that resolves the pushed or dispatched tag, then ${SHARDS_FILE} on the resolved tag under ` +
             'a cut-only miss condition, then an admission relay and a publish that fetches the corpus and downloads a fresh merged tally before the named reader; ' +
             'all three publications consume tarballs, with RIGC_PREPUBLISH_TALLY on the reader alone and `id-token: write` on that job alone, and a dispatch ' +
             `that reaches those three jobs or the confirmation on a \`version\` alone, no job of its own — over ${cases.length} plant(s): ${cases.join('; ')}`,
@@ -4809,14 +4809,15 @@ function runCurrencySuite(): number {
     // --- CUR131: a cut tag is republished by dispatch through the same gate (issue #1504)
     //
     // 🚨 A cut whose publish failed after the tag could not be recovered by a
-    // re-run: release-please no longer reports `release_created` for a tag it
-    // has cut, so `gate` and `publish` were skipped and the registry kept the
+    // re-run: release-please, which cut the tags then, no longer reported
+    // `release_created` for a tag it had cut, so `gate` and
+    // `publish` were skipped and the registry kept the
     // previous version, while a publish by hand loses provenance and the
     // trusted publisher names release.yml. The repair is a `tag` dispatch whose
     // resolve step in `plan` feeds the same `gate` and the same `publish` —
     // CUR119 holds that it is the same graph; this holds the dispatch itself:
-    // the two optional inputs, `plan`'s `if`, release-please under a push, the
-    // resolve step right after it naming each refusal in order, the two
+    // the two optional inputs, `plan`'s `if`, the
+    // resolve step naming each refusal in order, the two
     // registry reads under package.json's name, the inputs reaching the script
     // through env alone, every reader of the tag reading the resolved one, the
     // confirmation on a `version` alone, and RELEASING.md saying all of it.
@@ -5004,13 +5005,13 @@ function runCurrencySuite(): number {
           held,
           [...standing, ...probes],
           'release.yml takes an optional `tag` beside an optional `version`, runs plan on a push or any dispatch but a confirmation alone, ' +
-            `release-please on a push only, and the resolve step right after it naming ${REFUSALS.join(', ')} in that order with both ` +
+            `with the resolve step naming ${REFUSALS.join(', ')} in that order with both ` +
             `\`npm view\` reads under ${packageName} and the inputs through env; gate and publish run under the resolved condition and every ` +
             'reader of the tag reads the resolved one, the confirm job runs on a `version` alone, no script interpolates an input, and ' +
             `RELEASING.md carries the line, the dispatch and every refusal — over ${plants.length} plant(s): ${cases.join('; ')}`,
         ),
-        'issue #1504: a cut whose publish failed after the tag could not be recovered by a re-run, because release-please no longer ' +
-          'reports a release for a tag it cut; the tag is published by a dispatch through the same resolve step, the same gate and the ' +
+        'issue #1504: a cut whose publish failed after the tag could not be recovered by a re-run, because release-please, which cut the tags then, no longer ' +
+          'reported a release for a tag it had cut; the tag is published by a dispatch through the same resolve step, the same gate and the ' +
           'same publish in this file, so the trusted publisher and provenance hold and nothing reaches the publish past the gate',
       );
     }
@@ -5501,10 +5502,10 @@ function runCurrencySuite(): number {
       }
     }
 
-    // --- CUR124–CUR125: the squash text release-please reads (issue #1354) ----
+    // --- CUR124–CUR125: the squash text the pinned parser reads (issue #1354) ----
     //
     // The squash of #1352 (1c04a03) shipped nothing: line 20 of its body opened
-    // with a code span holding a call, release-please's commit parser threw
+    // with a code span holding a call, the commit parser release-please ran threw
     // `unexpected token '(' at 20:23`, and the release run logged it at debug
     // level, counted zero commits and concluded success. `scripts/commit_parse.ts`
     // reads the squash text with that parser before the merge, and
@@ -5581,11 +5582,11 @@ function runCurrencySuite(): number {
       // In a squash of several, the incident line sits below the title, a blank line and its `* `.
       const several = squashText({ title: conventional, number: '1352', commits: [clean, message(incident)] }).split('\n');
       expect('two commits, the second carrying the incident line', { title: conventional, commits: [clean, message(incident)] }, { exit: 1, line: several.indexOf(incident[badLine]) + 1, column: 23 });
-      // The pull request body is read for the override release-please reads instead, and for nothing else.
+      // The pull request body is read for the override the check reads instead, and for nothing else.
       expect('the incident line in the pull request body alone', { title: conventional, commits: [message(reflowed), clean], body: incident[badLine] }, { exit: 0 });
       expect('the incident body as a commit override', { title: conventional, commits: [message(reflowed), clean], body: override(message(incident)) }, { exit: 1, line: badLine + 1, column: 23 });
       expect('a clean override over the incident commit', { title: conventional, commits: [message(incident)], body: override(clean) }, { exit: 0 });
-      // The parser itself, outside the assembly: what release-please's own splitting hands it.
+      // The parser itself, outside the assembly: what the splitting hands it.
       const direct = parseFaults(message(incident));
       if (direct.length !== 1 || direct[0].error !== RELEASE_LOG) probes.push(`parseFaults on the raw 1c04a03 lines answered ${JSON.stringify(direct.map((fault) => fault.error))}, where the release log printed one fault, ${RELEASE_LOG}`);
       rows.push(`the raw 1c04a03 lines -> ${direct.length} fault(s)`);
@@ -5596,10 +5597,10 @@ function runCurrencySuite(): number {
         probeDetail(
           held,
           probes,
-          `the squash text is judged by @conventional-commits/parser as release-please splits it, and the body of 1c04a03 is refused with the ` +
+          `the squash text is judged by @conventional-commits/parser, part by part, and the body of 1c04a03 is refused with the ` +
             `release log's own words (${RELEASE_LOG}) — over ${rows.length} case(s): ${rows.join('; ')}`,
         ),
-        'issue #1354: the squash of #1352 shipped nothing and its release run concluded success, because release-please skips a commit its parser throws on',
+        'issue #1354: the squash of #1352 shipped nothing and its release run concluded success, because release-please, which opened releases then, skipped a commit its parser threw on',
       );
     }
 
@@ -5658,7 +5659,7 @@ function runCurrencySuite(): number {
         if (!steps.some((step) => runLines(step).includes('bun install --frozen-lockfile'))) faults.push(`${FILE}: nothing runs \`bun install --frozen-lockfile\`, so the parser the lockfile pins is not the one that runs`);
         // The parser is pinned to one version, and that version is the one installed.
         const declared = (JSON.parse(manifestText ?? '{}') as { devDependencies?: Record<string, string> }).devDependencies?.[PARSER] ?? null;
-        if (declared === null || !/^\d+\.\d+\.\d+$/.test(declared)) faults.push(`package.json: devDependencies["${PARSER}"] is ${JSON.stringify(declared)}, where an exact version pins the parser release-please runs`);
+        if (declared === null || !/^\d+\.\d+\.\d+$/.test(declared)) faults.push(`package.json: devDependencies["${PARSER}"] is ${JSON.stringify(declared)}, where an exact version pins the parser the check runs`);
         else if (installedVersion !== declared) faults.push(`package.json pins ${PARSER} ${declared} and node_modules carries ${JSON.stringify(installedVersion)}`);
         return faults;
       };
@@ -5678,7 +5679,7 @@ function runCurrencySuite(): number {
         { what: 'the step stops running the check', edit: { [FILE]: once(fileText, `run: ${STEP_RUN}`, 'run: echo skipped') }, at: `${FILE}: 0 step(s) run` },
         { what: 'a shallow checkout', edit: { [FILE]: once(fileText, '          fetch-depth: 0\n', '          fetch-depth: 1\n') }, at: `${FILE}: the checkout is not` },
         { what: 'the parser as a range', edit: { 'package.json': once(manifestText, `"${PARSER}": "${installedVersion ?? ''}"`, `"${PARSER}": "^${installedVersion ?? ''}"`) }, at: 'package.json: devDependencies' },
-        { what: 'the step renamed', edit: { [FILE]: once(fileText, '- name: release-please parses the text the squash will write', '- name: the squash text parses') }, quiet: true },
+        { what: 'the step renamed', edit: { [FILE]: once(fileText, '- name: The conventional-commits parser reads the text the squash will write', '- name: the squash text parses') }, quiet: true },
       ];
       const probes: string[] = [];
       const cases: string[] = [];
@@ -5784,7 +5785,7 @@ function runCurrencySuite(): number {
           edit: { [FILE]: once(fileText, '\n  removals:\n', '\n  other-job:\n') },
           at: `${FILE}: missing required job`,
         },
-        { what: 'the parses step renamed', edit: { [FILE]: once(fileText, '- name: release-please parses the text the squash will write', '- name: the squash text parses') }, quiet: true },
+        { what: 'the parses step renamed', edit: { [FILE]: once(fileText, '- name: The conventional-commits parser reads the text the squash will write', '- name: the squash text parses') }, quiet: true },
       ];
       const probes: string[] = [...reader.wrong];
       if (titleReader.wrong.length === 0) probes.push('a reader that returns the title agreed with every fixture row, so the rows cannot tell the squash subject from the title');

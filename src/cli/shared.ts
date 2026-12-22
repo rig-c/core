@@ -1430,6 +1430,8 @@ interface CommandDoc {
   flags: string[];
   /** Preserve a command's existing diagnostic for flags outside its declaration. A return uses the shared refusal. */
   refuseUndeclaredFlags?: (names: readonly string[], declared: readonly string[], args: ReturnType<typeof parseArgs>) => void;
+  /** One clause the shared refusal ends with for an undeclared flag, by flag name: where the thing asked for is done. */
+  undeclaredFlagHints?: Readonly<Record<string, string>>;
   /**
    * Per-command wording for a flag whose value or meaning genuinely differs here.
    *
@@ -1505,6 +1507,8 @@ interface CommandDoc {
    */
   delegate?: { package: string; bin: string; bareTarget?: string; subcommands?: readonly string[] };
 }
+
+const ATTACHMENT_SETS_HINT = 'attachment sets are applied by the player (@rig-c/play, setSets), and a sheet for a set is rendered there';
 
 const REPACK_BUILD_FLAG_REFUSALS: Readonly<Record<string, string>> = {
   rig: 'repack reads the rig back out of the skeleton (ingest); it takes no rig spec',
@@ -1889,6 +1893,7 @@ export const COMMANDS: CommandDoc[] = [
       'rigc render … --sheet [--sheet-format json-hash] [--page-edges pot|free]   (deterministic sprite sheets + JSON hash table + sheet-manifest.json per set)',
     ],
     flags: ['candidate', 'atlas', 'animation', 'skin', 'slot', 'hide', 'fps', 'max', 'frames-at', 'viewport', 'viewport-from', 'geometry', 'folds', 'extremes', 'extremes-only', 'parallax', 'pass-through', 'seam', 'seam-cells', 'overlaps', 'angle-range', 'sheet', 'sheet-format', 'page-edges', 'environment', 'preroll', 'loop-seam', 'loop-seam-bar', 'loop-seam-cap', 'physics', 'boundary-from', 'poser', 'out'],
+    undeclaredFlagHints: { set: ATTACHMENT_SETS_HINT, sets: ATTACHMENT_SETS_HINT },
     overrides: {
       'page-edges': {
         meaning:
@@ -3304,7 +3309,10 @@ export function runCli(entry: CliEntry, argv: readonly string[]): void {
     const declared = [...doc.flags, 'help'];
     const takesFlag = (name: string): boolean => declared.includes(name);
     const refuseUndeclared = (names: readonly string[]): never => {
-      throw new UsageError(`${command} takes no --${names.join(', --')}; it takes --${declared.join(', --')}`);
+      const hints = doc.undeclaredFlagHints ?? {};
+      const hinted = names.find((name) => Object.hasOwn(hints, name));
+      const hint = hinted === undefined ? '' : `; ${hints[hinted]}`;
+      throw new UsageError(`${command} takes no --${names.join(', --')}; it takes --${declared.join(', --')}${hint}`);
     };
     // Commands with a legacy refusal need the parsed invocation to preserve its ordering and wording.
     const checkFlagName = doc.refuseUndeclaredFlags === undefined

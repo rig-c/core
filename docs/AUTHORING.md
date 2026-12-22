@@ -126,7 +126,10 @@ Every command takes its paths explicitly. `rigc <command> --help` prints its fla
 commands take it and what its default is.
 
 A command rigc runs itself refuses a long flag outside its help table by name
-with exit 2 before reading inputs or writing outputs. `rigc review` delegates
+with exit 2 before reading inputs or writing outputs. `render` refuses `--sets`
+and `--set` that way, and the refusal ends by saying that attachment sets are
+applied by the player (`@rig-c/play`, `setSets`) and a sheet for a set is
+rendered there. `rigc review` delegates
 its flags and help to `@rig-c/review` and returns that program's exit status.
 
 | Command | Does |

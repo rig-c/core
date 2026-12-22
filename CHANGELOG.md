@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.13.1
+
+Every file `build` writes is byte-identical to v3.13.0's.
+
+Nothing changes for existing callers of the CLI except the text of one refusal: `render --set` and `render --sets` still exit 2 with nothing written, and the message now ends by naming where attachment sets are applied.
+
+### Performance Improvements
+
+* `@rig-c/core/runtime` (experimental) skips a transform constraint whose six mixes are all zero at the posed time (#1839) (10c6b91b)
+* `@rig-c/core/runtime` (experimental) skips the per-frame physics preparation on a model with no physics constraint (#1843) (eaa91b29)
+* `@rig-c/core/runtime` (experimental) skips resetting the deform buffers on a frame that needs no reset. `RuntimePose.deform` keeps its type, its buffer identity and its values, and is now a getter on the prototype instead of an own property of each pose, so `Object.keys(pose)` no longer lists it. After the first read of `deform`, that pose resets the buffers on every frame, as before (#1844) (ba72ef56)
+
+### Bug Fixes
+
+* End the refusal of `render --set` and `render --sets` with where the work is done: `attachment sets are applied by the player (@rig-c/play, setSets), and a sheet for a set is rendered there`. No other flag or command carries the clause (#1849) (d65015dc)
+
 ## 3.13.0
 
 Every file `build` writes is byte-identical to v3.12.0's.

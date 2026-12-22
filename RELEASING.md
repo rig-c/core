@@ -28,6 +28,29 @@ Releases are not opened by a bot on every push to `main`:
   `package.json`, then gates and publishes `@rig-c/core`, `rig-c` and
   `spine-rigc`.
 
+### Which number a cut takes
+
+Read the commits since the last tag. The highest line that applies is the
+number:
+
+- **Major**: a change an existing rig or motion spec, named import or documented
+  command cannot survive. Its commit carries the `!` marker, and its changelog
+  section opens with the breaking changes. 2.0.0 stopped bringing `spine-core`
+  with the install; 3.0.0 removed the courtesy subpaths and the
+  `--profile spine-html` alias. [Queued for the next major](#queued-for-the-next-major)
+  collects what waits for one.
+- **Minor**: at least one `feat` commit. Fixes landing in the same cut do not
+  change that.
+- **Patch**: everything else. A repair is a patch, and so is a cut of
+  performance work, documentation, tests or CI with no `feat` in it.
+
+Moved `build` bytes do not choose the number. The notes of 2.45.1 and 2.51.1
+say the output moved on a repair, those of 2.20.0 and 2.40.0 on a feature; the
+notes say so either way
+([below](#what-the-release-notes-say-about-builds-bytes)). An entry marked
+experimental in [The import surface](#the-import-surface) is outside the major
+line until it stabilises.
+
 ### Squash commit grammar
 
 [`.github/workflows/squash-text.yml`](.github/workflows/squash-text.yml) runs
@@ -77,7 +100,15 @@ and approve pull requests" is not required.
    checkout beside it and its examples fetched (`bun run fetch-examples`
    there). This step checks the public scarf example's config, animation file
    and fetched inputs, including each wrapper's `layers.json`, by name before
-   packing or installing anything:
+   packing or installing anything.
+
+   The dependant's checkout has to be at the current commit of its default
+   branch: fetch it, and compare its `git rev-parse HEAD` with
+   `git ls-remote origin HEAD` there. The check reads whatever is checked out,
+   so a checkout that is behind passes without saying so. Record that commit's
+   SHA in the release pull request beside the result.
+
+   The block:
 
    <!-- release-dependant-example: the selftest runs this exact block with a stub comparison command -->
    ```sh
@@ -209,6 +240,27 @@ its own rigs held runs `bun tools/emit_hashes.ts run` over its own recipes
 from a clone of each tag — the tool does not ship — and compares the two
 documents.
 
+**`src/runtime` is outside this comparison.** `build` never loads it: no file
+outside `src/runtime` that ships imports it, only the tools and the selftest do,
+so `compare` prints `IDENTICAL` whatever a runtime change does. The positive
+form stays true of such a cut and says nothing about its poses. A cut whose
+diff since the previous tag touches `src/runtime` therefore also compares the
+two tags' runtimes directly:
+
+- pose every animation of the models the recipes build with each tag's own
+  runtime, on one machine, through the same sequence of steps, seeks and
+  restores to setup;
+- hash the pose buffers, clocks and events per animation, and require every
+  hash to be equal between the tags;
+- take the reading twice, once with `deform` never read and once with it read
+  on every pose, because reading that buffer changes which reset path the
+  poser takes.
+
+A difference is named in the notes like any other change. The release pull
+request records how many models, animations and poses were compared. No tool in
+the tree does this comparison; 3.13.1 was the first cut to carry it (19 models,
+54 animations).
+
 The negative form names what moved: the rows and files `compare` names, and
 the change that moved them.
 
@@ -264,7 +316,7 @@ resolves that tag to a full commit SHA, requires it to match the
 run's `GITHUB_SHA`, be an ancestor of `origin/main`, and match `"@rig-c/core"`
 version `X.Y.Z` in `package.json`, then gates and publishes that verified commit. It authenticates over OIDC (npm
 trusted publishing): the runner exchanges a short-lived GitHub token for a
-publish grant, so there is no `NPM_TOKEN` in this repository and no OTP to type.
+publish grant, so there is no `NPM_TOKEN` in this repository and no 2FA prompt to answer.
 That is what `id-token: write` in the `publish` job's permissions is for, and it is also
 what lets the publish carry `--provenance`. The registry side of it is
 configured — the fields are recorded below, and nothing there is outstanding.
@@ -596,8 +648,8 @@ would only surface as a failed publish.
 tokens** is on. It costs the automation nothing: trusted publishing presents no
 token at all, so there is none for that setting to disallow. What it closes is
 the unattended path — a token sitting on a machine, publishing without a human.
-The interactive fallback below still works, because an OTP is exactly what the
-setting asks for.
+The interactive fallback below still works, because the 2FA flow `npm publish`
+opens is exactly what the setting asks for.
 
 Two properties of that configuration are load-bearing in the workflow:
 
@@ -1675,14 +1727,15 @@ git fetch --tags
 git checkout vX.Y.Z              # the tagged tree
 bun install --frozen-lockfile
 bun run fetch-examples           # the corpus the selftest in prepublishOnly reads
-npm publish                      # runs prepublishOnly, then asks for the OTP
+npm publish                      # runs prepublishOnly, then opens the account's 2FA flow itself
 npm publish "$(bun scripts/alias_tarball.ts pack --name rig-c --out ../alias-rig-c)"   # each alias, from the same tree
 npm publish "$(bun scripts/alias_tarball.ts pack --name spine-rigc --out ../alias-spine-rigc)"
 ```
 
 The package's own `npm publish` takes no flags here — `publishConfig.access`
 in `package.json` already says `public`. This is how `spine-rigc@0.2.1` shipped. It authenticates
-as a logged-in human with a one-time password, which "require two-factor
+as a logged-in human through the 2FA flow `npm publish` opens itself, with
+nothing passed on the command line, which "require two-factor
 authentication and disallow tokens" permits; what that setting rules out is
 doing this from a script, unattended. Reach for it when the automation is broken
 and a release cannot wait — then fix the workflow.

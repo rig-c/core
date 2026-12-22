@@ -1,6 +1,7 @@
 /**
- * Whether release-please can read a commit message, asked of the parser
- * release-please itself uses (issue #1354).
+ * Whether `@conventional-commits/parser` can read a commit message, asked
+ * before the message lands on `main` (issue #1354). The `squash-text` workflow
+ * runs it on every pull request, and that check is what reads the message.
  *
  *     bun scripts/commit_parse.ts message <file | ->
  *     bun scripts/commit_parse.ts pr
@@ -11,35 +12,34 @@
  * of its body began with a code span holding a call, the conventional-commit
  * grammar reads `name(` at the start of a body line as the start of a footer
  * token, and the parser threw `unexpected token '(' at 20:23, valid tokens
- * [)]`. release-please catches that throw, logs it at debug level, counts the
- * commit as nothing and **concludes success** — so the release run was green
- * and opened no release pull request. A rule a person has to remember breaks
- * again; this reads the text before the merge, where the author can still
- * change it.
+ * [)]`. release-please, which opened releases then, caught that throw, logged
+ * it at debug level, counted the commit as nothing and **concluded success** —
+ * so the release run was green and opened no release pull request. A rule a
+ * person has to remember breaks again; this reads the text before the merge,
+ * where the author can still change it.
  *
- * ⭐ **The verdict is the release run's verdict because the parser is the
- * release run's parser.** `release.yml` runs `googleapis/release-please-action@v4`,
- * which resolved to 5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 on run 38147112861
+ * ⭐ **The parser is the one that release run used, not a look-alike.**
+ * release-please left `release.yml` on 2026-11-10 and no bot opens releases;
+ * the grammar it held `main` to is kept.
+ * `release.yml` ran `googleapis/release-please-action@v4`, which resolved to 5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 on run 38147112861
  * and logged `Running release-please version: 17.3.0`. That action's lockfile at
- * that SHA pins `@conventional-commits/parser` to **0.4.1**, which is also the
+ * that SHA pinned `@conventional-commits/parser` to **0.4.1**, which is also the
  * newest version the registry carries, and `package.json` pins the same version
  * exactly — not a range, and not a regex that looks like the grammar. On the
  * message of 1c04a03 this script prints `20:23` and the same error text the
- * release log printed, byte for byte. When the action moves to a release-please
- * that pins another parser, the devDependency moves with it.
+ * release log printed, byte for byte.
  *
- * What release-please does around the parser is mirrored here from its
+ * What release-please did around the parser is mirrored here from its
  * `build/src/commit.js` at 17.3.0 rather than imported, because importing it
- * means installing release-please and its thirty-odd runtime dependencies for
+ * meant installing release-please and its thirty-odd runtime dependencies for
  * a dozen lines: `preprocessCommitMessage` (a `BEGIN_COMMIT_OVERRIDE` …
  * `END_COMMIT_OVERRIDE` block in the pull request body replaces the commit
  * message outright), and `splitMessages` (`BEGIN_NESTED_COMMIT` …
  * `END_NESTED_COMMIT` blocks become messages of their own, and the rest is cut
  * before every blank line followed by a conventional header). Each resulting
- * part is handed to the parser on its own, as release-please hands it, so a
- * fault's position is printed twice: within the part, which is what the
- * release log would say, and within the whole text, which is where the author
- * edits.
+ * part is handed to the parser on its own, so a fault's position is printed
+ * twice: within the part, which is what the parser says, and within the whole
+ * text, which is where the author edits.
  *
  * 📜 **Which text the squash writes**, read from the repository's settings
  * (`gh api repos/rig-c/core`): `squash_merge_commit_title` is
@@ -57,7 +57,7 @@
  * block. So `pr` reads the commits on the branch, and the pull request title
  * only when there is more than one of them. The pull request body reaches the
  * squash on neither shape, and is read only for the override block, which
- * release-please reads from it at release time.
+ * this check parses in place of the squash text.
  *
  * ⚖️ `squashText` was replayed over the 100 newest merged pull requests (97 of
  * one commit, 3 of several) against the commit each landed as on `main`: 58
@@ -81,7 +81,7 @@
  * the squash subject, without ` (#N)` — the line the `ships` job reads a type
  * from (issue #1359), so that job and `pr` have one reader of what the squash
  * will say rather than two. `history` parses the newest `<n>` commits on `<ref>` (default `HEAD`) and
- * names each one release-please would have skipped.
+ * names each one the check would refuse.
  *
  * Exit codes: **0** every message parses; **1** at least one does not, each
  * named with its line, column and the line itself; **2** a usage error or a
@@ -94,7 +94,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parser } from '@conventional-commits/parser';
 
-/** One message release-please would hand to the parser, and where it starts in the text it came from. */
+/** One message handed to the parser, and where it starts in the text it came from. */
 export interface ReleasePart {
   text: string;
   /** Zero-based line of the text on which this part's first line sits, or null when the part is not one contiguous run of it. */
@@ -104,7 +104,7 @@ export interface ReleasePart {
 export interface ParseFault {
   /** The parser's own error text, unchanged. */
   error: string;
-  /** One-based position within the part, as the release log prints it. Null when the error carries none. */
+  /** One-based position within the part, as the parser prints it. Null when the error carries none. */
   partLine: number | null;
   partColumn: number | null;
   /** One-based line within the whole text, when the part can be placed in it. */
@@ -115,11 +115,15 @@ export interface ParseFault {
   partCount: number;
 }
 
+/** What reads a commit message here, as the output names it. */
+const PARSER = '@conventional-commits/parser';
+
 const CONVENTIONAL_SPLIT = /\r?\n\r?\n(?=(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\(.*?\))?: )/;
 
 /**
- * release-please 17.3.0's `preprocessCommitMessage` followed by its
- * `splitMessages`, with each part's starting line tracked where it has one.
+ * The text cut into the messages the parser is handed: what release-please
+ * 17.3.0 did in `preprocessCommitMessage` and then `splitMessages`, with
+ * each part's starting line tracked where it has one.
  */
 export function releasePleaseParts(message: string, pullRequestBody: string | null = null): { parts: ReleasePart[]; source: string; overridden: boolean } {
   if (pullRequestBody !== null) {
@@ -161,7 +165,7 @@ function splitMessages(message: string): ReleasePart[] {
   return [...out, ...nested];
 }
 
-/** Every fault release-please's parser raises on this message, in release-please's own order of parts. */
+/** Every fault the parser raises on this message, in the order of its parts. */
 export function parseFaults(message: string, pullRequestBody: string | null = null): ParseFault[] {
   const { parts, source } = releasePleaseParts(message, pullRequestBody);
   const wholeLines = source.split('\n');
@@ -188,7 +192,7 @@ export function describeFaults(label: string, faults: readonly ParseFault[]): st
   const lines: string[] = [];
   for (const fault of faults) {
     const where = fault.line !== null ? `line ${fault.line}:${fault.partColumn}` : fault.partLine !== null ? `line ${fault.partLine}:${fault.partColumn} of part ${fault.partIndex + 1}` : 'no position';
-    const part = fault.partCount > 1 ? ` (release-please reads part ${fault.partIndex + 1} of ${fault.partCount}, at ${fault.partLine}:${fault.partColumn})` : '';
+    const part = fault.partCount > 1 ? ` (the parser is handed part ${fault.partIndex + 1} of ${fault.partCount}, at ${fault.partLine}:${fault.partColumn})` : '';
     lines.push(`${label}: ${where}${part}: ${fault.error.replace(/\n/g, '\\n')}`);
     if (fault.lineText !== null) {
       lines.push(`  | ${fault.lineText}`);
@@ -263,14 +267,14 @@ export function judgeSquash(input: SquashInput & { body: string }): { exit: 0 | 
   const what = overridden ? 'the commit override' : 'the squash text';
   const lines = [
     subjectSource(input.commits.length) +
-      (overridden ? '; the pull request body carries BEGIN_COMMIT_OVERRIDE, which release-please reads instead of the squash text' : ''),
-    overridden ? 'the override release-please reads:' : 'the squash text, as GitHub writes it when the merge box is left alone:',
+      (overridden ? '; the pull request body carries BEGIN_COMMIT_OVERRIDE, which this check reads instead of the squash text' : ''),
+    overridden ? 'the override this check reads:' : 'the squash text, as GitHub writes it when the merge box is left alone:',
     ...source.split('\n').map((line) => `  > ${line}`),
   ];
   const faults = parseFaults(text, input.body);
-  if (faults.length === 0) return { exit: 0, lines: [...lines, `release-please parses ${what}`], faults };
+  if (faults.length === 0) return { exit: 0, lines: [...lines, `${PARSER} parses ${what}`], faults };
   lines.push(...describeFaults(what, faults));
-  lines.push('release-please would skip this landing, and its release run would still conclude success.');
+  lines.push(`The squash-text check refuses this landing: ${PARSER} cannot parse ${what}.`);
   if (faults.some((fault) => (fault.line ?? fault.partLine) === 1)) {
     lines.push(
       `The subject has to open with a conventional type, \`type(scope): …\` — and the subject is ${input.commits.length === 1 ? "the one commit's own, so amend it" : 'the pull request title, so edit it'}.`,
@@ -340,7 +344,7 @@ function main(argv: string[]): number {
     const text = rest[0] === '-' ? readFileSync(0, 'utf8') : readFileSync(rest[0], 'utf8');
     const faults = parseFaults(text);
     if (report(rest[0] === '-' ? 'stdin' : rest[0], faults) !== 0) return 1;
-    console.log('release-please parses this message');
+    console.log(`${PARSER} parses this message`);
     return 0;
   }
   if ((mode === 'pr' || mode === 'subject') && rest.length === 0) {
@@ -376,7 +380,7 @@ function main(argv: string[]): number {
         report(`${sha.slice(0, 12)} ${message.split('\n')[0].slice(0, 72)}`, faults);
       }
     }
-    console.log(`${entries.length - failed} of ${entries.length} commit(s) on ${ref} parse; ${failed} would be skipped by release-please`);
+    console.log(`${entries.length - failed} of ${entries.length} commit(s) on ${ref} parse; ${failed} would be refused by the squash-text check`);
     return failed === 0 ? 0 : 1;
   }
   console.error('usage: bun scripts/commit_parse.ts message <file | -> | pr | subject | history <n> [<ref>]');

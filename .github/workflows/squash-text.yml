@@ -7,16 +7,15 @@
 # written there has to re-run it).
 #
 # 🚨 **The incident.** The squash of #1352 (1c04a03) opened no release. Line 20
-# of its body began with a code span holding a call, release-please's commit
-# parser threw `unexpected token '(' at 20:23`, and release-please logged that
-# at debug level, counted zero commits and concluded **success** — the release
-# run was green and shipped nothing. That run cannot be made to fail without
-# replacing release-please, which is out of scope; this reads the same text
-# before the merge, where the author can still change it.
+# of its body began with a code span holding a call, the commit parser
+# threw `unexpected token '(' at 20:23`, and release-please, which opened
+# releases then, logged that at debug level, counted zero commits and concluded
+# **success** — the release run was green and shipped nothing. release-please
+# left release.yml on 2026-11-10 and no bot opens releases; this check is what
+# reads the text now, before the merge, where the author can still change it.
 #
-# ⭐ The parser is release-please's own: `@conventional-commits/parser` at the
-# version the action's lockfile pins, a devDependency pinned exactly, so the
-# verdict here is the release run's verdict and not a look-alike of it.
+# ⭐ The parser is `@conventional-commits/parser`, a devDependency pinned
+# exactly at the version that release run used.
 # `scripts/commit_parse.ts` carries the measurement, and which text the squash
 # writes — read from the repository settings (`COMMIT_OR_PR_TITLE`,
 # `COMMIT_MESSAGES`): the branch's commit messages, and the pull request title
@@ -65,12 +64,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
 
-      - name: release-please parses the text the squash will write
+      - name: The conventional-commits parser reads the text the squash will write
         # 🔒 Through the environment and never interpolated into the script. A
         # pull request title and body are written by whoever opened it, so
         # `${{ }}` inside `run:` would be executing a stranger's text. The body
         # never reaches the squash; it is read for one thing, the
-        # BEGIN_COMMIT_OVERRIDE block release-please reads from it instead.
+        # BEGIN_COMMIT_OVERRIDE block the check reads from it instead.
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}

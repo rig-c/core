@@ -1549,10 +1549,14 @@ serves until a publish makes it one; how the rig *looks* is `rigc check`'s
 question and not this one; and a green run is one platform's answer, the runner's.
 
 🖥️ **Which platforms answer.** The `installs` gate is one Linux runner on the
-Bun the action resolves that day. Beside it, the `installs-matrix` job in
+newest Bun that day (`bun-version: latest`). Beside it, the `installs-matrix` job in
 [`ci.yml`](.github/workflows/ci.yml) runs the same `bun run smoke` across a
 macOS runner and a Windows runner ([#1214](https://github.com/rig-c/core/issues/1214)),
-each on the Bun the action resolves that day. It is not a required check. A red
+each on the newest Bun that day. The selftest shards and their merge, and the
+publish and its confirmation, run the Bun that `packageManager` in `package.json`
+pins, because the memory base holds one row per Bun release line and the merge
+refuses a line with no row ([#1850](https://github.com/rig-c/core/issues/1850)).
+`installs-matrix` is not a required check. A red
 macOS or Windows leg names a platform the package does not yet install and run
 on. `package.json` declares `engines.bun` (`>=1.4.0`), and that floor is
 declared rather than tested in CI: older `1.4.x` releases are untested until an

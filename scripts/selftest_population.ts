@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Expression, Node } from 'typescript';
+import type { Expression, Node } from 'typescript-api';
 
 const ENTRY = 'selftest.ts';
 const DIRECTORY = 'selftest';
@@ -210,7 +210,7 @@ function staticClosure(root: string): Set<string> {
 
 function relocatedPathFaults(root: string, paths: readonly string[]): string[] {
   // Digest-only callers of selftestSourcePaths do not need the parser.
-  const ts: typeof import('typescript') = require('typescript');
+  const ts: typeof import('typescript-api') = require('typescript-api');
   const faults: string[] = [];
   for (const path of paths) {
     const source = ts.createSourceFile(path, readFileSync(join(root, path), 'utf8'), ts.ScriptTarget.Latest, true);

@@ -326,8 +326,8 @@ session rotated — the reader rule above, measured on ourselves. So it is here.
 
 | Command | Checks |
 | --- | --- |
-| `bun run typecheck` | `bunx tsc --noEmit` over the paths `tsconfig.json`'s `include` names — read it there rather than from a copy here, which is how this cell came to be missing two of them. `strict: true` since 2026-10-02 — the comment in that file carries the measurement that raised it |
-| `bun run lint` | three named rules as **errors**: `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-unused-vars` and `no-duplicate-imports` (also run on staged files by `.githooks/pre-commit` once `bun run hooks` has set `core.hooksPath`). `eslint.config.js` says why it is only those three |
+| `bun run typecheck` | TypeScript 7's `tsc --noEmit` over the paths `tsconfig.json`'s `include` names — read it there rather than from a copy here, which is how this cell came to be missing two of them. `strict: true` since 2026-10-02 — the comment in that file carries the measurement that raised it |
+| `bun run lint` | three named rules as **errors**: `@typescript-eslint/no-explicit-any`, `@typescript-eslint/no-unused-vars` and `no-duplicate-imports` (also run on staged files by `.githooks/pre-commit` once `bun run hooks` has set `core.hooksPath`). It is `bun lint`, which needs the Bun `.bun-version` names or a newer one: `scripts/bun.sh` finds it on `PATH`, in `~/.bun-versions/<version>/bin` or in `~/.bun/bin`, and stops by name when there is none. `bunfig.toml` says why it is only those three |
 | `bun run selftest` | the validator's own negative controls, on fixtures it generates. Add `--cuts <cuts.json>` to gate a project's real cuts as well — see *The selftest and its fixtures* |
 | `bun run selftest -- --only <suite>[,<suite>…]` | one squad's own suite while iterating — a partial run exits 2 when green (1 when red), prints `SKIP` for every suite it did not run and never the summary; the full run is the only verdict on the tree. ⚠️ The `cli` suite's non-blocking-pipe controls (CLI118–CLI121, issue #1493) start each child through a `perl` shim that sets `O_NONBLOCK` on its stdout again: from Bun 1.4.3 a parent's `spawn` hands the child an inherited pipe put back into blocking mode, so without the shim nothing can be cut and a blocking pipe would read as a pass — measured on linux and macOS, every parent × child pair |
 | `bun run smoke` | the **package**, rather than the tree: pack, install into an empty directory, build a rig from the install. Needed when a change touches `files`, `bin/`, a runtime import that crosses a directory, or the dependency — a green checkout cannot see any of those. It installs packages, so unlike the three above it needs a network. CI runs it in `installs` and again across macOS, Windows and Linux in `installs-matrix` (both on the newest Bun; the selftest and the release run the one `packageManager` pins, and the `engines.bun` floor is declared, not tested in CI). `-- --source registry --version X --wait N` asks the same question of the artifact npm serves, which is what a cut is confirmed with, and answers it in four exit codes: a version the registry has not served yet is **3** and is not a package that failed. RELEASING.md *Whether the tarball runs* says what it proves, what it cannot, and how long the registry has been measured to take |
@@ -361,7 +361,7 @@ private repository — a fresh clone can run it, and CI does.
 summary. Extracted suites live in `selftest/suites/<only-name>.ts`, shared
 helpers and state in `selftest/support/`, and existing `selftest_*.ts` suites
 stay beside the entry point. TypeScript explicitly includes all these sources.
-ESLint uses its repository-wide TypeScript glob.
+`bun lint` uses the repository-wide glob in `bunfig.toml`.
 
 ⛔ **The editor round trip (`tools/editor_roundtrip.ts`) is not, and must not
 become, a selftest control.** CI has no editor; a control that needed one would

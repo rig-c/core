@@ -4,7 +4,7 @@
   // is ESNext, `types` is bun, and adding DOM there would let `src/` type-check
   // against globals Bun does not have). The root `include` therefore does not
   // list `viewer/`, and this file is what an editor and a manual
-  // `bunx tsc -p viewer --noEmit` read instead. `bun run lint` still covers
+  // `node node_modules/typescript/bin/tsc -p viewer --noEmit` read instead. `bun run lint` still covers
   // `viewer/**` — the no-any rule needs no type information.
   "compilerOptions": {
     "target": "ESNext",

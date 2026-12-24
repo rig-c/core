@@ -264,9 +264,10 @@ import { basename, delimiter, dirname, join, relative, resolve } from 'node:path
 // ⚠️ This sentence opened with `The one gate` while there were two. The count is
 // removed rather than raised, for the same reason #617 took one out of the header
 // above: nothing derived it, and the next one to arrive would find it stale too.
-// Dev-only — `selftest.ts` ships in no package, and `bunx tsc` already makes
-// this a first-class dependency of the tree.
-import ts from 'typescript';
+// Dev-only — `selftest.ts` ships in no package. `typescript-api` is TypeScript
+// 5.9, an alias in package.json: TypeScript 7, which `bun run typecheck` runs,
+// exports no compiler API.
+import ts from 'typescript-api';
 import { AtlasAttachmentLoader, SkeletonJson, TextureAtlas } from '@esotericsoftware/spine-core';
 import { compile, editorNamesInOrder, fileAnimationOrder, fileSkinOrder, editorSkinOrder, editorSlotKeyOrder, keyedOrder } from './src/compile.ts';
 import { MODEL_DOCUMENT_FILE, modelDocument, pagesOfAtlas } from './src/model.ts';

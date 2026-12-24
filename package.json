@@ -99,9 +99,9 @@
     "smoke": "bun scripts/install_smoke.ts",
     "verify:nova": "bun scripts/verify_nova.ts",
     "hooks": "([ -e .git ] && [ -f .githooks/pre-commit ] && [ \"$(git config --get core.hooksPath 2>/dev/null)\" != .githooks ] && git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks >/dev/null 2>&1 || true)",
-    "typecheck": "bun run hooks && bunx tsc --noEmit",
-    "typecheck:runs": "bunx tsc --noEmit -p tsconfig.runs.json",
-    "lint": "bun run hooks && bunx eslint .",
+    "typecheck": "bun run hooks && node node_modules/typescript/bin/tsc --noEmit",
+    "typecheck:runs": "node node_modules/typescript/bin/tsc --noEmit -p tsconfig.runs.json",
+    "lint": "bun run hooks && bash scripts/bun.sh lint --no-script .",
     "fetch-examples": "bash scripts/fetch-examples.sh",
     "bench:usage": "bun bench/count_features.ts",
     "viewer": "vite --config viewer/vite.config.ts",
@@ -111,12 +111,11 @@
     "@conventional-commits/parser": "0.4.1",
     "@esotericsoftware/spine-core": "4.3.13",
     "@types/bun": "^1.4.0",
-    "eslint": "10.9.0",
     "phaser": "3.90.0",
     "pixi.js": "8.22.0",
     "spine-html": "^0.4.1",
-    "typescript": "^5.9.3",
-    "typescript-eslint": "8.67.0",
+    "typescript": "7.1.2",
+    "typescript-api": "npm:typescript@5.9.3",
     "vite": "^8.2.2"
   }
 }

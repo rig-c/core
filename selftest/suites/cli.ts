@@ -41,7 +41,7 @@ import { filesUnder as renderHashedFiles } from '../../tools/render_hashes.ts';
 import { MODEL_DOCUMENT_FILE } from '../../src/model.ts';
 import { bytesApart, buildBytes } from '../support/build-byte-probes.ts';
 import { parseAtlasText, type ParsedAtlas, pageFootprint } from '../../src/atlas.ts';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { entryCommands, COMMANDS } from '../../src/cli/shared.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { runCli } from '../support/run-cli.ts';

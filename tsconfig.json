@@ -1,7 +1,7 @@
 {
   // Type-check only. Bun runs the .ts sources directly, so nothing here emits —
   // `bun run typecheck` exists to catch what the runtime would hit later, and to
-  // make `no-explicit-any` mean something (see eslint.config.js).
+  // make `no-explicit-any` mean something (see bunfig.toml).
   "compilerOptions": {
     "target": "ESNext",
     "lib": ["ESNext"],

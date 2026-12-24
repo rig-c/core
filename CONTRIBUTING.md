@@ -28,10 +28,15 @@ every assertion behaved as written.
 Three commands, all of them fast, and CI runs the same three:
 
 ```bash
-bun run typecheck    # bunx tsc --noEmit
-bun run lint         # one rule: @typescript-eslint/no-explicit-any, as an error
+bun run typecheck    # tsc --noEmit, TypeScript 7
+bun run lint         # bun lint with the three rules in bunfig.toml, as errors
 bun run selftest     # the validator's own negative controls
 ```
+
+`bun run lint` and the pre-commit hook need the Bun `.bun-version` names, or a
+newer one. `scripts/bun.sh` looks on `PATH`, then in
+`~/.bun-versions/<version>/bin` and `~/.bun/bin`, so it can sit beside the Bun
+that runs the selftest, which `packageManager` in `package.json` pins.
 
 `bun run selftest` needs no arguments and no assets — it generates its own
 fixtures. A build of a generated fixture or probe lands inside that fixture's

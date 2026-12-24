@@ -996,7 +996,7 @@ server serves nothing outside `bench/` and `examples/`, and `vite build` fails
 on purpose. `viewer/` is not in `package.json`'s `files`, so it never ships
 either; it is also outside the root `tsconfig.json` (it needs the DOM lib, which
 the rest of the repository must not have) and is type-checked on its own with
-`bunx tsc -p viewer --noEmit`. `bun run lint` covers it like everything else.
+`node node_modules/typescript/bin/tsc -p viewer --noEmit`. `bun run lint` covers it like everything else.
 
 ## What exists today
 
@@ -1248,8 +1248,8 @@ one command that runs *before* a spec exists rather than after — see
 ## Checks
 
 ```bash
-bun run typecheck    # bunx tsc --noEmit over cli.ts, selftest.ts, src/, bench/, tools/, fixtures/
-bun run lint         # one rule: @typescript-eslint/no-explicit-any, as an error
+bun run typecheck    # tsc --noEmit over cli.ts, selftest.ts, src/, bench/, tools/, fixtures/
+bun run lint         # bun lint with the three rules in bunfig.toml, as errors
 bun run selftest     # the validator's own negative controls (next section)
 ```
 
@@ -1258,7 +1258,7 @@ All three run on every push and pull request —
 directly, so the first two are not on the path of anything; they exist because a
 convention nothing checks is a convention. `tsconfig.json` is full `strict`
 since 2026-10-02 and says in place what was measured before raising it;
-`eslint.config.js` says why it carries exactly one rule.
+`bunfig.toml` says why it carries exactly three rules.
 
 ## Selftest
 
@@ -1342,7 +1342,7 @@ when the run's total grew around it (issue #439).
 ## Layout
 
 ```
-tsconfig.json   type-check config (noEmit); eslint.config.js — the no-any gate
+tsconfig.json   type-check config (noEmit); bunfig.toml — the lint gate
 cli.ts          build / validate / explain / diff / check / bonedist / bench / render / preview / vote / pose
 selftest.ts     the validator's own negative controls, and diff's, bonedist's and check's
 fixtures/       public.ts — the three synthetic cuts the selftest breaks

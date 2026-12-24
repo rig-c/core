@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-if [ ! -x ./node_modules/.bin/eslint ]; then
-  echo "pre-commit: ./node_modules/.bin/eslint not found; run 'bun install --frozen-lockfile' first." >&2
-  exit 1
-fi
+# Stops the commit when there is no Bun new enough to lint with.
+bash scripts/bun.sh --version >/dev/null
 
 files=()
 while IFS= read -r -d '' file; do
@@ -19,4 +17,4 @@ if [ "${#files[@]}" -eq 0 ]; then
   exit 0
 fi
 
-exec ./node_modules/.bin/eslint --no-warn-ignored -- "${files[@]}"
+exec bash scripts/bun.sh lint --no-script --no-warn-ignored -- "${files[@]}"

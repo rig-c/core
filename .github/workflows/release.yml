@@ -297,6 +297,20 @@ jobs:
             fi
           fi
 
+      # The reader below falls back to the full chain, whose `bun lint` needs the
+      # Bun `.bun-version` names; everything else here runs on the one
+      # `packageManager` in package.json pins, as in selftest-shards.yml.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+          # The Bun set up next lands on the same path: a cache of this one would hold that one.
+          no-cache: true
+      - name: Put the lint Bun where scripts/bun.sh looks
+        run: |
+          pin="$(cat .bun-version)"
+          mkdir -p "$HOME/.bun-versions/$pin/bin"
+          mv "$HOME/.bun/bin/bun" "$HOME/.bun-versions/$pin/bin/bun"
+
       - uses: oven-sh/setup-bun@v2
 
       - uses: actions/setup-node@v4

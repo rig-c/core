@@ -9,7 +9,7 @@ import { MeshError } from '../../src/mesh.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import { compile, CompileError } from '../../src/compile.ts';
 import { findingLine } from '../../src/ingest.ts';
 import { TransformError } from '../../src/transform.ts';

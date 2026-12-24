@@ -3,7 +3,7 @@ import { type TallyHarnessSources, readTallyHarnessSources } from '../support/ha
 import { raisedBy } from '../support/plant-faults.ts';
 import { reportCase, probeDetail, firstFew } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
-import ts from 'typescript';
+import ts from 'typescript-api';
 
 /**
  * What a row says when a plant was not caught. The population of the sweep

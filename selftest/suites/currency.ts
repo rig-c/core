@@ -39,7 +39,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import * as rendererReads from '../../src/render_read.ts';
 import * as rendererImplementation from '../../src/render_shared.ts';
 import { MeshAttachment, SequenceModeValues, SequenceMode, TextureAtlas } from '@esotericsoftware/spine-core';

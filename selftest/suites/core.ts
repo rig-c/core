@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import ts from 'typescript';
+import ts from 'typescript-api';
 import {
   AnimationState,
   AnimationStateData,

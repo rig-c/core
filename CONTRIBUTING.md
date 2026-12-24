@@ -33,10 +33,11 @@ bun run lint         # bun lint with the three rules in bunfig.toml, as errors
 bun run selftest     # the validator's own negative controls
 ```
 
-`bun run lint` and the pre-commit hook need the Bun `.bun-version` names, or a
-newer one. `scripts/bun.sh` looks on `PATH`, then in
-`~/.bun-versions/<version>/bin` and `~/.bun/bin`, so it can sit beside the Bun
-that runs the selftest, which `packageManager` in `package.json` pins.
+CI and the release run all three on the Bun that `packageManager` in
+`package.json` pins. `bun run lint` and the pre-commit hook need that release
+line or a newer one: `scripts/bun.sh` looks on `PATH`, then in
+`~/.bun-versions/<version>/bin` and `~/.bun/bin`, so it can sit beside an older
+Bun.
 
 `bun run selftest` needs no arguments and no assets — it generates its own
 fixtures. A build of a generated fixture or probe lands inside that fixture's

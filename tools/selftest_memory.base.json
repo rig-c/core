@@ -50,6 +50,23 @@
           "run-tally": 23
         }
       }
+    },
+    {
+      "platform": "linux",
+      "bunLine": "1.5",
+      "highWater": 427,
+      "suites": 98,
+      "bun": "1.5.0",
+      "children": {
+        "jobs": 4,
+        "suites": {
+          "core": 466,
+          "mesh-compare": 318,
+          "packer": 311,
+          "render-hashes": 144,
+          "run-tally": 27
+        }
+      }
     }
   ]
 }

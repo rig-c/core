@@ -177,7 +177,9 @@ are always the tracked file's, the ones the ceiling reads, never the file named
 after `--memory-base-children`, which is overwritten unread. A run that
 measured no child keeps the tracked figures. The parent's high-water is still
 written as the one-process run measured it. The linux figures were written from
-CI run 37340730277 (main at `f657d83`), on Bun 1.4.2; darwin's row is Bun
+CI run 37340730277 (main at `f657d83`), on Bun 1.4.2, and the Bun 1.5 row from
+run 51661405755 (a one-process `--memory-base` run of `161512a7` on Bun 1.5.0,
+issue #1857); darwin's row is Bun
 1.3's (written on 1.3.11), so a darwin run on another Bun line is the HOLE
 until `--memory-base` writes that line's row on a laptop at `--jobs 2`. A
 `selftest-memory/1` document — one children's figure per platform — still

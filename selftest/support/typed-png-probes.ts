@@ -1,6 +1,6 @@
 import { PNG_SIGNATURE, pngChunk, Plate } from '../../tools/plate.ts';
 import { writeFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { deflate9 } from '../../src/deflate.ts';
 
 /** Palette and pixel plan for one synthetic part, in a colour type `Plate` cannot write. */
 interface TypedPng {
@@ -58,7 +58,7 @@ function writeTypedPng(path: string, width: number, height: number, spec: TypedP
       pngChunk('tRNS', spec.colourType === 0 ? new Uint8Array([0, 30]) : new Uint8Array([0, 30, 0, 40, 0, 50])),
     );
   }
-  parts.push(pngChunk('IDAT', new Uint8Array(deflateSync(raw, { level: 9 }))));
+  parts.push(pngChunk('IDAT', deflate9(raw)));
   parts.push(pngChunk('IEND', new Uint8Array(0)));
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
@@ -96,7 +96,7 @@ function writeGreyAlphaPng(path: string, width: number, height: number): void {
   const parts = [
     PNG_SIGNATURE,
     pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', new Uint8Array(deflateSync(raw, { level: 9 }))),
+    pngChunk('IDAT', deflate9(raw)),
     pngChunk('IEND', new Uint8Array(0)),
   ];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));

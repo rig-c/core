@@ -4,19 +4,24 @@
  * `src/png.ts` reads 26 bytes of header because that is all the compiler needs;
  * this writes whole files, because a rig has to have something to point at
  * before its art exists — synthetic stand-in plates, reference frames, the
- * selftest's own fixtures. Node's zlib is the only thing it leans on, so the
- * rigc package still has exactly one dependency.
+ * selftest's own fixtures. It writes with the deflate rigc carries
+ * (`src/deflate.ts`), so a file's bytes do not depend on the runtime, and reads
+ * with the runtime's inflate, which has one right answer.
  *
  * Straight (non-premultiplied) alpha, colour type 6. Premultiplied alpha is the
  * single most consequential export setting to get wrong — the renderer does not
  * un-premultiply, so every part gains a dark rim — and a writer that cannot
  * produce it is the cheapest possible guarantee.
  */
-import { deflateSync, inflateSync } from 'node:zlib';
+import { inflateSync } from 'node:zlib';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { drawText, textWidth } from './font5x7.ts';
+import { deflate9 } from '../src/deflate.ts';
 import { assertPng, NotAPngError } from '../src/png.ts';
 import { hypot2 } from '../src/numeric.ts';
+
+/** For a dependant that writes PNG chunks of its own, an APNG's `fdAT` among them. */
+export { deflate9 };
 
 export type RGBA = [number, number, number, number];
 
@@ -213,7 +218,7 @@ export function encodePng(width: number, height: number, rgba: Uint8Array): Uint
   const parts = [
     PNG_SIGNATURE,
     pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', new Uint8Array(deflateSync(raw, { level: 9 }))),
+    pngChunk('IDAT', deflate9(raw)),
     pngChunk('IEND', new Uint8Array(0)),
   ];
   const total = parts.reduce((n, p) => n + p.length, 0);

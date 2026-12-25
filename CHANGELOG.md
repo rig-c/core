@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.14.0
+
+Every file `build` writes is byte-identical to v3.13.1's.
+
+On Bun 1.4.0 to 1.4.5 that includes the page PNGs of `build --pack`. On Bun 1.5.0 those pages move, with every other PNG file, as below.
+
+**Read before upgrading:**
+
+* On Bun 1.5.0, every PNG file rigc encodes has different bytes from the one 3.13.1 and earlier write there, with the same pixels: the packed pages of `build --pack` and `repack`, and the pictures of `render`, `check` and the other commands that draw. Bun 1.5.0 compresses differently from Bun 1.4.x, and 3.14.0 goes back to the bytes of Bun 1.4.0 to 1.4.5. A record of PNG file hashes taken on those releases still matches. One taken with 3.13.x on Bun 1.5.0 has to be taken again once.
+* `src/deflate.wasm` is read from beside its module when the first PNG is written. Code that bundles `@rig-c/core/plate` and writes PNGs has to place that file next to the bundle.
+* Writing a PNG costs more: the deflate step takes about 4.4 times the CPU of Bun 1.5.0's own call, and rendering the whole gallery about 1.1 times. The package is about 53 KB larger unpacked.
+
+### Features
+
+* Write every PNG with a deflate carried in the package, zlib-ng 2.3.3 compiled to WebAssembly, instead of the runtime's zlib. It is the library behind `deflateSync` in Bun 1.4.0 to 1.4.5, so a PNG's bytes are the ones those releases wrote, and no longer depend on the runtime: Bun 1.4.x, Bun 1.5.0 and Node get the same ones. `deflate9(raw)` is exported from `@rig-c/core/plate` for a caller that writes PNG chunks of its own (#1860) (82ddbd1a)
+
 ## 3.13.1
 
 Every file `build` writes is byte-identical to v3.13.0's.

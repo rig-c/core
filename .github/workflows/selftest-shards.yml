@@ -145,20 +145,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
-      # Two Buns, on purpose. `bun lint` needs the one `.bun-version` names; the
-      # merge below runs on the one `packageManager` in package.json pins, as the
-      # shards do, because the memory base holds a row per Bun release line.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-          # The Bun set up next lands on the same path: a cache of this one would hold that one.
-          no-cache: true
-      - name: Put the lint Bun where scripts/bun.sh looks
-        run: |
-          pin="$(cat .bun-version)"
-          mkdir -p "$HOME/.bun-versions/$pin/bin"
-          mv "$HOME/.bun/bin/bun" "$HOME/.bun-versions/$pin/bin/bun"
-
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
 

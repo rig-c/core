@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Runs bun with the given arguments on a Bun new enough for `bun lint`: the major.minor of .bun-version or later.
+# Runs bun with the given arguments on a Bun new enough for `bun lint`: the major.minor package.json's `packageManager` pins, or later.
 # Looks on PATH, then in ~/.bun-versions/<version>/bin and ~/.bun/bin. `bun run lint` and the pre-commit hook share it.
 # Before 1.5, `bun lint` runs the package's own `lint` script, so an older Bun must never reach the command.
 set -eo pipefail
 
-pin=$(cat "$(dirname "${BASH_SOURCE[0]}")/../.bun-version")
+pin=$(sed -n 's/^ *"packageManager": "bun@\([0-9][0-9.]*\)".*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../package.json")
+if [ -z "$pin" ]; then
+  echo "package.json names no Bun in \"packageManager\" (\"bun@<version>\")." >&2
+  exit 1
+fi
 IFS=. read -r need_major need_minor _ <<< "$pin"
 found=none
 for bun in "$(command -v bun || true)" "$HOME/.bun-versions/$pin/bin/bun" "$HOME/.bun/bin/bun"; do

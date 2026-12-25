@@ -1608,8 +1608,6 @@ each on the newest Bun that day. The selftest shards and their merge, and the
 publish and its confirmation, run the Bun that `packageManager` in `package.json`
 pins, because the memory base holds one row per Bun release line and the merge
 refuses a line with no row ([#1850](https://github.com/rig-c/core/issues/1850)).
-The merge job and the publish job also install the Bun `.bun-version` names, for
-`bun run lint` alone.
 `installs-matrix` is not a required check. A red
 macOS or Windows leg names a platform the package does not yet install and run
 on. `package.json` declares `engines.bun` (`>=1.4.0`), and that floor is

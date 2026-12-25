@@ -420,6 +420,8 @@ const AGREED_IN_1230 = 'rig-parts#126 agreed (docs/MESH_REDUCTION.md, P1 and P2)
  * (`MeshMeasureInput.skinning`), added by issue #1294 on `rig-c/mesh`, which the measurement already lives behind.
  */
 const AGREED_IN_1294 = 'rig-parts#126 agreed (docs/MESH_REDUCTION.md §7, Q3), issue #1294';
+/** The deflate the PNG writer uses, for the dependant that writes APNG with the same call and switches in a card of its own. */
+const AGREED_IN_1860 = "agreed for parts' APNG writer, issue #1860";
 /**
  * The poser a runtime-free web player links (issue #1275): rig-play poses
  * `skeleton.model.json` with rigc's own core and was seen importing these from
@@ -535,6 +537,7 @@ const OBSERVED_SYMBOLS: ObservedEntry[] = [
     values: { decodePng: 'function', encodePng: 'function', PNG_SIGNATURE: 'constant', pngChunk: 'function' },
     types: [],
   },
+  { entry: './plate', observed: AGREED_IN_1860, needsRuntime: false, values: { deflate9: 'function' }, types: [] },
   { entry: './font5x7', observed: OBSERVED_IN_1167, needsRuntime: false, values: { drawText: 'function', GLYPH_H: 'constant' }, types: [] },
   {
     entry: './transform',

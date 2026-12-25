@@ -14801,6 +14801,7 @@ import { runDeformWindingSuite } from './selftest/suites/deform-winding.ts';
 import { runGeometryExportSuite } from './selftest/suites/geometry-export.ts';
 import { runLeverSuite } from './selftest/suites/lever.ts';
 import { runLoopSeamSuite } from './selftest/suites/loop-seam.ts';
+import { runPngDeflateSuite } from './selftest/suites/png-deflate.ts';
 import { runPngTransparencySuite } from './selftest/suites/png-transparency.ts';
 import { runPolygonSuite } from './selftest/suites/polygon.ts';
 import { runRenderEnvironmentSuite } from './selftest/suites/render-environment.ts';
@@ -14968,6 +14969,7 @@ function main(): void {
   tally.of('rig-spec', runRigSuite);
   tally.of('static-rig', runStaticRigSuite);
   tally.of('png-transparency', runPngTransparencySuite);
+  tally.of('png-deflate', runPngDeflateSuite);
   tally.of('draw-order', runDrawOrderSuite);
   tally.of('key-time', runKeyTimeSuite);
   tally.of('event', runEventSuite);
@@ -15610,7 +15612,9 @@ function main(): void {
       `+ ${tolerances} legal edits the gate had to accept, + ${n('static-rig')} static-rig controls, ` +
       '+ ' + n('png-transparency') + ' PNG transparency controls (indexed, greyscale and truecolour art whose transparency lives in a tRNS ' +
       'chunk, a greyscale+alpha file, a genuinely opaque part the gate still refuses, and the wording of that ' +
-      'refusal), + ' + n('slot-attribution') + ' slot-attribution ' +
+      'refusal), + ' + n('png-deflate') + ' PNG-deflate controls (the carried module held to its recorded hash and its output to a named ' +
+      "runtime's, input by input, with a moved byte and another level both refused, and no other deflate on a path that writes a PNG), " +
+      '+ ' + n('slot-attribution') + ' slot-attribution ' +
       'controls (a blob one part dominates, and two parts that are two blobs), + ' + n('draw-order') + ' draw-order controls, ' +
       '+ ' + n('key-time') + ' key-time controls, + ' + n('event') + ' event controls (2 of them a spine-core round trip of the firings), ' +
       '+ ' + n('constraint-deform') + ' constraint- and deform-timeline controls (12 of them a spine-core round trip that reads the ik and ' +

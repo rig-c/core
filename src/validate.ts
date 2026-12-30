@@ -60,22 +60,13 @@ import {
 // A19 needs the DECODED page, not its header, to measure one region's own
 // rectangle on a shared page.
 import { BEZIER_POINTS, curveStorage, surveyDeformKeys, surveySpineDeformCombinations } from './deformmeasure.ts';
-import {
-  LEGACY_BONE_INHERIT_KEY,
-  spineGeneration,
-  TOPLEVEL_CONSTRAINT_ARRAYS,
-  type SpineGeneration,
-} from './generation.ts';
+import { LEGACY_BONE_INHERIT_KEY, spineGeneration, TOPLEVEL_CONSTRAINT_ARRAYS, type SpineGeneration } from './generation.ts';
 import { posedNumbersOf } from './render.ts';
 import { documentStage, documentStageBox } from './validate/document-stage.ts';
 import { poseParts, poseReading } from './validate/pose-reading.ts';
 import { polygonRunFindings, linkGeometryFinding } from './validate/geometry-findings.ts';
 import { notAValue, pushValue } from './validate/value-walk.ts';
-import {
-  CHANNELS_BY_KIND,
-  physicsRuleFor,
-  walkTimelines,
-} from './timelines.ts';
+import { physicsRuleFor, walkTimelines } from './timelines.ts';
 import type { RigInfo } from './types.ts';
 import { ASSERTION_KIND, kindRunsUnder, resolveProfile, type AssertionProfile } from './assertions/kinds.ts';
 import { verdictHarness, type Failure } from './assertions/harness.ts';
@@ -135,27 +126,33 @@ import { a26SlotDrawOrder } from './assertions/bodies/a26.ts';
 import { a29StrokeWithinContactDepth } from './assertions/bodies/a29.ts';
 import { a30StrokeWithinCapContainment } from './assertions/bodies/a30.ts';
 import { a32EventKeysResolve } from './assertions/bodies/a32.ts';
-import {
-  SKIP_NO_ATLAS_PAGE,
-  SKIP_NO_SKELETON,
-  SKIP_NO_TIMELINE,
-} from './assertions/reasons.ts';
+import { SKIP_NO_ATLAS_PAGE, SKIP_NO_SKELETON, SKIP_NO_TIMELINE } from './assertions/reasons.ts';
 import type { DeformSurveyFacts } from './assertions/facts/deform_survey.ts';
 import type { AnimationDurationFacts } from './assertions/facts/animation_durations.ts';
 import type { TwoColourFacts } from './assertions/facts/two_colour.ts';
-import { entryAddress, type EntryAddress, type SequenceFacts, type SequenceSkinEntry, type SequenceTimeline } from './assertions/facts/sequences.ts';
+import {
+  entryAddress,
+  type EntryAddress,
+  type SequenceFacts,
+  type SequenceSkinEntry,
+  type SequenceTimeline,
+} from './assertions/facts/sequences.ts';
 import { a39DeformKeepsTriangleWinding } from './assertions/bodies/a39.ts';
 import { a53DeclaredSliderCombinationsKeepWinding } from './assertions/bodies/a53.ts';
 import { a09AnimationDurationMatchesSpec } from './assertions/bodies/a09.ts';
 import { a43TwoColorTintLoadsAndPosesAsWritten } from './assertions/bodies/a43.ts';
 import { a46SequenceAttachmentsShowTheFrameTheFileStates } from './assertions/bodies/a46.ts';
 import type { SliderCompositionFacts, SliderFact, SliderTimelineFact } from './assertions/facts/slider_composition.ts';
-import type { ConstraintTargetFacts, TargetAnimation, TargetKeyArray } from './assertions/facts/constraint_targets.ts';
+import type { ConstraintTargetFacts } from './assertions/facts/constraint_targets.ts';
 import { a34ConstraintTimelineTargets } from './assertions/bodies/a34.ts';
 import { a40SlidersComposeOnASharedTarget } from './assertions/bodies/a40.ts';
 import { a10NoNanAfterStepping } from './assertions/bodies/a10.ts';
 import { a52WeightedVerticesShareOneBoneOrder } from './assertions/bodies/a52.ts';
 import type { SteppedFrame, SteppedPoseFacts } from './assertions/facts/stepped_poses.ts';
+
+import { atlasShapeFindings } from './validate/atlas-shape.ts';
+import { checkDrawOrder, checkDeformKeys, checkCurveKeys } from './validate/timeline-checks.ts';
+import { constraintTargets } from './validate/constraint-targets.ts';
 
 export type { Failure } from './assertions/harness.ts';
 export { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones };
@@ -289,21 +286,6 @@ export interface ValidateReport {
   stats: Record<string, number | string>;
 }
 
-// The four sentences A39 prints a frame, a dial's reach, a dispute and a tie
-// with, and A09's one-frame slack, are `./assertions/bodies/a39.ts`'s and
-// `./assertions/bodies/a09.ts`'s since issue #1025 (cut 4c-3).
-
-/**
- * The constraint groups that spell `group.<constraint>.<timeline>` — a
- * constraint name, then named timelines under it (A34's second shape).
- *
- * A constant rather than a literal in the loop because the same three names
- * have to pick the timeline vocabulary out of `CHANNELS_BY_KIND` for A34's
- * message, and a group listed in one place and not the other is a group whose
- * constraint nobody resolves. `ik` and `transform` are the other shape — one
- * unnamed timeline per constraint — and are enumerated separately there.
- */
-const NAMED_TIMELINE_GROUPS = ['path', 'physics', 'slider'] as const;
 
 // The physics components, the muted-at-rest sentences and `SETUP_POSE_SAYS`
 // that stood here are `./assertions/constraint_words.ts`'s and
@@ -1311,41 +1293,11 @@ export function spineConstraintFacts(data: ReturnType<SkeletonJson['readSkeleton
  * `./assertions/model/constraint_targets.ts`.
  */
 export function rawConstraintTargets(raw: Json): ConstraintTargetFacts {
-  const objects = (Array.isArray(raw.constraints) ? (raw.constraints as unknown[]) : []).filter((entry): entry is Json => isObj(entry));
-  const constraints = objects.map((entry) => ({ name: typeof entry.name === 'string' ? entry.name : null, type: String(entry.type), spelled: String(entry.name) }));
-  const rawPhysics = objects.filter((entry) => entry.type === 'physics');
-  const keyArray = (timeline: string, keys: unknown): TargetKeyArray => ({ timeline, keys: Array.isArray(keys) ? { count: keys.length } : { spelled: `${JSON.stringify(keys)}` } });
-  let animations: TargetAnimation[] | null = null;
-  if (isObj(raw.animations)) {
-    animations = [];
-    for (const [name, anim] of Object.entries(raw.animations)) {
-      if (!isObj(anim)) continue;
-      const groups: TargetAnimation['groups'][number][] = [];
-      for (const group of ['ik', 'transform'] as const) {
-        if (!isObj(anim[group])) continue;
-        groups.push({ group, entries: Object.entries(anim[group] as Json).map(([target, keys]) => ({ name: target, bare: null, keyArrays: [keyArray('', keys)] })) });
-      }
-      for (const group of NAMED_TIMELINE_GROUPS) {
-        if (!isObj(anim[group])) continue;
-        groups.push({
-          group,
-          entries: Object.entries(anim[group] as Json).map(([target, timelines]) =>
-            isObj(timelines) ? { name: target, bare: null, keyArrays: Object.entries(timelines).map(([timeline, keys]) => keyArray(timeline, keys)) } : { name: target, bare: JSON.stringify(timelines), keyArrays: [] },
-          ),
-        });
-      }
-      animations.push({ name, groups });
-    }
-  }
-  return {
-    constraints,
-    groupsByAnimation: animations,
-    reach: (name) => {
-      const timeline = unnamedPhysicsTimeline(name);
-      if (timeline === null) return null;
-      return { resets: timeline instanceof PhysicsConstraintResetTimeline, reached: unnamedPhysicsReach(timeline, rawPhysics).map((one) => String(one.name)) };
-    },
-  };
+  return constraintTargets(raw, (name, rawPhysics) => {
+    const timeline = unnamedPhysicsTimeline(name);
+    if (timeline === null) return null;
+    return { resets: timeline instanceof PhysicsConstraintResetTimeline, reached: unnamedPhysicsReach(timeline, rawPhysics).map((one) => String(one.name)) };
+  });
 }
 
 /**
@@ -1600,30 +1552,6 @@ export function validate(input: ValidateInput): ValidateReport {
   }
 
   // --- A07: atlas text shape ------------------------------------------------
-  // Two traps, both measured: a region name is the RAW
-  // line (only the page name is trimmed), and a blank line closes the page
-  // block, so a blank line between a page header and its regions turns the
-  // regions into pages.
-  //
-  // 🚨 Both traps are about a page BLOCK, and an atlas can honestly have none
-  // (issue #608). A rig whose skins fill no slot with anything that needs art —
-  // a hit-box skeleton carrying only a `boundingbox`, a clipping polygon, a
-  // path — measures no pages, and `writeAtlasText` now spells that as the empty
-  // file. Before this skip existed the walk below read it as one malformed page
-  // block and printed two findings whose SUBJECTS DO NOT EXIST: there are no
-  // consecutive blank lines in a file with no lines, and no last page block to
-  // declare a region. `''.split('\n')` is `['']` rather than `[]`, so a
-  // zero-byte atlas and a one-newline atlas both arrived here as a single blank
-  // line, and the compiler's own output was refused by name for a shape nobody
-  // had written.
-  //
-  // ⇒ Nothing to measure is a SKIP, and the sibling rule already settled this
-  // for the same file: A08 skips with "this atlas declares no region and the
-  // skeleton names no attachment that resolves through one". The protection is
-  // not lost, because the case where an empty atlas MATTERS is an attachment
-  // that wanted a region, and that is A08's failure by name (measured: a spec
-  // built with `ingest --art none` and no `--atlas-in` fails A08 twice and A00
-  // once, each naming the skin, the slot and the placeholder).
   const atlasLines = input.atlasText.replace(/\n$/, '').split('\n');
   const atlasPageLines = atlasLines.filter((line) => line.trim().length > 0).length;
   check('A07_ATLAS_TEXT_SHAPE', () => {
@@ -1633,109 +1561,10 @@ export function validate(input: ValidateInput): ValidateReport {
       // for want of a SUBJECT only when its reason is one of those constants.
       return skip('A07_ATLAS_TEXT_SHAPE', SKIP_NO_ATLAS_PAGE);
     }
-    // A blank line at either END of the file is named as that end (issues #803,
-    // #810), and a run of them is one finding stating its length. They are taken
-    // off both ends before the walk below, so the walk sees the page blocks and
-    // the blank lines between them and nothing else: a blank line after the last
-    // region is not a page block, and "consecutive blank lines" and "the last
-    // page block declares no region" are about blocks. `TextureAtlas` reads a
-    // blank at either end as nothing (`TextureAtlas.js:98-100` skips the leading
-    // run, `:116-118` ends a page block on each blank line), and rigc writes
-    // neither (`writeAtlasText`, and `--atlas-in` through `canonicalAtlasShape`),
-    // so a file that has one was written by something else and is refused.
-    let leading = 0;
-    while (leading < atlasLines.length && atlasLines[leading].trim().length === 0) leading++;
-    if (leading > 0) {
-      fail('A07_ATLAS_TEXT_SHAPE', `line 1: the file begins with ${leading === 1 ? 'a blank line' : `${leading} blank lines`}`);
-    }
-    let trailing = 0;
-    while (trailing < atlasLines.length - leading && atlasLines[atlasLines.length - 1 - trailing].trim().length === 0) trailing++;
-    const blockEnd = atlasLines.length - trailing;
-    let expectPage = true;
-    let sawRegionForPage = false;
-    for (let i = leading; i < blockEnd; i++) {
-      const line = atlasLines[i];
-      if (line.trim().length === 0) {
-        if (expectPage) fail('A07_ATLAS_TEXT_SHAPE', `line ${i + 1}: consecutive blank lines`);
-        else if (!sawRegionForPage) {
-          fail('A07_ATLAS_TEXT_SHAPE', `line ${i + 1}: blank line before this page had any region`);
-        }
-        expectPage = true;
-        sawRegionForPage = false;
-        continue;
-      }
-      if (expectPage) {
-        expectPage = false;
-        continue; // page name line
-      }
-      if (line.includes(':')) continue; // key: value line
-      // A bare non-key line is a region name, and it is used untrimmed.
-      if (line !== line.trim()) {
-        fail('A07_ATLAS_TEXT_SHAPE', `line ${i + 1}: region name has stray whitespace: ${JSON.stringify(line)}`);
-      }
-      sawRegionForPage = true;
-    }
-    if (!sawRegionForPage) fail('A07_ATLAS_TEXT_SHAPE', 'the last page block declares no region');
-    if (trailing > 0) {
-      fail('A07_ATLAS_TEXT_SHAPE', `line ${blockEnd + 1}: the file ends with ${trailing === 1 ? 'a blank line' : `${trailing} blank lines`}`);
-    }
+    for (const detail of atlasShapeFindings(atlasLines)) fail('A07_ATLAS_TEXT_SHAPE', detail);
   });
 
   // --- A08: every attachment path resolves to a region the atlas has -------
-  //
-  // 🚨 This runs on the RAW file, before the round trip, and that placement is
-  // the whole of issue #589. Two of the three clauses below used to sit behind
-  // A00 and could not be reached by any input: `lookup` was the path spine-core
-  // had already resolved, and `AtlasAttachmentLoader.findRegion`
-  // (`dist/AtlasAttachmentLoader.js:55-59`) throws
-  // `Region not found in atlas: <path> (attachment: <name>)` for a path naming
-  // no region and for one padded with whitespace alike, so the skeleton never
-  // finished loading and A08's body never ran. Measured on three weakenings of
-  // `examples/spineboy` × both profiles: every one printed A00 FAIL and A08
-  // SKIP. An assertion that names the defect only when the defect is absent is
-  // the silence this tool exists to convert.
-  //
-  // ⇒ The join is re-derived here from the raw JSON, where it is visible before
-  // the loader is asked, so the miss is refused by its own sentence naming the
-  // attachment, the placeholder and the path as THREE THINGS. The loader's
-  // message names none of them: `(attachment: crosshair)` is the attachment's
-  // `name`, never the placeholder or the skin, it never says which of the two
-  // files moved, and for a padded path it prints the string unquoted —
-  // `Region not found in atlas:  crosshair  (attachment: crosshair)` — where the
-  // defect is literally invisible. `JSON.stringify` below is why A08 can show it.
-  //
-  // 🔒 The round trip is NOT suppressed by any of this, and that is deliberate:
-  // it is the oracle, and gating it on rigc's own re-derivation would mean a
-  // wrong join here could silence the parser rigc did not write. Because it
-  // still runs, the two are a permanent two-sided cross-check — A08 refusing a
-  // path A00 then loads, or A00 throwing `Region not found` over a green A08,
-  // is a visible contradiction in one report. What A00 does instead of throwing
-  // twice about one fact is defer: see its own body.
-  //
-  // 🗑️ A08 used to be MIXED: the join is validity, and a second clause gated on
-  // `spine-html` required the skin entry's PLACEHOLDER to be spelled exactly
-  // like the region it resolves to ("v0 requires them identical"). That clause
-  // is retired (issue #574), and the reason is that the renderer it was profiled
-  // under never performed the join it described.
-  //
-  // `spine-html@0.4.1` resolves art in two steps and the placeholder is in
-  // neither. `DomTexture.js:78,102` builds the image map with
-  // `put(atlasRegion.name, …)` over every region of the atlas, and
-  // `SpineHtmlRenderer.js:172` reads it back as
-  // `const regionImage = region && this.regionImages.get(region.name)`, where
-  // `region` came off the attachment — which `AtlasAttachmentLoader` resolved
-  // through `path`. Every published version of that renderer keys the same way
-  // (checked 0.1.0 through 0.4.1, the whole series). Nothing in it reads an
-  // attachment's name, let alone its placeholder.
-  //
-  // ⚠️ It was not merely inert, either: it refused rigs on both sides of the
-  // convention it was written for. `path` exists precisely so a placeholder
-  // may differ from the PNG basename (R5), and since issue #567 a placeholder
-  // two named skins share is emitted as `<skin>/<placeholder>` with `path`
-  // restated to the basename — the only spelling the Spine editor holds. Under
-  // the old clause that shape, and any rig that merely named a part something
-  // other than its placeholder, was red under `spine-html` while the editor
-  // imported it and the renderer drew it.
   /**
    * Every attachment path A08 refused because the atlas holds no region of that
    * name — which is exactly the set `AtlasAttachmentLoader.findRegion` throws
@@ -1746,27 +1575,6 @@ export function validate(input: ValidateInput): ValidateReport {
   check('A08_REGION_NAMES_MATCH_ATTACHMENTS', () => a08RegionNamesMatchAttachments(verdicts, spineRegionJoins(input.atlasText, raw), pathsWithNoRegion));
 
   // --- A31: every draw-order offset lands on a real place -------------------
-  //
-  // 🚨 This one runs BEFORE the round trip, and with A08 above it that is now
-  // two assertions that do so for a reason other than "the parser is happy
-  // about it" — A08 because the loader refuses the file before it can name what
-  // is wrong with it, this one because the loader does not come back. A draw-order
-  // key whose offsets are not in ascending slot order does not load wrong — it
-  // does not load at all. `readDrawOrder` (SkeletonJson.ts:1336-1374) walks a
-  // forward-only cursor:
-  //
-  //   while (originalIndex !== index) unchanged[unchangedIndex++] = originalIndex++;
-  //
-  // and an entry naming an EARLIER slot than the one before it makes that
-  // condition unreachable, so the loader spins and grows an array until the
-  // process dies. So the check has to happen first, and when it finds that shape
-  // the round trip is not attempted at all — reported as such, not as a pass.
-  //
-  // The other two shapes are the format's usual silence. An offset that puts a
-  // slot outside the array writes past the end, leaves a −1 hole in the
-  // permutation, and the fill loop reads `unchanged[-1]` — `undefined` where a
-  // slot index belongs, with nothing thrown. Two entries for one slot write
-  // twice at one cursor position and the first move is simply lost.
   let drawOrderIsUnparseable: string | null = null;
   check('A31_DRAW_ORDER_OFFSETS_RESOLVE', () => {
     if (!raw) return skip('A31_DRAW_ORDER_OFFSETS_RESOLVE', 'the skeleton JSON did not parse (A00 owns that failure)');
@@ -1782,160 +1590,21 @@ export function validate(input: ValidateInput): ValidateReport {
     for (const [animName, anim] of Object.entries(raw.animations as Json)) {
       if (!isObj(anim) || !Array.isArray(anim.drawOrder)) continue;
       sawATimeline = true;
-      (anim.drawOrder as unknown[]).forEach((key, k) => {
-        const at = `animation "${animName}" drawOrder key ${k}`;
-        if (!isObj(key) || !Array.isArray(key.offsets)) return; // no offsets = setup order
-        let previous = -1;
-        for (const entry of key.offsets as unknown[]) {
-          if (!isObj(entry) || typeof entry.slot !== 'string' || typeof entry.offset !== 'number') {
-            fail('A31_DRAW_ORDER_OFFSETS_RESOLVE', `${at}: an offset is not { slot: string, offset: number }`);
-            continue;
-          }
-          const index = slotIndex.get(entry.slot);
-          if (index === undefined) {
-            fail('A31_DRAW_ORDER_OFFSETS_RESOLVE', `${at}: slot "${entry.slot}" is not in the skeleton`);
-            continue;
-          }
-          if (index <= previous) {
-            const detail =
-              `${at}: slot "${entry.slot}" is at index ${index}, after an entry at index ${previous} — ` +
-              'offsets must be in ascending slot order or the loader never finishes reading them';
-            fail('A31_DRAW_ORDER_OFFSETS_RESOLVE', detail);
-            drawOrderIsUnparseable ??= detail;
-            continue;
-          }
-          previous = index;
-          const landing = index + entry.offset;
-          if (!Number.isInteger(entry.offset) || landing < 0 || landing >= slotCount) {
-            fail(
-              'A31_DRAW_ORDER_OFFSETS_RESOLVE',
-              `${at}: slot "${entry.slot}" is at index ${index} and offset ${entry.offset} puts it at ${landing}, ` +
-                `outside the ${slotCount} slots`,
-            );
-          }
-        }
-      });
+      const unsafe = checkDrawOrder(fail, animName, anim.drawOrder, slotIndex, slotCount);
+      drawOrderIsUnparseable ??= unsafe;
     }
     if (!sawATimeline) return skip('A31_DRAW_ORDER_OFFSETS_RESOLVE', 'no animation carries a drawOrder timeline');
   });
 
   // --- A32: every event key fires a declared event, in order ----------------
-  //
-  // The event timeline's three failure modes, and only the first is loud:
-  //
-  //   1. **An undeclared name.** `findEvent` returns null and `readAnimation`
-  //      throws `Event not found` (SkeletonJson.ts:1244). A00 would catch it, but
-  //      as a parser message about a name with no context; this one says which
-  //      animation, which key, and what the skeleton does declare.
-  //   2. **Times out of order.** `readAnimation` writes frame `i` from key `i` in
-  //      ARRAY order and never sorts, so a decreasing time builds an
-  //      `EventTimeline` whose frames run backwards. It loads clean, and the
-  //      firings behind the fold simply never come out. Equal times are fine —
-  //      two events on one frame is ordinary — so this is non-decreasing.
-  //   3. **`volume`/`balance` on a silent event.** `:1254-1257` reads them only
-  //      inside `if (event.data.audioPath)`, so on an event with no `audio` they
-  //      are two numbers in the file that no runtime will ever read.
-  //
-  // It runs on the raw JSON rather than on the loaded data because the loaded
-  // `Event` no longer remembers which fields the file wrote: an override that was
-  // dropped and an override that matched the default are the same object.
-  //
-  // ✂️ Split per clause since issue #1025 (cut 4c-4): the third mode is the
-  // rig's — a readable model document states a key's `volume` and the event's
-  // `audio` — and its clause is the body's (`./assertions/bodies/a32.ts`); the
-  // first two, with "no string name" and "a time that is not a finite number",
-  // are states the document's reader refuses by name, so they stay here, in
-  // `rawEventKeys`, and the body prints what they found at their place.
   check('A32_EVENT_KEYS_RESOLVE', () => a32EventKeysResolve(verdicts, rawEventKeys(raw)));
 
   // --- A34: a constraint timeline aims at a constraint of that type ---------
-  //
-  // Five groups, in two shapes. `ik` and `transform` are ONE unnamed timeline
-  // per constraint (`animations.<a>.ik.<name>` is the key array itself); `path`,
-  // `physics` and `slider` put named timelines under the constraint
-  // (`animations.<a>.path.<name>.position`). Both
-  // shapes resolve the constraint by name AND by type —
-  // `findConstraint(name, IkConstraintData)` returns null for a transform
-  // constraint that happens to share the name, and `readAnimation` then throws
-  // `IK Constraint not found`. That one is loud — A00 reports it, as a parser
-  // message about a name with no context — so this assertion exists for the
-  // second failure, which is silent:
-  //
-  //   **An empty key array.** `let keyMap = constraintMap[0]; if (!keyMap)
-  //   continue;` — the group is read, the timeline is skipped, and nothing is
-  //   said. `"ik": { "leg-ik": [] }` is a timeline that does not exist, written
-  //   by a generator that thought it wrote one. Every one of the five groups has
-  //   that line.
-  //
-  // Reporting both from here also means a candidate with a misspelled constraint
-  // gets told which constraints it does have, rather than being handed the
-  // loader's own sentence.
-  //
-  // ⚠️ `physics` was NOT in the named-timeline loop until issue #593, and the
-  // comment above it named the shape after the group it left out. It cost
-  // nothing while the motion spec could state two physics timelines and both
-  // came from `compileValueTrack`; a spec that can state six more is a spec
-  // that can aim them at a constraint that is not there. The group list is a
-  // constant now, and the message that names the timelines a group takes reads
-  // them off `CHANNELS_BY_KIND` — it used to be a ternary over two groups,
-  // which is a sentence that cannot be extended without being rewritten.
-  //
-  // ✂️ Moved whole since issue #1025 (cut 4c-5): the body is
-  // `./assertions/bodies/a34.ts`, over this file's constraint groups as the
-  // raw JSON states them (`rawConstraintTargets`), and whom a physics timeline
-  // naming no constraint reaches is still the parser's timeline asked of the
-  // file's constraint objects, through the facts.
   check('A34_CONSTRAINT_TIMELINE_TARGETS', () =>
     raw ? a34ConstraintTimelineTargets(verdicts, rawConstraintTargets(raw)) : skip('A34_CONSTRAINT_TIMELINE_TARGETS', 'the skeleton JSON did not parse (A00 owns that failure)'),
   );
 
   // --- A35: a deform key's run lands inside the attachment it edits ---------
-  //
-  // 🚨 The nastiest silent failure in the animation half of this format. A deform
-  // key is a sparse edit of a vertex array whose length comes from the attachment,
-  // and the parser applies it with
-  //
-  //   Utils.arrayCopy(verticesValue, 0, deform, start, verticesValue.length)
-  //
-  // into a `Float32Array`. Writing past the end of a typed array in JavaScript is
-  // a **no-op** — no throw, no warning, no NaN — so a run one pair too long, or a
-  // run aimed at an attachment with fewer vertices than the author thought, loses
-  // its tail and deforms the rest correctly. The result looks nearly right, which
-  // is worse than looking wrong.
-  //
-  // One more shape, equally quiet: a **non-finite value** in `vertices` reaches
-  // `computeWorldVertices` and turns the vertex into NaN, which A10 would only
-  // catch if the deformed slot's BONE went non-finite, and it does not.
-  //
-  // The length depends on the encoding and the two are the same split
-  // `readVertices` makes: unweighted is one pair per vertex, weighted is one pair
-  // per bone influence (`vertices.length / 3 * 2`). Deriving it here rather than
-  // assuming either is the whole point — assuming would produce a confident,
-  // wrong bound on half the meshes in the world.
-  //
-  // ## ⛔ What this rule must NOT require: pair alignment (issue #262)
-  //
-  // It used to refuse an odd `offset` and an odd-length run, on the reading that
-  // "the array is x, y pairs, so a run has to start and end on one". The array is
-  // pairs; the RUN is not, and the parser above is the whole argument — `start` is
-  // a raw index into the deform array, `arrayCopy` copies `verticesValue.length`
-  // floats from it, and the element-wise `deform[i] += vertices[i]` that follows
-  // walks the entire array rather than the run. There is no pair arithmetic
-  // anywhere in that path, so a run may begin and end mid-pair, and every slot the
-  // run does not cover keeps the zero the fresh `Float32Array` came with — which
-  // is the identity delta, i.e. exactly the setup vertex.
-  //
-  // 🚨 That made the rule refuse legitimate editor output. Spine trims leading
-  // zeros off a delta run, and a trim lands wherever the zeros stop: the official
-  // `spineboy-pro` export keys `hoverboard-board` (an unweighted mesh, 148 floats)
-  // with `offset: 1` and 147 values, covering `1..148`. A35 was the only assertion
-  // that failed it — `A00` round-trips it and `A10` steps it clean — and it is a
-  // `'validity'` rule, so it fired in every profile and told an agent holding a
-  // file that every Spine runtime plays to go and change correct data.
-  //
-  // ⭐ The bound that survives is the one the runtime actually has: the run has to
-  // FIT (`offset + vertices.length <= deformLength`). That is the quiet defect the
-  // rule exists for and it is unaffected by where the run starts.
   check('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', () => {
     if (!raw) return skip('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', 'the skeleton JSON did not parse (A00 owns that failure)');
     if (!isObj(raw.animations)) return skip('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', 'the skeleton declares no animations');
@@ -1978,45 +1647,7 @@ export function validate(input: ValidateInput): ValidateReport {
               continue;
             }
             measured++;
-            const keys = timelines.deform as unknown[];
-            if (keys.length === 0) {
-              fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at}: the key array is empty; the parser skips the timeline in silence`);
-              continue;
-            }
-            keys.forEach((key, k) => {
-              if (!isObj(key)) {
-                fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: not an object`);
-                return;
-              }
-              const vertices = key.vertices;
-              if (vertices === undefined || vertices === null) return; // "back to setup" — nothing to fit
-              if (!Array.isArray(vertices)) {
-                fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: vertices is ${JSON.stringify(vertices)}, not an array`);
-                return;
-              }
-              const offset = key.offset === undefined ? 0 : key.offset;
-              if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) {
-                fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: offset is ${JSON.stringify(key.offset)}`);
-                return;
-              }
-              // ⛔ No parity clause here, and the header says why: an odd `offset`
-              // and an odd-length run are both what a trimmed editor export looks
-              // like, and the parser has no pair arithmetic to be misaligned
-              // against (#262).
-              if (offset + vertices.length > length) {
-                fail(
-                  'A35_DEFORM_KEYS_FIT_THE_ATTACHMENT',
-                  `${at} key ${k}: the run covers ${offset}..${offset + vertices.length} of a ${length}-long deform ` +
-                    'array; everything past the end is copied into a Float32Array and dropped without a word',
-                );
-              }
-              for (const n of vertices as unknown[]) {
-                if (typeof n !== 'number' || !Number.isFinite(n)) {
-                  fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: the run holds a non-finite value ${JSON.stringify(n)}`);
-                  break;
-                }
-              }
-            });
+            checkDeformKeys(fail, at, timelines.deform, length);
           }
         }
       }
@@ -2036,11 +1667,6 @@ export function validate(input: ValidateInput): ValidateReport {
   check('A52_WEIGHTED_VERTICES_SHARE_ONE_BONE_ORDER', () => a52WeightedVerticesShareOneBoneOrder(verdicts, raw));
 
   // --- A: the round trip ----------------------------------------------------
-  // The two loaded objects come back OUT of the assertion rather than being
-  // assigned into it. Everything below reads them, and a `let` written inside a
-  // callback is a value the type checker cannot see being set: it narrows to
-  // `null` at the first guard and to `never` inside it, so `atlas.pages` stops
-  // type-checking while working perfectly at runtime.
   const roundTrip = check('A00_ROUNDTRIP_PARSE', () => {
     if (drawOrderIsUnparseable !== null) {
       throw new Error(`not attempted — the loader would not return: ${drawOrderIsUnparseable}`);
@@ -2050,18 +1676,6 @@ export function validate(input: ValidateInput): ValidateReport {
     try {
       return { atlas: parsedAtlas, data: json.readSkeletonData(JSON.parse(input.skeletonText)) };
     } catch (err) {
-      // 📌 The round trip is still ATTEMPTED — always, and A08 above cannot
-      // stop it (issue #589). What changes here is only what A00 SAYS when the
-      // loader refuses a region A08 has already refused by name: it defers
-      // instead of printing the same fact a second time, in words that name
-      // neither the placeholder nor the skin and that cannot show whitespace.
-      //
-      // ⚠️ The deference is conditional on the two agreeing about the exact
-      // path, so the case A08 is wrong about stays loud: a `Region not found`
-      // throw over a path A08 did NOT refuse prints verbatim, and A08 refusing
-      // a path the loader then resolves leaves a FAIL beside a green A00. This
-      // is the one clause that would hide either, and it is written so it
-      // cannot.
       const wanted = /^Region not found in atlas: (.*) \(attachment: .+\)$/.exec((err as Error).message);
       if (wanted !== null && pathsWithNoRegion.has(wanted[1])) {
         throw new Error(
@@ -2087,16 +1701,6 @@ export function validate(input: ValidateInput): ValidateReport {
   }
 
   // --- A16: version label ---------------------------------------------------
-  //
-  // The label must be on the 4.3 line, and the line includes its pre-releases:
-  // every one of the nine official example exports declares "4.3.75-beta", which
-  // the original `/^4\.3(\.\d+)?$/` rejected. That made the first file of the
-  // benchmark ladder fail on a cosmetic string. What the assertion is actually
-  // for is the MAJOR.MINOR pair — a 4.2 or 5.x label is portable-fragile because
-  // some runtimes refuse a version mismatch outright (spine-runtimes CHANGELOG
-  // line 1678), while spine-ts stores the string and never compares it. So the
-  // patch component and any pre-release suffix after it are free, and 4.2/5.x
-  // stay rejected.
   check('A16_SKELETON_VERSION_4_3', () => {
     const declared = isObj(raw?.skeleton) ? (raw.skeleton as Json).spine : undefined;
     if (typeof declared !== 'string' || spineGeneration(declared) !== SPINE_4_3) {
@@ -2108,11 +1712,6 @@ export function validate(input: ValidateInput): ValidateReport {
   });
 
   // --- A01: no legacy top-level constraint arrays ---------------------------
-  // 4.3 folds every constraint into one `constraints` array with a `type`.
-  // A 4.1/4.2-shaped `physics` array loads clean and the constraint just
-  // vanishes. ⭐ The list is `generation.ts`'s since #706, because `ingest` has
-  // to count the same arrays in a file it did not emit, and two copies of five
-  // names is how one of them comes to be four.
   check('A01_NO_LEGACY_TOPLEVEL_CONSTRAINT_ARRAYS', () => {
     for (const key of TOPLEVEL_CONSTRAINT_ARRAYS) {
       if (raw && key in raw) {
@@ -2143,44 +1742,10 @@ export function validate(input: ValidateInput): ValidateReport {
 
   // --- A05: curve arrays are 4 numbers per value channel --------------------
   check('A05_CURVE_ARRAY_LENGTH', () => {
-    // Two clauses, so the SKIP needs both to be empty (#580). The vocabulary
-    // clause below measures every timeline it is handed — an unchecked name is a
-    // finding whether or not any key on it carries a curve — so a skeleton with
-    // timelines and no curve at all has still been measured. What measures
-    // nothing is a skeleton `walkTimelines` never calls back on.
     let timelines = 0;
     walkTimelines(raw, (path, kind, name, keys) => {
       timelines++;
-      const table = CHANNELS_BY_KIND[kind];
-      if (!(name in table)) {
-        fail('A05_CURVE_ARRAY_LENGTH', `${path}: unchecked ${kind} timeline "${name}" — extend the validator`);
-        return;
-      }
-      const channels = table[name];
-      for (const key of keys) {
-        if (!isObj(key) || !('curve' in key)) continue;
-        const curve = key.curve;
-        if (channels === null) {
-          fail('A05_CURVE_ARRAY_LENGTH', `${path}: timeline "${name}" cannot carry a curve`);
-          continue;
-        }
-        if (curve === 'stepped') continue;
-        if (!Array.isArray(curve)) {
-          fail('A05_CURVE_ARRAY_LENGTH', `${path}: curve is ${JSON.stringify(curve)}, expected "stepped" or an array`);
-          continue;
-        }
-        if (curve.length !== channels * 4) {
-          fail(
-            'A05_CURVE_ARRAY_LENGTH',
-            `${path} (t=${String(key.time ?? 0)}): curve has ${curve.length} numbers, "${name}" needs ${channels} channels x 4 = ${channels * 4}`,
-          );
-        }
-        for (const n of curve) {
-          if (typeof n !== 'number' || !Number.isFinite(n)) {
-            fail('A05_CURVE_ARRAY_LENGTH', `${path}: curve holds a non-finite value ${JSON.stringify(n)}`);
-          }
-        }
-      }
+      checkCurveKeys(fail, path, kind, name, keys);
     });
     if (timelines === 0) return skip('A05_CURVE_ARRAY_LENGTH', SKIP_NO_TIMELINE);
   });
@@ -2240,37 +1805,13 @@ export function validate(input: ValidateInput): ValidateReport {
     check('A33_VERTEX_ATTACHMENT_GEOMETRY', () => a33VertexAttachmentGeometry(verdicts, polygonFacts()));
 
     // --- A13 / A14: canvas budgets ----
-    // A11 stood here until issue #1404 retired it: the player `rig-play` names
-    // draws a clipping attachment in both of its modes.
-    // 📐 The two numbers come from the rig spec's `invariants`, never from here.
-    // A mesh budget is one consumer's frame time written down — the editor's own
-    // example projects ship meshes many times denser and they are valid — so a
-    // constant in the validator would fail correct foreign data in the name of
-    // somebody else's canvas. A rig that declares no budget has nothing to be
-    // measured against, and the assertion says so instead of inventing a wall.
     check('A13_MESH_BUDGET', () => a13MeshBudget(verdicts, loadedMeshFacts(), input));
     check('A14_NO_FULL_FRAME_MESH', () => a14NoFullFrameMesh(verdicts, loadedMeshFacts(), spineStage(data, input.modelText)));
 
     // --- A15: idle must not key a mesh-driving bone (dirty-skip lever) -----
-    //
-    // 🔑 The rule assumes meshes are mostly static: the renderer it serves skips
-    // redrawing a mesh nothing moved, and an `idle` keying one of its bones spends
-    // that skip on every frame. A painting rig is the genre where the assumption
-    // is false by design (issues #855, #858) — one illustration in layers, most
-    // of them weighted meshes, and an `idle` whose job is to move them — so the
-    // rig can say so in `invariants.idleDrivesMeshes`, and the rule then reports
-    // what the declaration costs instead of refusing each bone.
     check('A15_IDLE_NO_MESH_BONE_KEYS', () => a15IdleNoMeshBoneKeys(verdicts, loadedMeshFacts(), spineAnimatedBones(raw), input));
 
     // --- A20/A21/A22: the mesh checks the parser will never make ------------
-    //
-    // A mesh is the one attachment type where every mistake is silent. Bad
-    // weights do not throw, they skew; a uv outside the region samples the
-    // wrong pixels; and an unpinned rim moves the seam, which is the single
-    // thing the whole generated-parts approach depends on not happening.
-    // A20 and A21 read their meshes through `MeshFacts` since issue #1025
-    // (cut 4c-2): what built a mesh is `./assertions/mesh_kinds.ts`, the
-    // decoded weights `spineMeshFacts`, and both bodies `./assertions/bodies/`.
     check('A20_MESH_WEIGHTS_COHERENT', () => a20MeshWeightsCoherent(verdicts, loadedMeshFacts(), policy, input.rig));
 
     check('A21_MESH_RIM_PINNED', () => a21MeshRimPinned(verdicts, loadedMeshFacts(), input.rig));
@@ -2278,137 +1819,10 @@ export function validate(input: ValidateInput): ValidateReport {
     check('A22_MESH_UVS_IN_UNIT_RANGE', () => a22MeshUvsInUnitRange(verdicts, loadedMeshFacts()));
 
     // --- A39: a deform key that turns a triangle inside out ------------------
-    //
-    // 🚨 The animation half of this format had NO geometric measurement at all.
-    // `A35` measures a deform run's LENGTH and its finiteness, and is silent on
-    // whether the numbers in it mean anything: a key whose offsets are the wrong
-    // sign, the wrong magnitude, or geometrically degenerate is green. Issue
-    // #296 is that asymmetry, measured — three builds of `gallery/portrait`, one
-    // correct, one with a band inverted and one folded at 40°, gate green with
-    // the same 26 PASS / 13 SKIP and a byte-identical `MESH` coverage line,
-    // because that line reports the SETUP pose (docs/FACE.md §9.2).
-    //
-    // What this measures is the one deformed-geometry fault that has a
-    // reference-free answer: a triangle whose winding REVERSES draws its texture
-    // backwards, and a mesh with one in it has locally turned inside out.
-    //
-    // ## The frame, and why it is the posed one
-    //
-    // Both sides of the comparison are taken at the key's OWN time, with the
-    // animation applied — the deformed mesh against the same posed bones with
-    // the deform cleared. Holding the bones at SETUP instead was tried and is
-    // wrong in principle: a weighted mesh's offsets are authored in bone space
-    // against the pose they land in, so setup bones measure a pose that never
-    // occurs. (Measured, on this corpus the two frames agree to ~0.001 px² —
-    // the fold is in the deform data either way — but the principle decides it,
-    // not the agreement.) Sharing the bones between the two sides is also what
-    // makes a MIRRORED slot bone a non-event: a negative determinant flips every
-    // triangle on both sides and cancels.
-    //
-    // 🚨 **And "applied" means applied the way the animation is reached** (issue
-    // #407). An animation a slider applies is never played on a track — the dial
-    // selects the time, so the key's time and the applied time are the same
-    // number by construction — and posing it on a track while its own slider
-    // applies it at the neutral is the same error as setup bones, one level up:
-    // a frame no playthrough contains. It reported a fold on a correct rig, and
-    // the slot-colour half of the neutral apply undid the very alpha-0 key the
-    // exemption below reads. So the survey inverts the slider's own mapping and
-    // drives its bone until the runtime selects this key's time; the frame it
-    // used is on every `DEFORM` line and on the stats line here.
-    //
-    // ## ⚠️ Why this is `archetype` and not `validity`
-    //
-    // Because the issue's premise — "it has no legitimate counter-example" — is
-    // false on this repository's own corpus, and that was found by running it:
-    //
-    //   - `spineboy-pro`, an official Spine editor export, flips 1 of the 101
-    //     triangles of `hoverboard-board` at key 1 (area −31.53 → +8.48, 2.5e-3
-    //     of that mesh's largest triangle).
-    //   - `gallery/flex` flipped up to 7 of the 75 triangles of its `leaf`, and
-    //     that one WAS a defect — visible tearing at the gust peak. Repaired in
-    //     issue #313: its exemption is gone and it gates green here now, which
-    //     leaves the editor export as the only standing counter-example.
-    //
-    // A `validity` rule would therefore tell an author holding correct editor
-    // output to go and change it, which is what issues #44 and #262 already
-    // cost this file twice. `archetype` says what is true: *rigc's own
-    // formations do not fold*, judged under the profile where rigc's own policy
-    // lives, and never on a skeleton rigc did not compile.
-    //
-    // A magnitude threshold was considered as the way to keep it `validity` —
-    // exempt spineboy's 2.5e-3 sliver, catch the rest — and declined: the
-    // smallest genuine defect the corpus then held (`flex` at 5.4e-3) and that
-    // sliver were within a factor of two, so the wall would have been calibrated
-    // on two points and separated nothing. Repairing `flex` does not revive the
-    // idea: it removes the only point that was on the other side of the wall.
-    // `invariants.deformMayFold` is the escape hatch instead, because *the
-    // author* knows whether the page is turning over — and as of #313 nothing in
-    // this repository uses it.
-    //
-    // ## The keys it reads no winding off at all (issue #401)
-    //
-    // One whose slot draws **no pixels** at that key's own time: faded to alpha
-    // exactly 0, or showing another attachment. The message below states the
-    // harm as "draws its texture backwards there", and that sentence is false
-    // when nothing of the mesh lands — so the key is measured, printed, counted
-    // on the stats line and then passed over. A triangle that draws no pixels
-    // cannot draw them backwards.
-    //
-    // 🚨 **Exactly 0, and per key.** At alpha 0.5 a reversed triangle is plainly
-    // visible at half strength and this goes on refusing it, with the alpha in
-    // the message; any floor above 0 would be this repository choosing a
-    // visibility policy, which is the thing an archetype rule exists not to do.
-    // And a slot keyed to 0 in ONE animation is still gated in every other,
-    // because the measurement is of a time and not of a slot — which is the
-    // whole difference between this and `deformMayFold`, and why widening that
-    // field was the wrong fix: it would have bought the fade at the price of a
-    // blind spot at every angle where the part is fully visible.
-    //
-    // ## And the times NO key lands on (issue #403)
-    //
-    // The keys are where the data is; they are not where the runtime is. A deform
-    // inside its fold angle at every key can be past it in between, and the
-    // exemption above makes that easy to build into rather than merely possible:
-    // land the alpha-0 key ON the folding key and the frames just before it are
-    // drawn, nearly folded and — until this — unmeasured. Measured on the turn
-    // probe: eight reversed triangles at alpha 0.20, gating green.
-    //
-    // So the survey also scans every SPAN between two consecutive keys. Its
-    // arithmetic is a closed form rather than a subdivision count (the derivation
-    // is on `wrongSignFractions`), and what it names is then *measured* at that
-    // real posed time, alpha included — so a span refusal below is the same
-    // measurement as a key refusal, taken at a time no key lands on.
-    //
-    // ⭐ **A span refusal is suppressed when either of its own two keys is
-    // already refused.** The span check exists to say what the keys cannot; when
-    // a key has already said it, a second and third message about one defect is
-    // noise, and the build is refused either way.
-    //
-    // ## Where the arithmetic lives
-    //
-    // In [`src/deformmeasure.ts`](src/deformmeasure.ts), not here — because issue
-    // #316's `DEFORM` report block prints the same reversal count this assertion
-    // refuses on, and two derivations of one number drift. The survey measures
-    // every key of every timeline and every span between them; this reads the
-    // reversals out of it and the report prints the rest. What stays here is the
-    // SEVERITY and the exemption: the survey has no opinion about either, which
-    // is what lets a report run it with no exemption at all.
-    //
-    // Since issue #1025 (cut 4c-3) "here" is `./assertions/bodies/a39.ts`, which
-    // takes the survey as a fact: `spineDeformSurvey` hands it spine-core's, and
-    // the model side the core's over the model document — the same body, and the
-    // survey the two hand it held to one by `tools/survey_hashes.ts`.
     check('A39_DEFORM_KEEPS_TRIANGLE_WINDING', () => a39DeformKeepsTriangleWinding(verdicts, spineDeformSurvey(data), input.rig));
     check('A53_DECLARED_SLIDER_COMBINATIONS_KEEP_WINDING', () => a53DeclaredSliderCombinationsKeepWinding(verdicts, (combinations, exempt) => surveySpineDeformCombinations(data, combinations, exempt), input.rig));
 
     // --- A23, A36, A37, A47, A48: a constraint that does nothing, quietly -
-    //
-    // Their bodies, the reasoning each states and the one reading of "does an
-    // animation switch this on" they share (`switchedOn`, which replaced the
-    // loaded-timeline `keyedLive` that stood here) moved to
-    // `./assertions/bodies/` and `./assertions/constraint_words.ts` with issue
-    // #1025 (cut 4c-2): every clause is about the rig, and each reads
-    // `ConstraintFacts`, which `spineConstraintFacts` supplies here.
     check('A23_PHYSICS_CONSTRAINT_EFFECTIVE', () => a23PhysicsConstraintEffective(verdicts, constraintFacts(), loadedMeshFacts()));
 
     check('A36_PATH_CONSTRAINT_EFFECTIVE', () => a36PathConstraintEffective(verdicts, constraintFacts()));
@@ -2416,216 +1830,17 @@ export function validate(input: ValidateInput): ValidateReport {
     check('A37_SLIDER_CONSTRAINT_EFFECTIVE', () => a37SliderConstraintEffective(verdicts, constraintFacts()));
 
     // --- A47 / A48: an ik or a transform constraint muted for good ----------
-    //
-    // The question A23, A36 and A37 ask of their own kinds, asked of the two
-    // kinds editor exports use most (issue #765): a constraint that rests muted
-    // and that no animation switches on parses, sits in the update cache and
-    // moves nothing. [measured] on generated fixtures, 61 steps at 60 fps: an ik
-    // at `mix` 0 that nothing keys, one keyed to 0 only, a transform at every mix
-    // 0 that nothing keys and one keyed to 0 only each pose every bone exactly
-    // where the same rig with no constraint does (max |Δ| 0.000000), and all four
-    // gated green with 0 failures before these two existed. What is live
-    // (`ikLive`), which transform mix is read and the third door
-    // (`invariants.consumerDrivenMix`) are argued where they now live,
-    // `./assertions/constraint_words.ts` and `./assertions/bodies/a48.ts`.
     check('A47_IK_CONSTRAINT_NOT_MUTED_THROUGHOUT', () => a47IkConstraintNotMutedThroughout(verdicts, constraintFacts(), input.rig));
 
     check('A48_TRANSFORM_CONSTRAINT_NOT_MUTED_THROUGHOUT', () => a48TransformConstraintNotMutedThroughout(verdicts, constraintFacts(), input.rig));
 
     // --- A40: two sliders on one property, and the later one erases the other -
-    //
-    // 🚨 The hole A37 leaves. Every clause above is INTRA-slider — it asks
-    // whether one slider applies anything at all — so nothing in the gate had an
-    // opinion about two of them meeting, which is the shape a parameter-driven
-    // face IS: one slider per axis, all of them on the same bones.
-    //
-    // `Slider.update` ends with
-    //
-    //   animation.apply(skeleton, p.time, p.time, data.loop, null, p.mix,
-    //                   MixFrom.current, data.additive, false, true)
-    //
-    // and `additive` defaults to **false** (`SkeletonJson.js`: `getValue(map,
-    // "additive", false)`). With `add` false and `alpha` 1 every value function
-    // in `Animation.js` drops the pose it was handed — `getRelativeValue`
-    // returns `setup + value`, `getAbsoluteValue` and `getScaleValue` return
-    // `value` — so whatever an earlier slider wrote to that property is gone,
-    // and the sliders run in the order the `constraints` array puts them in
-    // (`Skeleton.updateCache` walks that array and each `Slider.sort` pushes
-    // itself onto the update cache as it is reached).
-    //
-    // [measured, issue #402, and reproduced by the controls in `selftest.ts`]
-    // Two dials on one bone contributing 7.50° and 18.75°: both at the default
-    // pose the bone at **18.7498°** — the later one alone; the same pair with
-    // the array order swapped poses **7.4999°** — the other one alone; both
-    // `additive: true` pose **26.2497°**, the sum. On a three-axis face two axes
-    // are silently dead, the rig builds, and every other assertion is green.
-    //
-    // ## ⚠️ Why this is `validity`
-    //
-    // Because the claim is Spine's own arithmetic and not this project's taste:
-    // a skeleton shaped this way is wrong for every runtime that plays it, so a
-    // `renderer` or `archetype` kind would exclude the rule from `--profile
-    // spine` — the CLI default — and the rig the issue is about would build
-    // green for exactly the stranger it was written for.
-    //
-    // The counter-question is the one issues #44 and #262 cost this file twice:
-    // can correct editor output trip it? Three shapes could, and each is
-    // excluded STRUCTURALLY rather than by a threshold:
-    //
-    //   1. **Authority below 1.** At `mix < 1` the apply is a lerp from the
-    //      current pose (`current + (value + setup - current) * alpha`), so the
-    //      earlier slider still contributes and a chain of partial mixes is a
-    //      legitimate — if order-dependent — weighting. A slider whose setup mix
-    //      is under 1, or whose `mix` any animation keys, is dropped before the
-    //      comparison. This assertion has no opinion below full authority.
-    //   2. **A skin switch.** `Skeleton.updateCache` makes a `skinRequired`
-    //      constraint active only while `skin.constraints.includes(data)`, and a
-    //      skeleton wears one skin, so two sliders listed by disjoint skins can
-    //      never be active in the same frame and cannot erase each other.
-    //   3. **Different properties.** The unit compared is spine-core's own
-    //      `Timeline.propertyIds`, so two sliders on one bone that key different
-    //      properties — a yaw that rotates and a lift that translates — are not
-    //      a finding, and a partial overlap is refused only on the properties
-    //      that actually overlap.
-    //
-    // What is left is not a judgement call. At full authority, with both sliders
-    // active, there is no value of the erased slider's dial at which it changes
-    // that property: it is dead weight on every frame. That is also why this
-    // rule has no `invariants` escape hatch where A39 needs one — there is
-    // nothing an author could be preserving.
-    //
-    // ⚠️ Unmeasured, and stated as such: no editor export in this repository
-    // carries a slider AT ALL — it is 4.3's newest constraint — so unlike A39
-    // the "correct editor output" question rests on the runtime's arithmetic
-    // rather than on a counter-example anybody has held. If an export ever
-    // trips it, this paragraph is the one to reread.
-    //
-    // ## The second clause: `additive: true` is not always available
-    //
-    // A slot colour, an attachment swap, a draw order, an ik mix and a path's
-    // spacing IGNORE the `add` argument entirely (`RGBATimeline.apply1` takes it
-    // and never reads it), so two sliders sharing one of those overwrite each
-    // other whatever the flags say. Refusing that case too is what keeps this
-    // message from teaching a fix that does not work: an author told to set
-    // `additive: true` on a shared rgba would get a green gate over the same
-    // dead axis.
-    //
-    // 🚨 **Which class is which is MEASURED, and reading the flag was wrong.**
-    // This clause used to ask `Timeline.additive`, the runtime's own declaration
-    // that a class supports additive application — and two classes declare
-    // `false` and honour `add` anyway. `PathConstraintMixTimeline` and
-    // `SliderTimeline` pass the argument straight through, so two additive
-    // sliders keying one path constraint's `mix`, or one bone-less slider's
-    // `time`, **do** compose as the plain sum, and this assertion refused them
-    // by name with a sentence about the runtime the runtime does not perform
-    // (issue #655; `PS143` poses all thirty spellings of the motion vocabulary
-    // and `PS140` holds the `time` case to a grid). `timelineAddBehaviour`
-    // above poses each shared timeline instead, so what is compared is what the
-    // class does rather than what it says about itself.
-    //
-    // ## The events clause, removed rather than narrowed
-    //
-    // The same reading refused two sliders whose animations both fire events,
-    // and that refusal was over a property no pose can distinguish: `Slider`
-    // applies its animation with `firedEvents` **null**
-    // (`Slider.js`: `animation.apply(skeleton, p.time, p.time, data.loop, null,
-    // …)`), and `EventTimeline.apply` opens with `if (!firedEvents) return`, so
-    // a slider fires no event at all. Neither slider has anything on that
-    // property for the other to erase. The same is true of a physics `reset`
-    // under a slider, where `lastTime === time` leaves its window empty.
-    //
-    // ⭐ Neither is named here, and that is the point: the probe's third state
-    // is **a timeline that writes nothing at all**, so both fall out of one
-    // measurement instead of two exceptions. A list of unobservable spellings
-    // written into this file would have been the hand-kept table that produced
-    // the defect above.
-    //
-    // ✂️ Moved whole since issue #1025 (cut 4c-5): the body is
-    // `./assertions/bodies/a40.ts`, over the sliders and their animations'
-    // timelines (`spineSliderComposition`) and the constraint facts, and what a
-    // timeline does with `add` is still this probe, `timelineAddBehaviour`,
-    // asked by the body through the facts.
     check('A40_SLIDERS_COMPOSE_ON_A_SHARED_TARGET', () => a40SlidersComposeOnASharedTarget(verdicts, spineSliderComposition(data), constraintFacts()));
 
     // --- A42: a dial that drives a constraint the array already ran ---------
-    //
-    // 🚨 The hole A40 leaves, and it leaves it BY CONSTRUCTION. A40's population
-    // is the sliders at full authority whose own `mix` nothing keys, so the one
-    // pair this rule is about — a slider whose `mix` IS keyed — is excluded
-    // before any timeline is looked at. Between them the two rules ask different
-    // questions about the same array: A40 asks who writes a shared property
-    // last, this asks whether anybody reads what was written at all.
-    //
-    // `Skeleton.updateCache` walks `constraints` in order and each constraint's
-    // `sort` pushes itself onto the update cache as it is reached — `sortBone`
-    // pushes bones and never a constraint — so the array IS the update order,
-    // for every kind. Every constraint then opens its `update` by reading its
-    // own applied pose: `Slider.update` takes `mix` and `time` off it before
-    // applying its animation, `PhysicsConstraint.update` returns on `mix === 0`
-    // before reading `inertia`, `wind` and the rest, and the ik, transform and
-    // path constraints read their mixes the same way. So a slider that keys any
-    // property of a constraint is read by that constraint only when it comes
-    // LATER in the array; written the other way round the value lands in a pose
-    // whose only reader has already run, and `Skeleton.updateWorldTransform`
-    // opens the next frame by putting `Posed.resetConstrained` over it.
-    //
-    // [measured, issue #665] One dial and one constraint, in both array orders,
-    // read at 6 positions of the dial. The constraint's own pose holds the same
-    // ramp in BOTH orders — the write happens either way — and what the
-    // constraint drives is dead in one of them:
-    //
-    //   ik         shin worldY   0.000e+0 against 1.662e+1 the other way round
-    //   transform  shin world x-angle 0.000e+0 against 4.000e+1
-    //   path       rider worldX  0.000e+0 against 1.620e+2
-    //   physics    tip worldX    0.000e+0 against 4.256e+2, over 30 frames, so
-    //              the one kind with state of its own is not rescued by it
-    //   slider     flag rotate   0.000e+0 against 4.000e+1
-    //
-    // ⭐ The runtime repairs this for BONES and not for constraints, which is
-    // why an author cannot reason it out from the bone case. `Slider.sort`
-    // clears `sorted` on every bone its animation keys and re-sorts them, so
-    // those bones always update after the slider; for a constraint it calls
-    // `skeleton.constrained(constraints[t.constraintIndex])`, which only swaps
-    // the pose the constraint will be read through and moves nothing in the
-    // update cache.
-    //
-    // 🔒 Keying its OWN `mix` or `time` is the same failure with the indices
-    // equal, and it is the one A37 cannot see: A37 asks whether any animation
-    // keys the slider's `mix` and the slider's own animation is one of them, so
-    // a slider muted at setup that keys its own `mix` up reports green and is
-    // dead forever — `update` returns on `mix === 0` before the animation that
-    // would raise it is ever applied. Only a slider can reach that shape: the
-    // constraint at the driver's own index IS the driver.
-    //
-    // ⚠️ `physics` `reset` is NOT in this population, and the measurement is why
-    // the card that asked for "every constraint a slider's animation keys" is
-    // refused here on one spelling. `PhysicsConstraintResetTimeline` writes no
-    // pose at all — `constraint.reset()` sets fields on the constraint object,
-    // which `resetConstrained` does not touch — and it fires only when a frame
-    // time is CROSSED. A slider applies its animation with `p.time` as both
-    // `lastTime` and `time`, so nothing is ever crossed: [measured] 0 calls to
-    // `PhysicsConstraint.reset` at 6 dial readings x 4 frames in BOTH array
-    // orders, against 1 call when the same animation is applied over a span.
-    // Refusing it would name a reorder that repairs nothing, so the SKIP says
-    // what was found instead.
     check('A42_DRIVEN_CONSTRAINTS_UPDATE_AFTER_THEIR_DRIVER', () => a42DrivenConstraintsUpdateAfterTheirDriver(verdicts, constraintFacts()));
 
     // --- A38: a per-skin member list and its `skin: true` flag agree --------
-    //
-    // 🚨 Two halves of one switch, and either half alone is dead data in silence.
-    // `Skeleton.updateCache` (`:191-217`) starts every bone `active` unless it is
-    // `skinRequired`, then activates the current skin's `bones` **and their whole
-    // ancestor chain**; a constraint is `active` unless `skinRequired`, and then
-    // only while `skin.constraints.includes(data)`. So:
-    //
-    //   * listed without `skin: true` — the object is active under every skin,
-    //     and the list changes nothing at all;
-    //   * `skin: true` and listed nowhere — the object is inactive under every
-    //     skin there is: a bone that never poses, a constraint that never runs.
-    //
-    // Both load. Both animate. Neither is what the author wrote, and no other
-    // check in this file can see either one, because the artifact is internally
-    // consistent — it is the PAIRING that is wrong.
     check('A38_SKIN_MEMBERS_ARE_SKIN_REQUIRED', () => a38SkinMembersAreSkinRequired(verdicts, data));
 
     // --- A09: compiled duration == declared duration (rule 4) --------------
@@ -2635,265 +1850,25 @@ export function validate(input: ValidateInput): ValidateReport {
     check('A09_ANIMATION_DURATION_MATCHES_SPEC', () => a09AnimationDurationMatchesSpec(verdicts, spineAnimationDurations(data), input.declaredDurations));
 
     // --- A10: step every animation and look for NaN ------------------------
-    // The body is `./assertions/bodies/a10.ts` since issue #1025 (cut 4c-5a); what it
-    // reads off the loaded skeleton is `spineSteppedPoses` (and the raw JSON's bone
-    // timelines, `rawBoneTimelines`). The argument for each clause, as it stood
-    // inside the body:
-    //
-    // Two clauses, and since issue #902 each is read on its own subject. The
-    // SETUP POSE is posed from the bones, so it has something to read on any
-    // skeleton that carries one; the STEPPED FRAMES are posed once per
-    // animation, so a skeleton with none has nothing to step. This used to
-    // skip the whole rule on the second fact alone, which was A15's pattern
-    // (#580) for a rule whose only clause was the stepping — and #882 gave it
-    // the setup clause without moving the skip. Measured on the static probe
-    // with a leaf bone at `rotation: 1e309` in its emitted file: `validate`
-    // printed this rule as SKIP and the run green under both profiles, and
-    // `render` refused the same file by the bone. A static rig's setup pose
-    // is the whole of what it shows, so that was the one pose nothing read.
-    //
-    // ⇒ The multi-clause rule of #580 now governs, the shape A09, A13, A33
-    // and A38 carry: the rule SKIPs only when neither clause has anything to
-    // measure, the clause that ran decides PASS or FAIL, and the clause that
-    // had nothing is named on the stats line (`nanStepping=skipped`, beside
-    // `animations=0`) the way A47 names a constraint it did not measure. A
-    // PASS row carries no detail, which is why the stats line is where.
-    //
-    // ⚠️ A09 does not follow, and that is its own name read at its word: a
-    // declared duration is a fact about an animation and nothing else, so a
-    // static rig still gives it nothing at all.
-    //
-    // -- the bone's inheritance mode, posed at every `inherit` key ---------
-    //
-    // 🚨 The one bone timeline whose value is a NAME, and the only one that
-    // can pose a NaN with a finite world: `SkeletonJson` resolves a key's mode
-    // through `Utils.enumValue`, which folds the first letter's case and
-    // nothing else, so `"NOSCALE"` resolves to `undefined` and the timeline's
-    // `Float32Array` frame stores NaN. `InheritTimeline.apply` then sets
-    // `pose.inherit = NaN`, `updateWorldTransform`'s switch matches no case,
-    // and the bone keeps whatever world matrix it had — measured on a forged
-    // two-bone chain: at the key the child's `a,b,c,d` equal the setup
-    // Normal-mode pose to the last digit while the file says `noScale`. The
-    // world position stays finite, so the loop below never saw it (#733).
-    //
-    // ⚠️ Posed AT each key rather than read off the stepping loop, because a
-    // stepped value lives from its key to the next one and a sampling grid
-    // can step over a short span entirely. What is judged is whether the
-    // posed value IS a mode — which is this assertion's name exactly — and
-    // not which mode: for any spelling the lookup resolves, the mode posed
-    // is the mode written by construction of the same lookup, so an equality
-    // here would be the parser agreeing with itself.
-    //
-    // -- the whole world transform, at the setup pose and every stepped frame
-    //
-    // 🚨 Read through `firstNonFinite` (`./nonfinite.ts`) over `posedNumbersOf`,
-    // the scan `render` refuses on, and not a second opinion of it (issue #882). This loop read `worldX` and
-    // `worldY` alone until then, and a bone at `rotation: 1e309` — in its setup
-    // pose or as a `rotate` key — poses a finite position over a NaN `a`, `b`,
-    // `c` and `d` whenever it has no child offset from it: measured on every
-    // leaf bone of the three generated probes, 20 of 20 green through the whole
-    // gate, and `render` then refused the same file by the bone. So the gate
-    // said the skeleton was fine and the renderer said it was not, which is two
-    // definitions of one word. The scan reads the six terms of every bone, then
-    // the vertices of every region and mesh shown — because a bone can be
-    // finite over a vertex that is not (a `scaleX` chain whose product stays
-    // under the largest double while every corner of the child's region
-    // passes it) — and names the bone or the vertex, the term and the frame.
-    //
-    // ⚠️ The setup pose is its own surface and is read as such: every frame
-    // below is posed AFTER `state.apply`, so a bone the animation keys from
-    // t=0 never shows its setup value to the loop, and a runtime that shows
-    // the rig at rest does show it.
-    //
-    // 🔸 Posed once, before any animation is set, rather than once per
-    // animation as it was until #902: `setAnimation` does not touch the
-    // skeleton, so every animation's copy of this pose was the same pose, and
-    // the first of them was the only one ever read.
-    //
-    // The setup half of the inherit-key clause above: a bone's own
-    // `inherit` goes through the same lookup, and a miss there loads
-    // `undefined` into the setup pose, which every frame copies. Only
-    // reachable on a file rigc did not write — `parseRigSpec` refuses the
-    // spelling.
-    //
-    // The other colour a slot poses, and it was outside this loop until
-    // issue #690 for the reason every gap here has: nothing emitted one.
-    // `null` is the ordinary case — a slot with no `dark` allocates no
-    // dark colour at all — and is not a reading to make, so it is
-    // skipped rather than treated as zero.
-    //
-    // The stepping half, and on a static rig there is nothing to step: the
-    // setup pose is then the only frame the skeleton has, and the two readings
-    // a stepped frame gets are made on it instead, so a colour or an
-    // inheritance mode the rig shows at rest is not left to `render`.
     check('A10_NO_NAN_AFTER_STEPPING', () => a10NoNanAfterStepping(verdicts, rawBoneTimelines(raw), spineSteppedPoses(raw, data)));
 
     // --- A43: the two-colour tint, read back off the runtime ----------------
-    //
-    // ⭐ **Why this is its own rule and not a clause on `A10`.** A10 steps every
-    // animation already and now reads `darkColor` for NaN, which is squarely its
-    // own name; what is below is an EQUALITY — the colour in the file against the
-    // colour the runtime holds — and a failure of it printed under
-    // `A10_NO_NAN_AFTER_STEPPING` would be a verdict whose name contradicts its
-    // own detail. The rule this repository applies to a suite's summary figure
-    // applies to an assertion's name: it may not say less than what it decides.
-    //
-    // 🚨 **And the subject is real silence, measured rather than supposed.** Three
-    // shapes load with no complaint:
-    //
-    //   1. A `dark` the parser drops. `SkeletonJson` reads `getValue(slotMap,
-    //      "dark", null)` and then `if (dark)`, so `""` is discarded without a
-    //      word and the slot renders as though the field had never been written.
-    //   2. A `dark` that is not six hex digits. `Color.setFromString` runs
-    //      `parseInt` over fixed offsets and stores whatever comes back, so
-    //      `"4020"` loads `b = NaN` — a colour that is neither the author's nor
-    //      an error.
-    //   3. An `rgba2` (or, since issue #730, `rgb2`) timeline on a slot with no
-    //      `dark` at all. `Slot`'s
-    //      constructor allocates `SlotPose.darkColor` only `if
-    //      (data.setupPose.darkColor != null)`, and `RGBA2Timeline.apply1` then
-    //      writes `dark.r` unconditionally — so the file parses, and the first
-    //      `state.apply` throws `TypeError: null is not an object` in the
-    //      consumer's process. `compile.ts` refuses that pairing outright; this
-    //      is the same fact held against a skeleton the compiler never saw, and
-    //      it is a named failure here rather than A10's `threw:` line, which
-    //      names neither the slot nor the timeline.
-    //
-    // ⚠️ The hex is parsed HERE rather than through `Color.fromString`, and that
-    // is the point of the clause: a check that read the required value out of the
-    // same parser it is checking would agree with it whatever it did.
-    //
-    // The body is `./assertions/bodies/a43.ts` since issue #1025 (cut 4c-3);
-    // what it reads off the skeleton JSON and the loaded skeleton is
-    // `spineTwoColourFacts`.
     check('A43_TWO_COLOR_TINT_LOADS_AND_POSES_AS_WRITTEN', () => a43TwoColorTintLoadsAndPosesAsWritten(verdicts, spineTwoColourFacts(raw, data)));
 
     // --- A45: the separable colour timelines own their channels ------------
-    //
-    // The body, and the argument for the rule, are `./assertions/bodies/a45.ts`
-    // since issue #1025: the same body runs over the model document. What it
-    // reads off spine-core's loaded skeleton is `spineSlotColourFacts`.
     check('A45_SEPARABLE_COLOR_TIMELINES_OWN_THEIR_CHANNELS_AND_POSE_AS_WRITTEN', () => a45SeparableColorTimelinesOwnTheirChannelsAndPoseAsWritten(verdicts, spineSlotColourFacts(raw, data)));
 
     // --- A44: a linked mesh states no geometry of its own ------------------
-    //
-    // 🚨 The one shape the parser reads in SILENCE. `readAttachment` returns from
-    // the `source` branch at `SkeletonJson.js:586`, before `map.uvs` is touched
-    // at all, so `uvs`, `triangles`, `vertices`, `hull` and `edges` written on a
-    // link are read by nothing — and `setSourceMesh` then fills the attachment
-    // with the SOURCE's arrays. The file says one mesh and every runtime draws
-    // another, which is why this is `validity` and not one renderer's policy.
-    //
-    // ⭐ **It is a separate assertion rather than a clause on A04, and the reason
-    // is measurable both ways.** A04 reads the LOADED attachment —
-    // `mesh.triangles`, `mesh.worldVerticesLength`, `mesh.vertices` — which on a
-    // link are the source's after `setSourceMesh`: measured on a forged link
-    // declaring 5 uvs and 3 triangles beside a 4-vertex source, A04 PASSED
-    // having read 8 and 2, the source's own. The keys this rule is about are not
-    // in the data A04 holds, so the clause would have had to reach for the raw
-    // file, and a verdict line reading A04's name would then be naming a
-    // measurement of the loaded geometry while deciding about file keys nothing
-    // read. The SKIP is the sharper half: A04's subject is mesh attachments, so
-    // on a rig with meshes and no link its subject is PRESENT and it passes —
-    // there is no verdict left for "this rig has no link to measure", and a
-    // clause that cannot report SKIP reports a pass for an absent subject, which
-    // this repository already has a judgment about.
-    //
-    // ⚠️ The subject is the FILE's links and not the loaded ones. A link whose
-    // region is missing loads as `null` and is in no skin (`A08` names it), so
-    // walking the loaded attachments would let the whole rule vanish on exactly
-    // the file that is already wrong.
-    //
-    // 🔒 Since issue #1025 (cut 4c-2) the roster — which links the file
-    // declares, and the SKIP over none — is `./assertions/bodies/a44.ts`'s, and
-    // the clause that refuses a link's own geometry stays here
-    // (`linkGeometryFinding`): a link record has no geometry field, so the keys
-    // exist only in the Spine text.
     check('A44_LINKED_MESH_STATES_NO_GEOMETRY_OF_ITS_OWN', () => a44LinkedMeshStatesNoGeometryOfItsOwn(verdicts, linkFacts()));
 
     // --- A46: a numbered series shows the frame the file states ------------
-    //
-    // 🚨 Every way this goes wrong loads without a word (issue #729, measured on
-    // spine-core 4.3.13): a `sequence` block with no `count` loads a series of
-    // no region; a `setup` past the end is clamped to the last frame; a key's
-    // `mode` outside the seven loads as `hold`; an `index` past the end is
-    // clamped and a fraction truncated; an advancing mode at an effective delay
-    // of 0 never advances; and a `sequence` timeline on an attachment with no
-    // block steps a one-region series and shows that region under every mode.
-    //
-    // ⭐ Two halves, and the second is the one only posing can see. The first
-    // reads each of those off the FILE and names the value. The second POSES
-    // every key at sampled times — mid-frame, so a float32 key time cannot land
-    // a sample on a frame boundary — and compares the region the slot shows
-    // against the one the file's own statement gives: the frame the key's mode,
-    // index and delay give (`frameOf` in the body), and the frame names
-    // `attachmentRegionLookups` derives (the core's `frameRegionName`). Neither is
-    // read off the loaded timeline, so the check is not the runtime agreeing
-    // with itself.
-    //
-    // ⚠️ A sample where the slot shows some other attachment is not compared —
-    // `applyToSlot` returns there, and a series that is hidden is not a series
-    // showing the wrong frame. A timeline with no comparable sample at all is
-    // counted in `stats.sequenceSamplesUnshown` rather than failed.
-    //
-    // The body is `./assertions/bodies/a46.ts` since issue #1025 (cut 4c-3);
-    // what it reads off the skeleton JSON and the loaded skeleton is
-    // `spineSequenceFacts`, which answers an attachment by its address.
     check('A46_SEQUENCE_ATTACHMENTS_SHOW_THE_FRAME_THE_FILE_STATES', () => a46SequenceAttachmentsShowTheFrameTheFileStates(verdicts, spineSequenceFacts(raw, data)));
   }
 
   // --- A06 / A17 / A19: the atlas against the PNGs on disk ------------------
-  // Case 6h: a `size:` that disagrees with the file loads fine and collapses
-  // every UV — rigid stays correct, meshes sample a corner scrap.
-  //
-  // 🚨 The guard is a SKIP and never a bare `return` (issue #568). A `return`
-  // inside `check()` leaves the failure count and the skip count where they
-  // were, which is precisely how that function decides an assertion PASSED — so
-  // for as long as this line read `if (!atlas) return;` a candidate whose atlas
-  // the round trip could not load was reported green by the two rules whose only
-  // subject IS the atlas. It was measured on a fixture carrying a page that
-  // declares twice the size of its PNG, the exact defect A06 names when the
-  // parse succeeds: with a region also removed so the round trip threw, A06
-  // printed `PASS`. Everything below reads `atlas.pages`, so a report of "held"
-  // here is a report about zero pages.
-  //
-  // ⚠️ That last sentence was the whole of the next defect (issue #608). The
-  // guard caught the atlas that would not PARSE and left the one that parses to
-  // NO PAGES, which reaches these four loops as an empty array and walks out of
-  // them with the failure and skip counts untouched — a PASS. It stayed
-  // invisible only because a zero-page atlas was itself refused by A07, so no
-  // green build had ever contained one; making that state legal is exactly what
-  // #608 does, so the same state has to stop printing four passes about nothing.
-  // `SKIP_NO_ATLAS_PAGE` is one string for all four because it is one condition.
   check('A17_ATLAS_PAGE_FILES_EXIST', () => a17AtlasPageFilesExist(verdicts, { atlas }, input));
   check('A06_ATLAS_PAGE_SIZE_MATCHES_PNG', () => a06AtlasPageSizeMatchesPng(verdicts, { atlas }, input, policy));
-  // An overlay part must be able to draw a transparent pixel or it cannot be an
-  // overlay: it would paint a solid rectangle over the untouched base, and an
-  // overlay formation's whole claim is that the still frame has no seam. The base
-  // plate itself is the one page allowed to be opaque: the one the rig names
-  // (a cut manifest's part whose window is the crop), or, when the build names
-  // none, the region that covers the whole stage.
-  //
-  // ⭐ Transparency is not the same thing as an alpha CHANNEL, and this assertion
-  // used to conflate them (#215). Colour types 4 and 6 store alpha per pixel;
-  // types 0, 2 and 3 store it in a `tRNS` chunk instead, and indexed+tRNS is the
-  // ordinary output of ImageMagick, Photoshop's PNG-8 export, GIMP's indexed
-  // mode, aseprite and pngquant. Judging on the colour type alone refused art
-  // that was never broken — seven of one author's nine hand-drawn parts, on their
-  // first build — and told them, untruthfully, that the file held no transparency
-  // at all. That audit is also why the CLI's default is now `spine`, which does
-  // not run this rule at all (#221): a stranger reaches this refusal only by
-  // asking for `rig-play`. It still has to be both TRUE and actionable when it
-  // fires, and it now has to name the profile it belongs to as well as the one
-  // that does not ask — the reader opted in, and the message is where they find
-  // out what they opted into.
   check('A19_OVERLAY_PNGS_HAVE_ALPHA', () => a19OverlayPngsHaveAlpha(verdicts, { atlas }, spineStage(skeletonData, input.modelText), { regionAttachments }, input));
-  // Two regions on one page whose rectangles overlap and whose footprints do
-  // too — a mesh's hull, else the rectangle (issue #1099). The clause A06 held
-  // about two rectangles over the same texels, read over what each region
-  // draws; the argument and the footprint are `./assertions/bodies/a49.ts` and
-  // `./assertions/footprints.ts`. The meshes are the loaded skeleton's, and
-  // where it did not load every footprint is the rectangle A06 read.
   check('A49_PACKED_FOOTPRINTS_DO_NOT_OVERLAP', () => a49PackedFootprintsDoNotOverlap(verdicts, { atlas }, spineRegionJoins(input.atlasText, raw), skeletonData === null ? null : loadedMeshFacts()));
   // The stage box a rig asked for (issue #1168): the slot's bounding box,
   // loaded and posed at setup by spine-core, against the stage the document
@@ -2901,142 +1876,29 @@ export function validate(input: ValidateInput): ValidateReport {
   check('A50_STAGE_BOX_IS_THE_STAGE', () => (skeletonData === null ? skip('A50_STAGE_BOX_IS_THE_STAGE', SKIP_NO_SKELETON) : a50StageBoxIsTheStage(verdicts, spineStageBox(skeletonData, input.modelText))));
 
   // -------------------------------------------------------------------------
-  // Archetype assertions — the invariants the RIG declares about itself.
-  //
-  // These need `input.rig`, because skeleton JSON does not record which bone
-  // carries the axis, which parentage is forbidden, what the canonical draw
-  // order is, or which mesh is a ribbon. Every one of them reads the rig spec's
-  // `invariants` block ([`src/rig.ts`](rig.ts)) and every one of them SKIPs when
-  // the field it needs is absent — a rig that declares nothing is not thereby
-  // certified, it is unmeasured, and the two must never print the same.
-  // -------------------------------------------------------------------------
   stats.rig = input.rig ? input.rig.archetype : 'absent';
   stats.profile = profile;
 
   // --- A24: motion under the axis bone stays in AXIS space -----------------
-  //
-  // ⭐ The keystone of an articulated cut, and it exists because of a real bug:
-  // a generator wrote its travel as screen-space x/y pairs (`x: 30, y: 8` ->
-  // `x: -45, y: -12`), so every key had to be re-recorded for a cut framed at a
-  // different camera angle — and sibling variants of ONE cut can differ by tens
-  // of degrees. Put the direction in the axis bone's setup rotation instead and
-  // the keys become translateX along it, reusable across every variant. A
-  // screen-space y component on any bone in that subtree therefore means
-  // somebody has put the direction back into the keys.
-  //
-  // The axis bone itself must carry no keys at all: `invariants.axisBone` names
-  // a per-cut SETUP value, and animating it swings the whole formation.
   check('A24_AXIS_SPACE_STROKE', () => a24AxisSpaceStroke(verdicts, rawBoneTimelines(raw), input));
 
   // --- A25: parentage that must never happen -------------------------------
-  //
-  // ⚠️ Some bones are detached ON PURPOSE. An emitter that releases something
-  // into the world must not ride the part that released it, or what it emits
-  // gets dragged along with every stroke instead of staying where it left and
-  // taking gravity. The rig states each such pair in `invariants.detached`, with
-  // the reason it is tempting, because the wrong parentage still loads and still
-  // animates — it just lies. That is exactly the class of invariant that belongs
-  // in a machine guard rather than in prose.
   check('A25_DETACHED_BONE_PARENTAGE', () => a25DetachedBoneParentage(verdicts, rawSkeletonRoster(raw), input));
 
   // --- A26: the slots array IS the rig's slot table ------------------------
-  //
-  // The slots array IS the draw order (z-index = array index), so a formation
-  // whose illusion depends on one part occluding another depends on one
-  // adjacency in that array — and nothing in the file objects to the wrong
-  // order. On a still frame it can even look plausible. The rig's own slot list
-  // is the canonical table, and this checks the emitted array against it in
-  // both directions: nothing out of order, and nothing missing.
-  //
-  // ⚠️ The second half is new with issue #575 and the first half is why it had
-  // to be. This clause used to accept any SUBSEQUENCE of the table, because the
-  // compiler dropped a slot no skin filled and the gate was written around that
-  // — so the defect #575 filed was licensed by the assertion that was supposed
-  // to catch it: two production exports declaring 53 and 61 slots built green
-  // at 51 and 57. `compile` now emits every declared slot, empty if nothing
-  // fills it, so a shorter array is a loss and is named as one here. A slot
-  // missing from the array moves every slot below it up one index, which is
-  // what a `drawOrder` key's offsets are counted against.
   check('A26_SLOT_DRAW_ORDER', () => a26SlotDrawOrder(verdicts, rawSkeletonRoster(raw), input));
 
-  // A27 stood here until issue #1404 retired it. It held a page's only region
-  // to the page's file basename, a join no reader makes: spine-core and the
-  // player `rig-play` names both take a region off the page record the atlas
-  // states it under, and the player draws a region on a page named for
-  // something else in both of its modes.
 
   // --- A28: a ribbon's rows share their weights ----------------------------
-  //
-  // This is what makes "length without width" a property of the file rather than
-  // a hope. Both vertices of a row carry the same bones at the same weights, so
-  // whatever the chain does to one it does to the other and their separation can
-  // only rotate — the strip curves and stretches, and never gets fatter. Give one
-  // side a different weight and the strip develops a taper that grows with its
-  // travel, which is the sort of thing that reads as bad art rather than as a bug.
   check('A28_RIBBON_ROWS_SHARE_WEIGHTS', () => a28RibbonRowsShareWeights(verdicts, skeletonData === null ? null : loadedMeshFacts(), input.rig));
 
   // --- A29: inward travel stops where the two masses meet ------------------
-  //
-  // 🎯 The rule: inward travel goes at most as far as the point where the moving
-  // mass touches the part that occludes it. That distance is MEASURED off the two
-  // plates (`tools/measure_contact_depth.ts`) and recorded in the manifest as
-  // `stroke.contact_depth`, so the ceiling is a fact about the art rather than a
-  // number somebody picked. Drive past it and the frame renders two bodies
-  // interpenetrating — and NOTHING in skeleton JSON objects: the animation loads,
-  // plays, and is simply wrong. Exactly the shape of silent wrongness this
-  // validator exists for.
-  //
-  // Two things spend the same clearance and so are added together:
-  //   * the travel itself, a translateX on a bone in the axis subtree (A24
-  //     guarantees there is no hidden screen-space component to miss); and
-  //   * the mass bone's own inward keys. `invariants.massBone` typically hangs
-  //     outside the axis subtree, so its keys are screen-space by design — they
-  //     get projected onto the axis rather than read as axis coordinates.
-  //     Ignoring them would let a rig pass while a recoil key closed the last few
-  //     pixels of the gap.
   check('A29_STROKE_WITHIN_CONTACT_DEPTH', () => a29StrokeWithinContactDepth(verdicts, rawBoneTimelines(raw), input));
 
   // --- A30: inward travel stops where the drawn cover runs out -------------
-  //
-  // 🎯 The second ceiling, and it is NOT a restatement of A29. Contact asks when
-  // two masses collide; containment asks when the moving part's leading contour
-  // stops being covered by the occluder's opaque footprint. Past that point the
-  // part is drawn in a place the art says is hidden — and like every failure in
-  // this family it is completely silent: the animation loads, plays, and shows
-  // one plate passing through another.
-  //
-  // A cut can have either ceiling without the other, which is why they are two
-  // manifest fields and two assertions. Two plates cut from ONE piece of art are
-  // adjacent at rest and never "meet", so that cut has no contact ceiling at all
-  // and only a containment one.
-  //
-  // ⚠️ Second half, and it is what keeps the first half true: the ceiling is
-  // measured on the UNDEFORMED contour, by translating the plate along the axis.
-  // A scale key on any bone in the axis subtree changes the contour itself, so the
-  // measured number stops describing the rig — quietly, because the file still
-  // validates. Rather than assert a number that no longer means anything, refuse
-  // the deformation. A cut that wants squash under a declared ceiling has to
-  // re-measure containment for the scaled contour and say so.
   check('A30_STROKE_WITHIN_CAP_CONTAINMENT', () => a30StrokeWithinCapContainment(verdicts, rawBoneTimelines(raw), input));
 
   // --- A51: the bones a rig declares to share an axis lie along it ---------
-  //
-  // ⭐ A `scaleY` key squashes along the bone's own y axis and a `translateY`
-  // key moves along it, so on a face painted tilted with its bones at rotation
-  // 0 a blink squashes the eye along the page's vertical rather than across the
-  // eye line — measured on a seated rig whose eye line is 23.7° off the page,
-  // where all five face bones sat at 0 and the closed eyes came out level on a
-  // tilted face (issue #1351). The file loads, every other rule passes, and the
-  // picture is wrong: the author cannot see it, which is the case this gate is
-  // for. The rig declares the line (`invariants.axes`) and the bones held to
-  // it; this measures their setup-pose world x axes against it, as A50 poses
-  // the setup pose.
-  //
-  // 🔒 **Validity, not archetype.** It fires only on a declaration, so it
-  // cannot fire on foreign data — the reason archetype rules leave the default
-  // profile — and a declaration the default profile never read would be one
-  // nothing reads. And it holds every declared bone, keyed or not: a consumer
-  // writes them at run time (`openTrack({ adjust })`), which no animation shows.
   check('A51_BONES_LIE_ALONG_THEIR_DECLARED_AXIS', () =>
     skeletonData === null ? skip('A51_BONES_LIE_ALONG_THEIR_DECLARED_AXIS', SKIP_NO_SKELETON) : a51BonesLieAlongTheirDeclaredAxis(verdicts, spineSetupWorld(skeletonData), input),
   );
@@ -3058,31 +1920,6 @@ export function validate(input: ValidateInput): ValidateReport {
   });
 
   // --- every assertion leaves a row ----------------------------------------
-  //
-  // 🔒 **A missing row is the vacuous pass one level up** (issue #568). Twenty
-  // assertions live inside `if (skeletonData) {` above, so a round trip that
-  // throws does not skip them — it never reaches them, and they appear in none
-  // of the four lists. Measured on a fixture whose atlas was missing a region
-  // the skeleton names: 13 of 42 printed a verdict, 9 more printed `PROF`, and
-  // 20 printed nothing at all. The run exits 1 and the reader is right to fix
-  // A00 first, which is exactly why the silence survives — nobody counts the
-  // rows on a red run. A report that names 22 of 42 and says nothing about the
-  // rest is telling a reader that those rules are fine, in the only way a
-  // report can: by not mentioning them.
-  //
-  // ⚠️ The sweep DERIVES its list rather than keeping one, because a hand-kept
-  // roster of "assertions behind the round trip" is a second place to update
-  // and would be wrong the first time somebody moved a `check` call. Anything
-  // `ASSERTION_NAMES` knows that reached here with no row did not run, and what
-  // it is honest to say about it is decided by the state:
-  //
-  //   * the profile does not carry that kind of rule — `PROF`, the same verdict
-  //     `check()`'s own guard would have recorded had the call been reached;
-  //   * the round trip produced nothing — `SKIP`, naming that;
-  //   * anything else — a FAIL, **by name**. An assertion that vanished while
-  //     the skeleton was loaded is a defect in this file, and inventing a SKIP
-  //     for it would be the same silence one ring further out. The one state
-  //     the sweep is allowed to explain is the one it can prove.
   const reported = new Set<string>([
     ...passed,
     ...failures.map((f) => f.assertion),
@@ -3273,15 +2110,6 @@ export function skeletonValues(skeletonText: string, atlasText: string): Skeleto
     }
   }
   for (const constraint of data.constraints) {
-    // The KIND is part of the path, not just a value under it (issue #692):
-    // `leg` may be an ik constraint and a transform constraint at once, and a
-    // path keyed on the name alone pairs the first of one file with the second
-    // of the other. Measured on the export that made the card: a rebuild
-    // carrying both, correctly, reported `values.constraints` 197/199 with
-    // `constraints/<name>/kind "IkConstraintData" vs "TransformConstraintData"`
-    // as the difference — the comparison contradicting itself rather than the
-    // file. The class name is the same string `/kind` already carries, so the
-    // two sides pair wherever they agree about what the constraint is.
     const at = `constraints/${constraint.constructor?.name ?? '(unknown)'}:${constraint.name}`;
     pushValue(constraint.constructor?.name ?? '(unknown)', `${at}/kind`, out, 1);
     pushValue(constraint, at, out, 0);

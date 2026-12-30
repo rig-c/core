@@ -436,8 +436,8 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
     const plantBase = join(work, 'plant-tree');
     absentTree(plantBase);
     cpSync(join(ROOT, 'skills'), join(plantBase, 'skills'), { recursive: true });
-    const coreCommandsFile = join(plantBase, 'src', 'cli', 'core_commands.ts');
-    const originalCoreCommands = readFileSync(coreCommandsFile, 'utf8');
+    const skillsFile = join(plantBase, 'src', 'cli', 'skills_command.ts');
+    const originalSkills = readFileSync(skillsFile, 'utf8');
     const plantRunner = join(plantBase, 'cli_core.ts');
     const discoveryPlants: Array<{ label: string; target: string; replacement: string; expectedSubstring: string }> = [
       {
@@ -486,12 +486,12 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
     const plantRegressionProbes: string[] = [];
     const plantNotes: string[] = [];
     for (const [idx, p] of discoveryPlants.entries()) {
-      const firstHit = originalCoreCommands.indexOf(p.target);
-      if (firstHit === -1 || firstHit !== originalCoreCommands.lastIndexOf(p.target)) {
-        plantRegressionProbes.push(`plant "${p.label}": target snippet was not unique in src/cli/core_commands.ts`);
+      const firstHit = originalSkills.indexOf(p.target);
+      if (firstHit === -1 || firstHit !== originalSkills.lastIndexOf(p.target)) {
+        plantRegressionProbes.push(`plant "${p.label}": target snippet was not unique in src/cli/skills_command.ts`);
         continue;
       }
-      writeFileSync(coreCommandsFile, originalCoreCommands.replace(p.target, p.replacement));
+      writeFileSync(skillsFile, originalSkills.replace(p.target, p.replacement));
       const caughtFaults = raisedBy(evaluateDiscovery(plantRunner, plantBase, `plant-${idx}`), { was: discoveryProbes });
       if (!caughtFaults.some((f) => f.includes(p.expectedSubstring))) {
         plantRegressionProbes.push(
@@ -501,7 +501,7 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
         plantNotes.push(`${p.label} -> caught (${caughtFaults.find((f) => f.includes(p.expectedSubstring))?.slice(0, 90) ?? ''})`);
       }
     }
-    writeFileSync(coreCommandsFile, originalCoreCommands);
+    writeFileSync(skillsFile, originalSkills);
     const plantRegressionHeld = plantRegressionProbes.length === 0;
     say(
       'CLI123_SKILLS_INSTALL_DISCOVERY_CONTROLS_CATCH_PLANTED_REGRESSIONS',
@@ -511,7 +511,7 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
         plantRegressionProbes,
         `${discoveryPlants.length} planted regression(s) each caught by CLI122's evaluator: ${plantNotes.join('; ')}`,
       ),
-      'issue #1672: a gate nobody has seen fail is not a gate — each clause of CLI122 is proven against a planted regression in src/cli/core_commands.ts',
+      'issue #1672: a gate nobody has seen fail is not a gate — each clause of CLI122 is proven against a planted regression in src/cli/skills_command.ts',
     );
     rmSync(work, { recursive: true, force: true });
   }

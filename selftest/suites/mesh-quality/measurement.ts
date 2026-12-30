@@ -52,6 +52,45 @@ export function runMeasurement(fixtures: ReturnType<typeof qualityFixtures>) {
     );
   }
 
+  // Array length alone cannot distinguish a missing entry from a supplied value.
+  // Both operations must name the same field before using it in the working mesh.
+  {
+    const probes: string[] = [];
+    const check = (mesh: SourceMesh, code: string, field: string): void => {
+      const options = mesh.weights === null ? {} : { influences: { maxInfluences: 2, minWeight: 0 }, boneOrder: ['a', 'b'] };
+      const measured = refusalOf(mqInput(rectMask, frame, mesh, noTargets, options));
+      const reduced = reduceRefusalOf(mqReduceInput(mesh, options));
+      for (const [op, result] of [['measure', measured], ['reduce', reduced]] as const) {
+        if (result?.code !== code || !result.isMeshError || !result.message.includes(field)) {
+          probes.push(`${op} ${field}: ${result?.message ?? 'returned'}, required ${code}`);
+        }
+      }
+    };
+    const uvs = exact.uvs.slice();
+    delete uvs[1];
+    check({ ...exact, uvs }, 'REDUCE_UV_RANGE', 'source.uvs[1]');
+    const points = exact.points.slice();
+    delete points[0];
+    check({ ...exact, points }, 'REDUCE_INPUT_MISSING', 'source.points[0]');
+    points[0] = null as unknown as MqPt;
+    check({ ...exact, points }, 'REDUCE_INPUT_MISSING', 'source.points[0]');
+    const weights = twoBone.weights!.map((list) => list.slice());
+    delete weights[0][0];
+    check({ ...twoBone, weights }, 'REDUCE_INPUT_MISSING', 'source.weights[0]');
+    delete weights[0];
+    check({ ...twoBone, weights }, 'REDUCE_INPUT_MISSING', 'source.weights[0]');
+    const overflow = exact.points.slice();
+    overflow[exact.hull] = [1e200, 1e200];
+    check({ ...exact, points: overflow }, 'REDUCE_INPUT_MISSING', 'finite area band');
+    const held = probes.length === 0;
+    say(
+      'MQ185_SOURCE_ARRAY_HOLES_MALFORMED_HULL_AND_AREA_OVERFLOW_ARE_REFUSED_BEFORE_MEASUREMENT',
+      held,
+      probeDetail(held, probes, 'both operations refused sparse points, UVs, weights, bindings, a null hull point and an overflowing area band by name'),
+      'a missing entry must not pass via array iteration, a malformed hull must reach validation and an angle must never be reported as NaN',
+    );
+  }
+
   // --- MQ01: a hull vertex moved inward fails coverage and undercut, naming the worst pixel --
   {
     const probes: string[] = [];

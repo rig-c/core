@@ -13850,3 +13850,9 @@ the one-shot `compareMeshesInMotion` retains its report and refusal contract.
 The full comparison contract and its input types are in the repository's
 [MESH_REDUCTION.md](https://github.com/rig-c/core/blob/main/docs/MESH_REDUCTION.md#the-comparison-as-implemented-stage-c1),
 which is not shipped in the package.
+
+For `measureMeshQuality` and `reduceMesh`, supply dense arrays in `source`.
+A missing UV entry raises `REDUCE_UV_RANGE`. A missing point, weight list or
+binding raises `REDUCE_INPUT_MISSING`, as do coordinates that overflow the
+triangle area band in Spine world. Supply each indexed value and check the
+drawing units and frame before measuring again.

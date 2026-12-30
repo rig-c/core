@@ -442,6 +442,20 @@ export const SLOT_TRACKS: Record<string, 'attachment' | SlotColourShape> = {
   rgb2: 'rgb2',
 };
 
+export function slotTrackShape(property: string, animName: string, target: string): 'attachment' | SlotColourShape {
+  // Before any key is shaped, and before the empty-track refusal: a property
+  // the emitter has no branch for is the fault, and a track that names one has
+  // no shape to be missing keys from (issue #650).
+  const shape = SLOT_TRACKS[property];
+  if (shape === undefined) {
+    throw new CompileError(
+      `animation "${animName}" slot "${target}" has no timeline "${property}" ` +
+        `(it has: ${Object.keys(SLOT_TRACKS).join(', ')})`, 'CE_COMPILE_SLOT_TRACK_PROPERTY_UNKNOWN',
+    );
+  }
+  return shape;
+}
+
 /**
  * The three constraint families a `MotionTrack` can target, and the table of
  * timelines each one accepts.

@@ -200,6 +200,7 @@ import {
   BONE_TRACKS,
   PHYSICS_TRACKS,
   SLOT_TRACKS,
+  slotTrackShape,
   CONSTRAINT_TRACK_FAMILIES,
   type ConstraintTrackFamily,
   CONSTRAINT_TRACK_TARGETS,
@@ -8455,16 +8456,7 @@ function compileTrack(
   darkSlots: ReadonlySet<string>,
 ): ModelKey[] {
   const where = `animation "${animName}" slot "${target}" ${track.property}`;
-  // Before any key is shaped, and before the empty-track refusal: a property
-  // the emitter has no branch for is the fault, and a track that names one has
-  // no shape to be missing keys from (issue #650).
-  const shape = SLOT_TRACKS[track.property];
-  if (shape === undefined) {
-    throw new CompileError(
-      `animation "${animName}" slot "${target}" has no timeline "${track.property}" ` +
-        `(it has: ${Object.keys(SLOT_TRACKS).join(', ')})`, 'CE_COMPILE_SLOT_TRACK_PROPERTY_UNKNOWN',
-    );
-  }
+  const shape = slotTrackShape(track.property, animName, target);
   // 🚨 Raised here, with the target and before the keys, for the same reason as
   // the refusal above: the fault is in the pairing of timeline and slot, not in
   // any key. A two-colour timeline poses `SlotPose.darkColor`, and the runtime

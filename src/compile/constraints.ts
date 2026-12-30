@@ -1,4 +1,4 @@
-import { CompileError, NotImplementedError } from '../errors.ts';
+import { CompileError } from '../errors.ts';
 import { f32 } from '../core/float32.ts';
 import {
   RIG_FROM_PROPERTIES,
@@ -48,13 +48,8 @@ export interface ConstraintContext {
   animationDurations: Map<string, number>;
 }
 
-/**
- * 4.3 puts every constraint in one array and branches on `type`. An entry whose
- * type matches no case is dropped with no error and no `default:` branch, so an
- * unimplemented type is refused here by name rather than emitted and lost.
- */
-export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintContext): ModelConstraint {
-  const where = `rig constraint "${spec.name}"`;
+/** Each builder receives the enum values for its kind from the rig dispatcher. */
+export function constraintBuilders(spec: RigConstraintInput, ctx: ConstraintContext, where: string) {
   const boneNames = ctx.boneNames;
   const needBone = (name: unknown, field: string): string => {
     if (typeof name !== 'string' || !boneNames.has(name)) {
@@ -105,18 +100,18 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     return list.map((name, i) => needBone(name, `bones[${i}]`));
   };
 
-  if (spec.type === 'ik') {
+  function ik(scaleY: unknown): ModelConstraint {
     out.bones = boneList();
     out.target = needBone(spec.target, 'target');
     // `scaleY` is the `ScaleYMode` enum, not a number or a flag: the parser runs
     // it through `Utils.enumValue` (`:150`), which resolves an unknown name to
     // `undefined` and assigns it without a word. Out of `copy` for that reason —
     // see `RIG_SCALE_Y_MODES`.
-    if (spec.scaleY !== undefined) out.scaleY = needEnum(spec.scaleY, 'scaleY', RIG_SCALE_Y_MODES);
+    if (scaleY !== undefined) out.scaleY = needEnum(scaleY, 'scaleY', RIG_SCALE_Y_MODES);
     copy(['mix', 'softness', 'bendPositive', 'compress', 'stretch', 'skin']);
     return made('ik');
   }
-  if (spec.type === 'transform') {
+  function transform(): ModelConstraint {
     out.bones = boneList();
     out.source = needBone(spec.source, 'source');
     const properties = spec.properties as Record<string, { to?: Record<string, unknown> }> | undefined;
@@ -155,7 +150,7 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     ]);
     return made('transform');
   }
-  if (spec.type === 'path') {
+  function path(modes: Record<'positionMode' | 'spacingMode' | 'rotateMode', unknown>): ModelConstraint {
     out.bones = boneList();
     // The parser throws `Couldn't find slot X for path constraint Y` on a miss —
     // loud, but in the consumer's process. The silent half is the one below it.
@@ -181,7 +176,7 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
       ['spacingMode', RIG_PATH_SPACING_MODES],
       ['rotateMode', RIG_PATH_ROTATE_MODES],
     ] as const) {
-      if (spec[field] !== undefined) out[field] = needEnum(spec[field], field, allowed);
+      if (modes[field] !== undefined) out[field] = needEnum(modes[field], field, allowed);
     }
     for (const field of ['rotation', 'position', 'spacing', 'mixRotate', 'mixX', 'mixY'] as const) {
       if (spec[field] !== undefined) out[field] = f32(needNumber(spec[field], field));
@@ -189,7 +184,7 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     copy(['skin']);
     return made('path');
   }
-  if (spec.type === 'slider') {
+  function slider(property: unknown): ModelConstraint {
     // ⭐ The one field in a rig spec that points at the MOTION spec. It is
     // resolved in a second pass over the constraints array once the animations
     // are read (`:495-507`) and a miss throws `Slider animation not found`, so
@@ -236,7 +231,6 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     const boneSide = ['property', 'from', 'to', 'scale', 'max', 'local'] as const;
     if (spec.bone !== undefined) {
       out.bone = needBone(spec.bone, 'bone');
-      const property = spec.property;
       if (typeof property !== 'string' || !RIG_FROM_PROPERTIES.includes(property as (typeof RIG_FROM_PROPERTIES)[number])) {
         throw new CompileError(
           `${where}: drives off bone "${String(spec.bone)}" but its property is ${JSON.stringify(property)}; ` +
@@ -596,11 +590,11 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     copy(['skin']);
     return made('slider');
   }
-  if (spec.type === 'physics') {
+  function physics(scaleY: unknown): ModelConstraint {
     out.bone = needBone(spec.bone, 'bone');
     // The same `ScaleYMode` enum an ik constraint carries, under the same key
     // and through the same silent `Utils.enumValue` (`:301`).
-    if (spec.scaleY !== undefined) out.scaleY = needEnum(spec.scaleY, 'scaleY', RIG_SCALE_Y_MODES);
+    if (scaleY !== undefined) out.scaleY = needEnum(scaleY, 'scaleY', RIG_SCALE_Y_MODES);
     copy([
       'x',
       'y',
@@ -627,12 +621,5 @@ export function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintCont
     ]);
     return made('physics');
   }
-  // Every type 4.3 has is implemented, so this is now only reachable from a typo
-  // — and a typo is exactly what the parser drops in silence (no `default:`
-  // branch, `:148-367`), which is why the refusal stays.
-  throw new NotImplementedError(
-    `${where}: constraint type ${JSON.stringify(spec.type)} is not one Spine 4.3 knows. ` +
-      'The five are: ik, transform, path, physics, slider. An unrecognised type matches no case in the parser and ' +
-      'the constraint is dropped without a word.', 'CE_COMPILE_CONSTRAINT_TYPE_UNKNOWN',
-  );
+  return { ik, transform, path, slider, physics };
 }

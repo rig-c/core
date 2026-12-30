@@ -1,7 +1,7 @@
 import { CompileError } from '../errors.ts';
 import { f32 } from '../core/float32.ts';
 import { type CompileResult, type CompiledImage } from '../types.ts';
-import { type RigMeshAttachment, type RigSegmentsFalloff, RIG_INFLUENCE_SHAPES } from '../rig.ts';
+import { type RigMeshAttachment, type RigSegmentsFalloff } from '../rig.ts';
 import {
   bindWeightedVertices,
   measureAuthoredMeshFit,
@@ -76,65 +76,9 @@ function segmentsFalloffOf(f: RigSegmentsFalloff, where: string): SegmentsFallof
   return { power, radius: f.radius, maxBones, minWeight };
 }
 
-/**
- * The `influence` block's four fields (issue #1415), each refused by name: none
- * has a default, because the reach and the cap are judgements about this
- * cloth and the shape decides how a link enters a vertex's blend. Stated
- * beside `falloff` it is refused too — the two are two models of one share.
- */
-function segmentsInfluenceOf(
-  generator: SegmentsGenerator,
-  where: string,
-): SegmentsInfluence {
-  const spec: unknown = generator.influence;
-  if (generator.falloff !== undefined) {
-    throw new CompileError(
-      `${where}: the "segments" generator states both "falloff" and "influence". Both turn a distance into a ` +
-        'share — "falloff" as 1 / (d + radius)^power over every segment, "influence" as a pull that reaches zero at ' +
-        'its "radius" — and a mesh is weighted by one of them: remove the other', 'CE_COMPILE_SEGMENTS_WEIGHT_MODE_CONFLICT',
-    );
-  }
-  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
-    throw new CompileError(
-      `${where}: "influence" is ${JSON.stringify(spec)}; it is { "radius", "across", "max", "shape" }, every one required`, 'CE_COMPILE_SEGMENTS_INFLUENCE_INVALID',
-    );
-  }
-  const i = spec as Partial<Record<keyof SegmentsInfluence, unknown>>;
-  if (typeof i.radius !== 'number' || !Number.isFinite(i.radius) || !(i.radius > 0)) {
-    throw new CompileError(
-      `${where}: "influence.radius" is ${JSON.stringify(i.radius) ?? 'absent'}; it is how far a link reaches, in ` +
-        "the part's pixels, a positive number with no default — a length on this art: a link whose segment is that " +
-        'far from a vertex or farther never pulls it', 'CE_COMPILE_SEGMENTS_INFLUENCE_RADIUS_INVALID',
-    );
-  }
-  if (typeof i.across !== 'boolean') {
-    throw new CompileError(
-      `${where}: "influence.across" is ${JSON.stringify(i.across) ?? 'absent'}; it is true (every link within ` +
-        '"radius" pulls, across the entries of "bones") or false (only the links of the entry nearest the vertex), ' +
-        "with no default — whether a chain may pull its neighbour's cloth is the decision this field is", 'CE_COMPILE_SEGMENTS_INFLUENCE_ACROSS_INVALID',
-    );
-  }
-  if (typeof i.max !== 'number' || !Number.isInteger(i.max) || i.max < 1) {
-    throw new CompileError(
-      `${where}: "influence.max" is ${JSON.stringify(i.max) ?? 'absent'}; it is how many links may pull one vertex, ` +
-        'the strongest kept, a whole number of at least 1 with no default', 'CE_COMPILE_SEGMENTS_INFLUENCE_MAX_INVALID',
-    );
-  }
-  const shape = RIG_INFLUENCE_SHAPES.find((name) => name === i.shape);
-  if (shape === undefined) {
-    throw new CompileError(
-      `${where}: "influence.shape" is ${JSON.stringify(i.shape) ?? 'absent'}; one of ` +
-        `${RIG_INFLUENCE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how a pull falls from 1 on a link ` +
-        'to 0 at "radius", with no default: "linear" is 1 - d/radius, "smooth" arrives at both ends with zero slope', 'CE_COMPILE_SEGMENTS_INFLUENCE_SHAPE_INVALID',
-    );
-  }
-  return { radius: i.radius, across: i.across, max: i.max, shape };
-}
-
 /** Validate the weighting policy before the entry opens the part's plate. */
-export function segmentsOptions(generator: SegmentsGenerator, where: string) {
+export function segmentsOptions(generator: SegmentsGenerator, where: string, influence: SegmentsInfluence | null) {
   // -- the influence (issue #1415), or else the falloff ----------------------
-  const influence = generator.influence === undefined ? null : segmentsInfluenceOf(generator, where);
   const falloffSpec: unknown = generator.falloff;
   if (influence === null && (typeof falloffSpec !== 'object' || falloffSpec === null || Array.isArray(falloffSpec))) {
     throw new CompileError(

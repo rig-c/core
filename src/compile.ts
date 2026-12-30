@@ -67,6 +67,7 @@ import {
   type RigClippingAttachment,
   type RigLinkedMeshAttachment,
   type RigMeshAttachment,
+  RIG_INFLUENCE_SHAPES,
   type RigPathAttachment,
   type RigRegionAttachment,
   type RigSequence,
@@ -85,6 +86,7 @@ import {
   ringControlAngles,
   buildSegmentsLattice,
   type MeshBoneRef,
+  type SegmentsInfluence,
   type MeshVertexWeight,
 } from './mesh.ts';
 import { Plate, readPlate } from '../tools/plate.ts';
@@ -118,7 +120,6 @@ import {
   type ModelEvent,
   type ModelKey,
   type ModelMeshAttachment,
-  type ModelPathAttachment,
   type ModelSkin,
   type ModelSlot,
   type ModelStage,
@@ -179,15 +180,13 @@ import {
   resolveAlphaClips,
   oneBoneOrderPerAttachment,
   bindNamedWeights,
-  statedPathLengths,
-  pathCurveLengths,
-  pathChain,
   bindingsOnF32,
 } from './compile/vertex-attachments.ts';
-import { type DeformGeometry, deformGeometryOf, setupWorldVertices } from './compile/deform-geometry.ts';
+import { type DeformGeometry, deformGeometryOf } from './compile/deform-geometry.ts';
 import { checkMotionGroups, resolveTargets, resolveMemberTrack } from './compile/motion-groups.ts';
 import { authoredHullAndEdges, measureAuthoredFit, drawingOvershoot, generatedHullAndEdges } from './compile/mesh-geometry.ts';
-import { buildRigConstraint, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
+import { buildRigPath } from './compile/path-attachment.ts';
+import { constraintBuilders, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
 import { segmentsGeometry, segmentsOptions } from './compile/segments.ts';
 import {
   compileConstraintTrack, compileDeformTrack, compileDrawOrder, compileEvents,
@@ -2472,7 +2471,10 @@ function buildRigAttachment(
   if (type === 'mesh') return buildRigMesh(att as RigMeshAttachment, placeholder, where, ctx);
   if (type === 'boundingbox') return buildRigBoundingBox(att as RigBoundingBoxAttachment, where, ctx);
   if (type === 'clipping') return buildRigClipping(att as RigClippingAttachment, where, ctx);
-  if (type === 'path') return buildRigPath(att as RigPathAttachment, where, ctx);
+  if (type === 'path') {
+    const path = att as RigPathAttachment;
+    return buildRigPath(path, buildVertexGeometry(path, where, ctx), where, ctx);
+  }
   if (DEFERRED_ATTACHMENTS[type] !== undefined) throw new NotImplementedError(deferredAttachmentRefusal(type, where, ''), 'CE_COMPILE_ATTACHMENT_TYPE_DEFERRED');
   const near = nearMisses(type, SPINE_ATTACHMENT_TYPES);
   throw new CompileError(
@@ -2668,79 +2670,6 @@ function buildRigClipping(
   }
   if (att.color !== undefined) out.editorColor = att.color;
   return out;
-}
-
-/**
- * `type: "path"` — the curve a path constraint slides bones along.
- *
- * Three things happen here that the parser will not do:
- *
- *   1. **`vertexCount` is checked against the group-of-three structure.** A count
- *      that is not a multiple of 3 does not throw anywhere:
- *      `Utils.newArray(vertexCount / 3, 0)` takes a fractional size happily, the
- *      groups of six then straddle the knots, and bones slide along a curve
- *      nobody drew. Too few points is the same failure with fewer symptoms — an
- *      open path needs 6 for one curve, a closed one 3.
- *   2. **A stated `lengths` is carried as stated** (issue #804), and checked for
- *      the one shape the parser cannot hold: `vertexCount / 3` entries, each
- *      finite and none below the one before it. The file is the record of what
- *      was measured, and the number an editor export states is the editor's
- *      measurement of a pose rigc cannot reproduce without posing (see
- *      `pathCurveLengths`) — so re-deriving it moved a production rig's bones by
- *      up to 0.0054 in issue #804's pose comparison, where carrying it moved none.
- *   3. **An omitted one is measured**, `vertexCount / 3` entries over the closed
- *      chain (`pathChain`), on the unconstrained setup pose.
- */
-function buildRigPath(att: RigPathAttachment, where: string, ctx: AttachmentContext): ModelPathAttachment {
-  const vertices = buildVertexGeometry(att, where, ctx);
-  const count = att.vertexCount;
-  const closed = att.closed === true;
-  if (count % 3 !== 0) {
-    throw new CompileError(
-      `${where}: vertexCount is ${count}, which is not a multiple of 3. A path's vertices are knots AND their ` +
-        'Bezier handles, read in groups of three; the parser sizes its lengths array with `vertexCount / 3` and ' +
-        'accepts a fractional size without a word, so the curves would straddle the knots.', 'CE_COMPILE_PATH_VERTEX_COUNT_MULTIPLE',
-    );
-  }
-  const minimum = closed ? 3 : 6;
-  if (count < minimum) {
-    throw new CompileError(
-      `${where}: vertexCount is ${count} and ${closed ? 'a closed' : 'an open'} path needs at least ${minimum} — ` +
-        `${closed ? 'a closed path of K curves carries 3K points' : 'an open one carries 3(K + 1), the first and last being the end knots\' outer handles'}`, 'CE_COMPILE_PATH_VERTEX_COUNT_MINIMUM',
-    );
-  }
-  const entries = count / 3;
-  let lengths: number[];
-  if (att.lengths !== undefined) {
-    lengths = statedPathLengths(att.lengths, entries, closed, where);
-  } else {
-    const anchor = ctx.transforms.get(ctx.anchorBone);
-    if (!anchor) throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" has no setup transform`, 'CE_COMPILE_SLOT_SETUP_TRANSFORM_MISSING');
-    const points = setupWorldVertices(vertices, anchor, ctx.transforms, where);
-    lengths = pathCurveLengths(pathChain(points, true));
-    // The total the runtime reads is the last CURVE's entry, `lengths[vertexCount
-    // / 3 - (closed ? 1 : 2)]` (`PathConstraint.js:204-206`) — on an open path
-    // the one before the trailing wrap-around entry, which nothing reads.
-    const total = lengths[closed ? entries - 1 : entries - 2];
-    if (lengths.length !== entries || !lengths.every((n) => Number.isFinite(n)) || !(total > 0)) {
-      throw new CompileError(
-        `${where}: the geometry measures ${lengths.length} entry(ies) where the parser sizes ${entries}, of total ` +
-          `length ${String(total)}; a path of zero length divides by zero the first time a bone is placed on it`, 'CE_COMPILE_PATH_GEOMETRY_LENGTH_INVALID',
-      );
-    }
-  }
-  // Each optional key is present exactly when the spec declared it — the rule
-  // the whole rig spec follows, so Spine's own defaults stand for the rest. The
-  // field order (the parser's reading order, `:606-623`) is `emitPath`'s.
-  return {
-    kind: 'path',
-    ...(att.closed !== undefined ? { closed: att.closed } : {}),
-    ...(att.constantSpeed !== undefined ? { constantSpeed: att.constantSpeed } : {}),
-    vertexCount: count,
-    vertices,
-    lengths: lengths.map(f32),
-    ...(att.color !== undefined ? { editorColor: att.color } : {}),
-  };
 }
 
 /**
@@ -3598,6 +3527,61 @@ function buildGridAttachment(
 }
 
 /**
+ * The `influence` block's four fields (issue #1415), each refused by name: none
+ * has a default, because the reach and the cap are judgements about this
+ * cloth and the shape decides how a link enters a vertex's blend. Stated
+ * beside `falloff` it is refused too — the two are two models of one share.
+ */
+function segmentsInfluenceOf(
+  generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'segments' }>,
+  where: string,
+): SegmentsInfluence {
+  const spec: unknown = generator.influence;
+  if (generator.falloff !== undefined) {
+    throw new CompileError(
+      `${where}: the "segments" generator states both "falloff" and "influence". Both turn a distance into a ` +
+        'share — "falloff" as 1 / (d + radius)^power over every segment, "influence" as a pull that reaches zero at ' +
+        'its "radius" — and a mesh is weighted by one of them: remove the other', 'CE_COMPILE_SEGMENTS_WEIGHT_MODE_CONFLICT',
+    );
+  }
+  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
+    throw new CompileError(
+      `${where}: "influence" is ${JSON.stringify(spec)}; it is { "radius", "across", "max", "shape" }, every one required`, 'CE_COMPILE_SEGMENTS_INFLUENCE_INVALID',
+    );
+  }
+  const i = spec as Partial<Record<keyof SegmentsInfluence, unknown>>;
+  if (typeof i.radius !== 'number' || !Number.isFinite(i.radius) || !(i.radius > 0)) {
+    throw new CompileError(
+      `${where}: "influence.radius" is ${JSON.stringify(i.radius) ?? 'absent'}; it is how far a link reaches, in ` +
+        "the part's pixels, a positive number with no default — a length on this art: a link whose segment is that " +
+        'far from a vertex or farther never pulls it', 'CE_COMPILE_SEGMENTS_INFLUENCE_RADIUS_INVALID',
+    );
+  }
+  if (typeof i.across !== 'boolean') {
+    throw new CompileError(
+      `${where}: "influence.across" is ${JSON.stringify(i.across) ?? 'absent'}; it is true (every link within ` +
+        '"radius" pulls, across the entries of "bones") or false (only the links of the entry nearest the vertex), ' +
+        "with no default — whether a chain may pull its neighbour's cloth is the decision this field is", 'CE_COMPILE_SEGMENTS_INFLUENCE_ACROSS_INVALID',
+    );
+  }
+  if (typeof i.max !== 'number' || !Number.isInteger(i.max) || i.max < 1) {
+    throw new CompileError(
+      `${where}: "influence.max" is ${JSON.stringify(i.max) ?? 'absent'}; it is how many links may pull one vertex, ` +
+        'the strongest kept, a whole number of at least 1 with no default', 'CE_COMPILE_SEGMENTS_INFLUENCE_MAX_INVALID',
+    );
+  }
+  const shape = RIG_INFLUENCE_SHAPES.find((name) => name === i.shape);
+  if (shape === undefined) {
+    throw new CompileError(
+      `${where}: "influence.shape" is ${JSON.stringify(i.shape) ?? 'absent'}; one of ` +
+        `${RIG_INFLUENCE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how a pull falls from 1 on a link ` +
+        'to 0 at "radius", with no default: "linear" is 1 - d/radius, "smooth" arrives at both ends with zero slope', 'CE_COMPILE_SEGMENTS_INFLUENCE_SHAPE_INVALID',
+    );
+  }
+  return { radius: i.radius, across: i.across, max: i.max, shape };
+}
+
+/**
  * Build a `segments` mesh: a lattice over the part's alpha, weighted by distance
  * to the bone segments `bones` names.
  *
@@ -3645,7 +3629,8 @@ function buildSegmentsAttachment(
     );
   }
 
-  const options = segmentsOptions(generator, where);
+  const influence = generator.influence === undefined ? null : segmentsInfluenceOf(generator, where);
+  const options = segmentsOptions(generator, where, influence);
   const plate = partPlate(img);
   let lattice;
   try {
@@ -3844,6 +3829,33 @@ function buildContourAttachment(
     height: f32(h),
   };
   return out;
+}
+
+/**
+ * 4.3 puts every constraint in one array and branches on `type`. An entry whose
+ * type matches no case is dropped with no error and no `default:` branch, so an
+ * unimplemented type is refused here by name rather than emitted and lost.
+ */
+function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintContext): ModelConstraint {
+  const where = `rig constraint "${spec.name}"`;
+  const build = constraintBuilders(spec, ctx, where);
+  if (spec.type === 'ik') return build.ik(spec.scaleY);
+  if (spec.type === 'transform') return build.transform();
+  if (spec.type === 'path') return build.path({
+    positionMode: spec.positionMode,
+    spacingMode: spec.spacingMode,
+    rotateMode: spec.rotateMode,
+  });
+  if (spec.type === 'slider') return build.slider(spec.property);
+  if (spec.type === 'physics') return build.physics(spec.scaleY);
+  // Every type 4.3 has is implemented, so this is now only reachable from a typo
+  // — and a typo is exactly what the parser drops in silence (no `default:`
+  // branch, `:148-367`), which is why the refusal stays.
+  throw new NotImplementedError(
+    `${where}: constraint type ${JSON.stringify(spec.type)} is not one Spine 4.3 knows. ` +
+      'The five are: ik, transform, path, physics, slider. An unrecognised type matches no case in the parser and ' +
+      'the constraint is dropped without a word.', 'CE_COMPILE_CONSTRAINT_TYPE_UNKNOWN',
+  );
 }
 
 /**

@@ -5,37 +5,32 @@ import {
   RunTally,
   type RunState,
   SHARDS_BASE_PATH,
-  SHARDS_BASE_SPEC,
   type ShardsBase,
   readShardsBase,
   shardPlan,
-  shardOwner,
   shardsBaseText,
-  type ShardDocument,
   selftestSource,
   shardDocument,
   mergedTallyDocument,
   shardVerdict,
-  type GivenDocument,
   readShardDocuments,
   mergeRefusals,
-  MergeRefusal,
   MergeReplay,
   originDurationFaults,
   replayFaults,
-  wallSoFar,
   mergedRunLine,
   mergedCeilingFaults,
-  type ChildrenWrite,
   childrenFiguresText,
-  sortedFigures,
   writtenChildren,
   childrenFiguresOf,
-  type ChildrenBaseWrite,
   mergedChildrenBase,
   onlyRefusal,
   partialVerdict,
 } from './selftest/harness/run-tally.ts';
+import { checkTallyMemory } from './selftest/harness/tally-memory.ts';
+import { checkTallyShards } from './selftest/harness/tally-shards.ts';
+import { checkTallyTemp } from './selftest/harness/tally-temp.ts';
+import { allocateUnitWork, type AllocateUnitSpec, type ParallelUnit, type UnitCalibration, type UnitResult } from './selftest/harness/unit-probe.ts';
 import { checkTallyCases } from './selftest/harness/tally-controls.ts';
 import { anchorRowOf, runPackerSuite, type AnchorRow, type AnchorUnitSpec } from './selftest/suites/packer.ts';
 import { meshCompareUnitWork, runMeshCompareSuite, type MeshCompareUnitSpec } from './selftest/suites/mesh-compare.ts';
@@ -55,54 +50,26 @@ import { runMeshOutlineSuite } from './selftest/suites/mesh-outline.ts';
 import { runMeshSuite } from './selftest/suites/mesh-rasteriser.ts';
 import { runSegmentsMeshSuite } from './selftest/suites/segments-mesh.ts';
 import { checkVerdictSuppliers } from './selftest/harness/verdict-suppliers.ts';
-import { VERDICT_GUTTER, gutterWord, caseName, type SuiteBlock, tallyFaults } from './selftest/harness/tally-cases.ts';
+import { VERDICT_GUTTER, gutterWord, caseName, tallyFaults } from './selftest/harness/tally-cases.ts';
 import {
-  type UnitPeak,
-  DURATION_LINE,
-  type SuiteRss,
-  type SuiteChildren,
-  suiteChildren,
   megabytes,
-  durationLine,
-  printedMemory,
   heaviestLines,
   heaviestHeading,
   rssGrowthLines,
   rssGrowthHeading,
   heapGrowthLines,
   heapGrowthHeading,
-  durationFaults,
   MEMORY_BASE_PATH,
-  MEMORY_BASE_SPEC,
-  MEMORY_BASE_SPEC_V2,
-  MEMORY_BASE_SPEC_V1,
-  MEMORY_MARGIN,
-  CHILDREN_MARGIN,
-  childrenBound,
-  TY40_PLANT_OVER_MB,
-  TY40_PLANT_LIMIT_MB,
-  type ChildrenFigures,
   type MemoryBaseEntry,
-  type MemoryBaseRow,
-  type MemoryBase,
-  bunLineOf,
-  memoryRowName,
   memoryRuntimeName,
   memoryRowOf,
-  memoryRowHole,
-  memoryHoleLines,
   readMemoryBase,
-  parseMemoryBase,
   memoryBaseText,
   highWaterOf,
   childrenHighWaterOf,
-  type SuiteChildrenHeld,
-  childrenHeldText,
   childrenCeiling,
   memoryCeiling,
-  ty26Verdict,
 } from './selftest/harness/tally-resources.ts';
-import { tempCensus, tempGrowth } from './selftest/support/temp-observation.ts';
 import { EVAL_ARGV_SLOT } from './selftest/support/unit-eval-source.ts';
 import { runIngestSuite } from './selftest/suites/ingest.ts';
 import { type TallyHarnessSources } from './selftest/support/harness-sources.ts';
@@ -110,13 +77,12 @@ import { runPoseOracleSuite } from './selftest/suites/pose-oracle.ts';
 import { runGenerationSuite } from './selftest/suites/generation.ts';
 import { probeDetail, reportCase } from './selftest/support/report.ts';
 import { SYSTEM_TEMP, configureHarnessTemp, harnessTemp } from './selftest/support/harness-temp.ts';
-import { STALE_ROOT_AGE_HOURS, STALE_ROOT_NAME, sweepStaleRoots } from './selftest/support/stale-roots.ts';
+import { STALE_ROOT_AGE_HOURS, sweepStaleRoots } from './selftest/support/stale-roots.ts';
 import { SUPPLIERS, initializeSupplierJournal, type SupplierMark, type SupplierDelta } from './selftest/support/supplier-journal.ts';
 import { initializeSeededDraws, SEEDED_DRAWS } from './selftest/support/seeded-draws.ts';
 import { runSeededRandomSuite } from './selftest/suites/seeded-random.ts';
 import { MUTANTS, ARTICULATED_MUTANTS, CONTAINED_MUTANTS } from './selftest/harness/fixture-mutants.ts';
 import { initializeLegacyFixtures, OVERLAY, ARTICULATED, CONTAINED, optsForFixture } from './selftest/support/legacy-fixtures.ts';
-import { buildRootIn } from './selftest/support/omission-builds.ts';
 import { runPhysicsOffSuite } from './selftest_physics_off.ts';
 import { runSlotSuite } from './selftest/suites/slot-attribution.ts';
 import { runMeshRungSuite } from './selftest/suites/mesh-rung.ts';
@@ -291,11 +257,8 @@ import { runTextureScaleSuite } from './selftest_texture_scale.ts';
 import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
-  chmodSync,
   cpSync,
   existsSync,
-  lstatSync,
-  lutimesSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -306,7 +269,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 // Imported for the gates that read this file as CODE rather than as text, and
 // the reason each is worth a parser: one has to find the condition GOVERNING a
 // row, and that condition reaches the row through an `if`, through the branch of
@@ -322,19 +285,8 @@ import { basename, delimiter, dirname, join, relative, resolve } from 'node:path
 // 5.9, an alias in package.json: TypeScript 7, which `bun run typecheck` runs,
 // exports no compiler API.
 import ts from 'typescript-api';
-import {
-  PREPUBLISH_TALLY_VARIABLE,
-  tallyDecision,
-  selftestSourceDigest,
-  treeOf,
-  type MergedTally,
-  type TallyTree,
-  type TallyDecision,
-} from './scripts/prepublish_gate.ts';
 import { selftestPopulationFaults } from './scripts/selftest_population.ts';
 import { type Fixture } from './fixtures/public.ts';
-
-
 
 /** Find the unique declaration and its source, including a suite moved out of the runner. */
 function findTallySuiteFunction(sources: TallyHarnessSources, name: string): ts.FunctionDeclaration | undefined {
@@ -350,7 +302,6 @@ function findTallySuiteFunction(sources: TallyHarnessSources, name: string): ts.
   }
   return found;
 }
-
 
 /** How many arguments follow a flag on the command line, as its reader takes them (issue #1174). */
 type FlagArity = 'none' | 'one' | 'optional' | 'two' | 'one or more';
@@ -951,44 +902,6 @@ if (UNIT === null) {
   for (const failure of swept.failed) console.error(`selftest: could not remove a stale rigc-selftest- root, ${failure}`);
 }
 
-
-
-/** One independent unit of a suite: a command, the directory it runs from, and the output its sequential call could hold. */
-interface ParallelUnit {
-  argv: readonly string[];
-  cwd: string;
-  /** The `maxBuffer` the unit's sequential `spawnSync` was given; past it the two paths would differ, so it is refused. */
-  maxBuffer?: number;
-  /**
-   * What the suite line calls this unit when it is the heaviest (issue #1143).
-   * Deterministic text: absent, it is the script's file name, the word after
-   * it and the unit's place in its batch (`unitLabel`), which no temp
-   * directory's name can reach.
-   */
-  label?: string;
-}
-
-/**
- * What one unit left: what `spawnSync` would have handed back, and what the
- * driver read of the child (issue #1143) — its peak resident set in BYTES,
- * normalised by the factor its driver's calibration child read through the
- * same call (`spawnMaxRssScale`, carried as `scale`), and its seconds.
- * `peakBytes` and `scale` are `null` on the sequential path (`--jobs 1`, or a
- * batch of one): `spawnSync` hands back no resource usage, so that child's
- * peak is not read rather than guessed — and `null` too when the calibration
- * read neither unit.
- */
-interface UnitResult {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  peakBytes: number | null;
-  scale: 1 | 1024 | null;
-  /** What the driver's calibration child read, or `null` on the sequential path and from a driver that wrote none. */
-  calibration: UnitCalibration | null;
-  seconds: number;
-}
-
 /**
  * The factor that turns a process's OWN `process.resourceUsage().maxRSS` into
  * bytes, read off that same process (issue #1143): `1` when the reading is
@@ -1038,18 +951,6 @@ function maxRssScale(rawMaxRss: number, rssBytes: number): 1 | 1024 | null {
 const CALIBRATION_BYTES = 64 * 1024 * 1024;
 
 /**
- * What the driver read of its calibration child: the bytes it was asked to
- * hold, the `maxRSS` `Bun.spawn`'s `resourceUsage()` reported for it (`null`
- * when the child failed or no usage came back), its exit, and what it cost.
- */
-interface UnitCalibration {
-  bytes: number;
-  maxRss: number | null;
-  exit: number | null;
-  ms: number;
-}
-
-/**
  * The factor that turns `Bun.spawn(...).resourceUsage().maxRSS` into bytes,
  * read through that same call (issue #1143): the driver's calibration child
  * held `bytes` and reported `maxRss`, and a peak is never below what the
@@ -1094,7 +995,6 @@ function unitLabel(unit: ParallelUnit, k: number, of: number): string {
 
 /** `spawnSync`'s own default `maxBuffer`, which every sequential call here that names none was held to. */
 const SPAWN_MAX_BUFFER = 1024 * 1024;
-
 
 /**
  * `process.resourceUsage`, or `null` on a Bun that has none (issue #1482):
@@ -1250,41 +1150,9 @@ function inParallel(units: readonly ParallelUnit[], jobs: number = JOBS, driverS
   }
 }
 
-
-
-
-
-
-
 initializeLegacyFixtures();
 
 initializeSupplierJournal();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // the rig spec — negative controls for the COMPILER, not for the validator
@@ -1312,9 +1180,6 @@ initializeSupplierJournal();
 // a path that no longer resolves) would make every case "pass" by refusing a rig
 // for reasons that have nothing to do with the edit.
 
-
-
-
 // ---------------------------------------------------------------------------
 // static rigs — a skeleton with no animation at all
 // ---------------------------------------------------------------------------
@@ -1334,52 +1199,11 @@ initializeSupplierJournal();
 // The fourth is a second assertion's skip, and it is here for the same reason —
 // this is the only rig in the file that declares no invariants at all.
 
-
-
-
-
-
-
-
-
 // Named setup reads (issue #1538), through the promised entry.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // what the 4.3 parser loads, whole — the oracle of issue #716's third tranche
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // PNG transparency — the colour types rigc's own writer never produces
@@ -1402,55 +1226,6 @@ initializeSupplierJournal();
 // because it is the OTHER half of the audit: two of those nine parts came out
 // type 4 from the same tool in the same command and sailed through, which is why
 // the author could not see any property of their own that explained the split.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // what `lengths` actually is, and the fixture that can tell two answers apart
@@ -1484,19 +1259,6 @@ initializeSupplierJournal();
 // required to reproduce `curves` bit for bit on the runtime's own chain — while
 // the **values** are compared on the chain the compiler actually measured.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // bounding boxes and clipping attachments
 // ---------------------------------------------------------------------------
@@ -1513,12 +1275,6 @@ initializeSupplierJournal();
 // the geometry and the end slot back off spine-core and compare them with the
 // numbers the spec wrote.
 
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // AX01..AX06: bones declared to share an axis are held to it (issue #1351)
 // ---------------------------------------------------------------------------
@@ -1528,11 +1284,6 @@ initializeSupplierJournal();
 // and a mouth that belong on it. Every number the cases assert is derived from
 // the two constants below, which are choices, not measurements: the tilt the
 // face is painted at and the declared tolerance.
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // contour meshes, and the rig-spec generator path (issues #6 and #1)
@@ -1562,29 +1313,6 @@ initializeSupplierJournal();
 // as the region does at rest — which is the honesty check, since a mesh that
 // distorted the art at rest would be a defect no other number here would show.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // the segments generator — a lattice over the alpha, weights by distance (#856)
 // ---------------------------------------------------------------------------
@@ -1594,12 +1322,6 @@ initializeSupplierJournal();
 // with itself would be the compiler checking its own assumption. The probe is
 // `fixtures/public.ts`'s `segments_probe` — one plate of two islands under two
 // bone chains — so the island join runs on every control that builds it.
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // the mesh rasteriser — the path `check` had no way to draw before #27
@@ -1624,42 +1346,10 @@ initializeSupplierJournal();
 // hands to `check`, that a deform moves them, and that two triangles sharing an
 // edge do not both draw it.
 
-
-
-
-
 // ---------------------------------------------------------------------------
 // A39_DEFORM_KEEPS_TRIANGLE_WINDING — the fold, and the three things that are
 // not one (issue #296)
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // the `DEFORM` report block — issue #316, the reporting half of #296
@@ -1677,30 +1367,10 @@ initializeSupplierJournal();
 // deliberately absent, and DR05 says the block reads the artifact while the model
 // line reads the spec.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // A group track's per-member values (#295) — one track, a value per member,
 // either stated as a map or derived from a model.
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // mesh outline — `hull`, `edges`, `width`/`height` (issue #368)
@@ -1720,23 +1390,6 @@ initializeSupplierJournal();
 // outline-first order is written down here by walking its four sides — so the
 // number the compiler derives is compared against a number it did not produce.
 // Generated meshes are checked against the fixture manifest's own polygon.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // mesh quality — the geometry rows of mesh-quality-report/1 (issue #1224)
@@ -1759,27 +1412,6 @@ initializeSupplierJournal();
 // ⚠️ Not built here, and named so nobody reads the suite as Stage A complete:
 // every motion control is stage C's.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // allocation fixtures — §8's six, rebuilt for the allocation rows (issue #1280)
 // ---------------------------------------------------------------------------
@@ -1797,26 +1429,11 @@ initializeSupplierJournal();
 // a size field, Bowyer–Watson Delaunay in insertion order, triangles kept by
 // centroid, turned counter-clockwise in Spine world through `cropToSpineY`.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 const SUITES: Suite[] = [
   { name: OVERLAY.rig, opts: optsForFixture(OVERLAY), mutants: MUTANTS },
   { name: ARTICULATED.rig, opts: optsForFixture(ARTICULATED), mutants: ARTICULATED_MUTANTS },
   { name: `${CONTAINED.rig} (contained cut)`, opts: optsForFixture(CONTAINED), mutants: CONTAINED_MUTANTS },
 ];
-
 
 // ---------------------------------------------------------------------------
 // --copy-images — issue #217: `--out` was not self-contained
@@ -1835,133 +1452,23 @@ const SUITES: Suite[] = [
 //   * two different source files that happen to share a basename are
 //     disambiguated the same way on every run, not silently overwritten.
 
-
-
-
 const PACK_FIXTURES: ReadonlyArray<readonly [string, Fixture]> = [
   ['overlay', OVERLAY],
   ['articulated', ARTICULATED],
   ['contained', CONTAINED],
 ];
 
-
 // ---------------------------------------------------------------------------
 // sampling: what a bilinear tap does where art meets transparency (issue #292)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
 /** The work a unit process can be handed (issues #1128, #1133): its kind and its input, both values. */
-/**
- * `TY40`'s scratch unit (issue #1143): a `--unit` process that touches
- * `megabytes` MiB and holds them to its end, so its peak is the unit's
- * load plus a stated amount. Not a suite's work — `TY40` runs a pair of them,
- * one holding nothing, to see the run's own path carry a child's peak to the
- * parent and the ceiling name the unit that went over.
- */
-type AllocateUnitSpec = { kind: 'ty40-allocate'; megabytes: number; label: string };
 type SelftestUnitSpec =
   | AnchorUnitSpec
   | AllocateUnitSpec
   | { kind: 'core'; input: CoreUnitInput }
   | { kind: 'core-worker'; dir: string; shared: CoreUnitInput; units: CoreUnitName[] }
   | MeshCompareUnitSpec;
-
-/**
- * What `TY40`'s scratch unit hands back: how many MiB it held and the first
- * byte of each, so the pages cannot be skipped — or, when the allocation was
- * refused, `refused` with what refused it, so the parent names the plant's
- * fault rather than dying of it.
- */
-interface AllocateUnitValue {
-  megabytes: number;
-  touched: number;
-  refused?: string;
-  /**
-   * Present only when the unit's own resident set, read after its last write,
-   * was below what it wrote (issue #1185) — the one case in which the
-   * driver's `maxRSS` can read below the plant, since that figure is never
-   * below this one. It carries a reading that counts the pages the resident
-   * set does not, where the platform has one (`unitFootprint`).
-   */
-  unresident?: UnitFootprint;
-}
-
-/**
- * What `TY40`'s scratch unit read of itself when its resident set came out
- * below what it wrote (issue #1185): its `rss` in bytes, and darwin's
- * `phys_footprint` and its peak as `/usr/bin/footprint` printed them — the
- * figure that counts compressed and swapped pages, which a resident-set
- * high-water does not — or `null` with the reason. The driver's reading is
- * not enough for this: it is the resident-set high-water, which is exactly
- * the figure that went under, and the unit's own `maxRSS` read the same
- * figure as the driver's on every under-read measured (954 and 954, 1,217
- * and 1,217 MB holding 1,397), so neither can say whether the pages were
- * still held.
- */
-interface UnitFootprint {
-  rssBytes: number;
-  footprintBytes: number | null;
-  peakBytes: number | null;
-  why: string;
-}
-
-/**
- * The two figures `/usr/bin/footprint <pid>` prints under "Auxiliary data" —
- * `phys_footprint: 1410 MB` and `phys_footprint_peak: 1410 MB` — in bytes, or
- * `null` for a line it did not print. Units B, KB, MB, GB, each 1,024 of the
- * one before (the tool's own header reads `1328 KB (16384 bytes per page)`).
- */
-function footprintOf(text: string): { footprintBytes: number | null; peakBytes: number | null } {
-  const read = (name: string): number | null => {
-    const m = new RegExp(`^\\s*${name}:\\s+([\\d.]+)\\s+(B|KB|MB|GB)\\s*$`, 'm').exec(text);
-    if (m === null) return null;
-    const scale = { B: 1, KB: 1024, MB: 1024 * 1024, GB: 1024 * 1024 * 1024 }[m[2] as 'B' | 'KB' | 'MB' | 'GB'];
-    return Math.round(Number(m[1]) * scale);
-  };
-  return { footprintBytes: read('phys_footprint'), peakBytes: read('phys_footprint_peak') };
-}
-
-/** This process's `UnitFootprint`: darwin's `/usr/bin/footprint` over its own pid (about 10 ms, measured), nothing elsewhere. */
-function unitFootprint(rssBytes: number): UnitFootprint {
-  if (process.platform !== 'darwin') {
-    return { rssBytes, footprintBytes: null, peakBytes: null, why: `no reading that counts compressed or swapped pages is taken on ${process.platform}` };
-  }
-  const run = spawnSync('/usr/bin/footprint', [String(process.pid)], { encoding: 'utf8' });
-  if (run.status !== 0) {
-    return { rssBytes, footprintBytes: null, peakBytes: null, why: `/usr/bin/footprint exited ${String(run.status)}${run.error === undefined ? '' : ` (${run.error.message})`}` };
-  }
-  const read = footprintOf(run.stdout);
-  return { rssBytes, ...read, why: read.footprintBytes === null ? '/usr/bin/footprint printed no phys_footprint line' : '' };
-}
-
-/** `TY40`'s scratch unit's work: `megabytes` MiB allocated and every page written, held until the value is returned. */
-function allocateUnitWork(spec: AllocateUnitSpec): AllocateUnitValue {
-  let held: Buffer;
-  try {
-    // Issue #1143: on main a plant sized 1,024x too large threw `RangeError`
-    // here and the merge job died of it. A refused allocation is the plant's
-    // fault and comes back as a value naming it.
-    held = Buffer.alloc(spec.megabytes * 1024 * 1024);
-  } catch (err) {
-    return { megabytes: spec.megabytes, touched: 0, refused: `${(err as Error).name}: ${(err as Error).message}` };
-  }
-  let touched = 0;
-  for (let at = 0; at < held.length; at += 4096) {
-    held[at] = 1;
-    touched += held[at];
-  }
-  // Issue #1185: under memory pressure macOS compresses the plant's pages out
-  // of its resident set as it writes them, so the driver's peak can read below
-  // the plant. `rss` is bytes on every platform and never above the peak the
-  // driver reads, so a resident set at what was written rules that out here.
-  const rssBytes = process.memoryUsage().rss;
-  if (rssBytes < touched * 4096) return { megabytes: spec.megabytes, touched, unresident: unitFootprint(rssBytes) };
-  return { megabytes: spec.megabytes, touched };
-}
 
 /** A unit's work, run in whichever process holds it — the one function both paths call. */
 function selftestUnitWork(spec: AnchorUnitSpec): AnchorRow {
@@ -2026,11 +1533,6 @@ function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[]
   }
 }
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // the extra suite — a project's own cuts, when it points the run at them
 // ---------------------------------------------------------------------------
@@ -2066,9 +1568,6 @@ function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[]
 // in the two corners the emit loop never reached.
 // ---------------------------------------------------------------------------
 
-
-
-
 // ---------------------------------------------------------------------------
 // cli ergonomics — issues #218 and #221, exercised as the installed command sees
 // it: a real `bun cli.ts …` subprocess, not the functions cli.ts happens to
@@ -2076,34 +1575,9 @@ function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[]
 // so the only honest way to test one is to say nothing.
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // build --report / repack --report: the build report document (issue #1213)
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // bin launcher — issue #220: npm's `bin` field is bin/rigc.cjs, a plain Node
@@ -2112,104 +1586,6 @@ function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[]
 // itself — once, to stderr, non-zero — when Bun is not, instead of the bare
 // `env: bun: No such file or directory` a Bun-less machine used to get.
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // seeing the result — `rigc render` and `rigc preview` (issues #216, #226)
@@ -2235,32 +1611,13 @@ function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[]
 // truecolour+alpha `marker.png` — because one page of each is what proves the
 // expansion happens per page rather than per file format.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // render --geometry (issue #864)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // the pose oracle: tools/pose_oracle.ts, held the way pose_floor is (issue #909)
 // ---------------------------------------------------------------------------
-
-
-
 
 // ---------------------------------------------------------------------------
 // rigc's own core: src/core/, the second dumper (issue #925, step 2a of #380)
@@ -2589,48 +1946,21 @@ function coreCorpusReading(cases: ReadonlyArray<{ name: string; verdict: CorpusC
 
 // Its own statements, so the suite lands as one hunk.
 
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // the byte-identity instrument: tools/emit_hashes.ts (issue #914, step 1a of #380)
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // render --preroll (issue #1684)
 // ---------------------------------------------------------------------------
 
-
-
-
 // ---------------------------------------------------------------------------
 // render's physics line (issue #1467)
 // ---------------------------------------------------------------------------
 
-
 // ---------------------------------------------------------------------------
 // sheet — deterministic sprite sheets from core render (issue #1560)
 // ---------------------------------------------------------------------------
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // ingest — build(ingest(build(spec))) is the file it was read from (issue #569)
@@ -2657,37 +1987,6 @@ function coreCorpusReading(cases: ReadonlyArray<{ name: string; verdict: CorpusC
 // texture side of `ingest` is never exercised; the loose rebuild resolves every
 // attachment against a PNG by the name `ingest` derived for it, which is where
 // the `path`/`image` inversion either works or quietly points somewhere else.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /**
  * The run states, each with the suite that reads it — read off the module's
@@ -2733,2090 +2032,11 @@ function runRunTallySuite(live: RunTally): number {
     corpusCaseVerdict, corpusHoleLines, CORE_CORPUS_CASES, coreSuiteSourcePlant, coreCorpusReading, findTallySuiteFunction,
   });
 
-  // --- TY23: every suite this run called printed what it took ---------------
-  //
-  // Issue #1116. A duration is read back off the line the suite's section ends
-  // with, for the reason every count here is: what a reader of the log sees is
-  // the record, and a clock reading nobody printed is not one. Driven through a
-  // real timed tally with `console.log` routed into it, because the line is a
-  // thing the tally PRINTS and then reads, and a table of synthetic durations
-  // would assert the reading without the printing.
-  {
-    const timedMiniature = (
-      drop: string | null,
-      unmeasured: string | null = null,
-      rewrite: { key: string; edit: (line: string) => string } | null = null,
-    ): { tally: RunTally; lines: string[] } => {
-      const tally = new RunTally();
-      tally.timed = true;
-      const lines: string[] = [];
-      const real = console.log;
-      console.log = (...args: unknown[]): void => {
-        const line = args.map((arg) => (typeof arg === 'string' ? arg : String(arg))).join(' ');
-        if (drop !== null && line.startsWith(`  suite ${drop}:`)) return;
-        // The RSS plant: the duration line printed with its RSS clause cut off.
-        const cut = unmeasured !== null && line.startsWith(`  suite ${unmeasured}:`) ? line.replace(/, rss .*$/, '') : line;
-        // TY24's plants: one suite's line edited after it was measured (issue #1121).
-        const printed = rewrite !== null && cut.startsWith(`  suite ${rewrite.key}:`) ? rewrite.edit(cut) : cut;
-        lines.push(printed);
-        tally.observe(printed);
-      };
-      try {
-        for (const key of ['alpha', 'beta']) {
-          tally.of(key, () => {
-            console.log(`\n── ${key} ──`);
-            return reportCase(`PROBE_${key}`, true, 'a detail line', 'an origin line');
-          });
-        }
-      } finally {
-        console.log = real;
-      }
-      return { tally, lines };
-    };
-    const whole = timedMiniature(null);
-    const dropped = timedMiniature('beta');
-    const faultsOf = (t: RunTally): string[] => durationFaults(t.blocks, t.seconds, t.printedSeconds, performance.now() / 1000, t.rss, t.printedRss);
-    const wholeFaults = faultsOf(whole.tally);
-    const droppedFaults = faultsOf(dropped.tally);
-    const rssless = timedMiniature(null, 'alpha');
-    const rsslessFaults = faultsOf(rssless.tally);
-    // Forged rather than timed: the miniature's suites take microseconds, and a sum past the wall needs figures a
-    // reader can check by eye — two suites of 2 s and 3 s inside a run that says it lasted 4 s.
-    const forged = new Map([['alpha', 2], ['beta', 3]]);
-    const forgedRss = new Map([['alpha', { after: 100, delta: 0 }], ['beta', { after: 100, delta: 0 }]]);
-    const doubled = durationFaults(whole.tally.blocks, forged, forged, 4, forgedRss, forgedRss);
-    const sample = durationLine('a suite (with a spaced key)', 3, 1.25, { after: 512, delta: -3 });
-    const sampleRead = DURATION_LINE.exec(sample);
-    // On a merge (issue #1116) the suites so far ran in several processes, each held to its own wall, and the
-    // wall they could have spent is every shard's and the merge's own so far.
-    const wallNow = wallSoFar(live, performance.now() / 1000);
-    const liveFaults = originDurationFaults(live, performance.now() / 1000);
-    const liveRss = [...live.rss.values()];
-    const liveSum = [...live.seconds.values()].reduce((sum, s) => sum + s, 0);
-    const probes = [
-      ...(gutterWord(sample) === null && sampleRead?.[1] === 'a suite (with a spaced key)' && sampleRead[4] === '512' && sampleRead[5] === '-3'
-        ? []
-        : [`the duration line "${sample}" is read as a case line, or not read back to its key and RSS`]),
-      ...(rsslessFaults.length === 1 && rsslessFaults[0].includes('"alpha"') && rsslessFaults[0].includes('no RSS')
-        ? []
-        : [`the miniature with alpha's RSS cut off its duration line is not named by it: ${rsslessFaults.join('; ') || 'nothing'}`]),
-      ...(whole.lines.filter((line) => DURATION_LINE.test(line)).length === 2 && wholeFaults.length === 0
-        ? []
-        : [`a timed miniature of two suites printed ${whole.lines.filter((line) => DURATION_LINE.test(line)).length} duration line(s) and faulted: ${wholeFaults.join('; ') || 'nothing'}`]),
-      ...(droppedFaults.length === 1 && droppedFaults[0].includes('"beta"') && droppedFaults[0].includes('no duration line')
-        ? []
-        : [`the same miniature with beta's duration line taken out of the log is not named by it: ${droppedFaults.join('; ') || 'nothing'}`]),
-      ...(doubled.length === 1 && doubled[0].includes('timed twice') ? [] : [`durations above the wall are not named: ${doubled.join('; ') || 'nothing'}`]),
-      ...(live.timed ? [] : ['the live run is not timed, so no suite of it printed a duration']),
-      ...liveFaults.map((fault) => `this run: ${fault}`),
-    ];
-    const held = probes.length === 0;
-    say(
-      'TY23_EVERY_SUITE_THIS_RUN_CALLED_PRINTED_ITS_DURATION_AND_RSS_AND_THE_SUM_FITS_THE_WALL',
-      held,
-      probeDetail(
-        held,
-        probes,
-        `the ${live.blocks.length} suite(s) this run has called so far each printed a duration the clock agrees with ` +
-          `and the RSS the process read after it (${liveRss.length === 0 ? 'none' : `${Math.min(...liveRss.map((r) => r.after))}–${Math.max(...liveRss.map((r) => r.after))} MB`}), ` +
-          `summing to ${liveSum.toFixed(1)} s of the ${wallNow.toFixed(1)} s ${live.replay === null ? 'the process has' : "the shards' processes and the merge's have"} run, so ` +
-          `${(wallNow - liveSum).toFixed(1)} s so far lies outside every finished suite — this one's own time included; a miniature with one ` +
-          `suite's duration line taken out of its log is named — ${droppedFaults[0] ?? 'nothing'} — one with a line cut ` +
-          `before its RSS is named — ${rsslessFaults[0] ?? 'nothing'} — and durations ` +
-          `summing past the wall are named — ${doubled[0] ?? 'nothing'}`,
-      ),
-      'issue #1116: nothing in the run said where its time or its memory went, so the heavy suites were a guess and a ' +
-        'change meant to lighten the run could not be measured. The sum is held to the wall because suites run one after ' +
-        'another in one process, so their seconds are disjoint slices of it; the remainder is the overhead, printed ' +
-        'rather than bounded, because a bound on it would be a figure nobody derived',
-    );
-
-    // --- TY24: every suite this run called printed its heap and external ----
-    //
-    // Issue #1121. The RSS alone cannot say whether a suite kept what it grew or
-    // left the pages with the allocator, so each line carries the live heap and
-    // the external buffers too, read back off the line and held to the reading
-    // exactly as the RSS is. Plants through the same timed miniature: one line
-    // cut after its RSS clause, one line whose heap figure is edited after it
-    // was measured.
-    const heapless = timedMiniature(null, null, { key: 'beta', edit: (line) => line.replace(/, heap .*$/, '') });
-    const heaplessFaults = faultsOf(heapless.tally);
-    const forgedHeap = timedMiniature(null, null, {
-      key: 'alpha',
-      edit: (line) => line.replace(/, heap (\d+) MB/, (_whole, mb: string) => `, heap ${Number(mb) + 1} MB`),
-    });
-    const forgedHeapFaults = faultsOf(forgedHeap.tally);
-    const heapSample = durationLine('a suite (with a spaced key)', 3, 1.25, { after: 512, delta: -3, heap: 140, heapDelta: -7, ext: 9 });
-    const heapRead = DURATION_LINE.exec(heapSample);
-    const heapReadBack = heapRead === null ? null : printedMemory(heapRead);
-    const liveHeaps = [...live.printedRss.values()].filter((r) => r.heap !== undefined);
-    const ty24Probes = [
-      ...(gutterWord(heapSample) === null &&
-      heapRead?.[1] === 'a suite (with a spaced key)' &&
-      heapReadBack?.heap === 140 &&
-      heapReadBack.heapDelta === -7 &&
-      heapReadBack.ext === 9 &&
-      heapReadBack.after === 512
-        ? []
-        : [`the duration line "${heapSample}" is read as a case line, or not read back to its heap and external figures`]),
-      ...(wholeFaults.length === 0 && whole.lines.filter((line) => DURATION_LINE.exec(line)?.[6] !== undefined).length === 2
-        ? []
-        : ['a timed miniature of two suites did not print a heap clause on both duration lines']),
-      ...(heaplessFaults.length === 1 && heaplessFaults[0].includes('"beta"') && heaplessFaults[0].includes('no heap')
-        ? []
-        : [`the miniature with beta's heap cut off its duration line is not named by it: ${heaplessFaults.join('; ') || 'nothing'}`]),
-      ...(forgedHeapFaults.length === 1 && forgedHeapFaults[0].includes('"alpha"') && forgedHeapFaults[0].includes('printed heap')
-        ? []
-        : [`the miniature with alpha's heap edited after it was measured is not named by it: ${forgedHeapFaults.join('; ') || 'nothing'}`]),
-      ...(!live.timed || liveHeaps.length === live.blocks.length
-        ? []
-        : [`this run: ${live.blocks.length - liveHeaps.length} of the ${live.blocks.length} suite(s) called printed no heap`]),
-      ...(live.collects || !live.timed ? [] : ['the live run does not collect before it reads the heap, so the heap it prints counts garbage']),
-    ];
-    const ty24Held = ty24Probes.length === 0;
-    say(
-      'TY24_EVERY_SUITE_THIS_RUN_CALLED_PRINTED_ITS_HEAP_AND_EXTERNAL_BESIDE_ITS_RSS',
-      ty24Held,
-      probeDetail(
-        ty24Held,
-        ty24Probes,
-        `the ${liveHeaps.length} suite(s) this run has called so far each printed the heap after a forced collection ` +
-          `(${liveHeaps.length === 0 ? 'none' : `${Math.min(...liveHeaps.map((r) => r.heap ?? 0))}–${Math.max(...liveHeaps.map((r) => r.heap ?? 0))} MB`}) ` +
-          `and the external buffers beside the RSS, each agreeing with the reading; a miniature with one line cut after ` +
-          `its RSS is named — ${heaplessFaults[0] ?? 'nothing'} — and one whose heap was edited after it was measured is ` +
-          `named — ${forgedHeapFaults[0] ?? 'nothing'}`,
-      ),
-      'issue #1121: the run ended near 6 GB resident and the RSS column could not say which suites kept that memory and ' +
-        'which left pages with the allocator; the heap after a forced collection bounds what is still reachable, so a ' +
-        'suite whose heap falls back while its RSS stays is not retaining, and one whose heap stays high is the suspect',
-    );
-
-    // --- TY25: the memory ceiling names a run that retains, by suite ---------
-    //
-    // Issue #1121. The plant has to RETAIN, in a process whose high-water is
-    // its own, so it runs in two children rather than in this run — retaining
-    // pages here would raise the live run's own mark for every suite after it.
-    // Each child runs three "suites": two decode the same page again and again,
-    // and in the second of them a module-level array the plant fills keeps every
-    // decoded page; the third allocates nothing. The child that keeps nothing is
-    // the base, the planted one is held to it through `memoryCeiling`, and the
-    // fault has to name the planted suite. ⚠️ The third is idle on purpose, and
-    // the reason is measured: with a third suite decoding as the first did, the
-    // fault named THAT suite (+111 MB) — churn after a retention cannot reuse the
-    // retained pages, so it raises the mark again. The fault names the largest
-    // growth, which is the retainer when nothing after it churns past it; the
-    // RSS table above the fault is where the run says the rest.
-    //
-    // 🐧 The plant is SIZED off the base child, not fixed, because a fixed count
-    // was measured to clear the bound on one allocator and not on another: 24
-    // retained 1024² pages (96 MB) ended macOS's planted child at 238 MB against
-    // a base of 130 (bound 182), and Linux CI's at 181 MB against a base of 136
-    // (bound 191) — red. So the base child runs first and the planted one keeps
-    // pages until what it holds exceeds twice the base child's high-water; with
-    // a margin of 1.4 that leaves the planted final above the bound by at least
-    // 0.6 × base on any allocator that keeps live pages resident at all.
-    const PAGE_SIDE = 1024;
-    const pageMegabytes = (PAGE_SIDE * PAGE_SIDE * 4) / (1024 * 1024);
-    const plantChild = (retainPages: number): { rows: Array<{ key: string; rss: number }> } | string => {
-      const retain = retainPages > 0;
-      const code = [
-        `import { Plate, encodePng, decodePng } from ${JSON.stringify(join(import.meta.dir, 'tools', 'plate.ts'))};`,
-        'const PLANTED_RETAINED_PAGES: Plate[] = [];',
-        `const side = ${PAGE_SIDE};`,
-        'const png = encodePng(side, side, new Plate(side, side).data);',
-        'const rows: Array<{ key: string; rss: number }> = [];',
-        "for (const key of ['decode-before', 'decode-planted', 'idle-after']) {",
-        `  for (let i = 0; i < (key === 'idle-after' ? 0 : key === 'decode-planted' ? ${Math.max(24, retainPages)} : 24); i++) {`,
-        '    const page = decodePng(png);',
-        `    if (${retain ? 'true' : 'false'} && key === 'decode-planted') PLANTED_RETAINED_PAGES.push(page);`,
-        '  }',
-        '  Bun.gc(true);',
-        '  rows.push({ key, rss: Math.round(process.memoryUsage().rss / (1024 * 1024)) });',
-        '}',
-        'console.log(JSON.stringify({ rows, held: PLANTED_RETAINED_PAGES.length }));',
-      ].join('\n');
-      const ran = spawnSync(process.execPath, ['-e', code], { cwd: import.meta.dir, encoding: 'utf8' });
-      if (ran.status !== 0) return `the ${retain ? 'planted' : 'base'} child exited ${String(ran.status)}: ${(ran.stderr ?? '').trim().slice(0, 300)}`;
-      return JSON.parse(ran.stdout.trim().split('\n').pop() ?? '{}') as { rows: Array<{ key: string; rss: number }> };
-    };
-    const rssOf = (rows: Array<{ key: string; rss: number }>): Map<string, SuiteRss> =>
-      new Map(rows.map((row, i) => [row.key, { after: row.rss, delta: row.rss - (i === 0 ? row.rss : rows[i - 1].rss) }]));
-    const baseChild = plantChild(0);
-    const plantPages = typeof baseChild === 'string' ? 0 : Math.ceil((2 * highWaterOf(rssOf(baseChild.rows))) / pageMegabytes) + 1;
-    const plantedChild = typeof baseChild === 'string' ? 'the planted child was not run: the base child it is sized from failed' : plantChild(plantPages);
-    const ty25Probes: string[] = [];
-    let ty25Words = '';
-    if (typeof baseChild === 'string') ty25Probes.push(baseChild);
-    if (typeof plantedChild === 'string') ty25Probes.push(plantedChild);
-    if (typeof baseChild !== 'string' && typeof plantedChild !== 'string') {
-      // Each child prints one row per suite, so its high-water is the largest
-      // row — read the way the live run's is, through `highWaterOf`; with
-      // nothing freed after the planted suite it is also the child's final.
-      const baseFinal = highWaterOf(rssOf(baseChild.rows));
-      const plantedFinal = highWaterOf(rssOf(plantedChild.rows));
-      const entry: MemoryBaseEntry = { highWater: baseFinal, suites: baseChild.rows.length, bun: Bun.version };
-      const clean = memoryCeiling(rssOf(baseChild.rows), entry, 'plant');
-      const planted = memoryCeiling(rssOf(plantedChild.rows), entry, 'plant');
-      const none = memoryCeiling(rssOf(plantedChild.rows), undefined, 'plant');
-      const kept = memoryBaseText({ spec: MEMORY_BASE_SPEC, rows: [{ platform: 'zeta', bunLine: bunLineOf(entry.bun) ?? entry.bun, entry }] }, 'alpha', entry);
-      const keptRead = parseMemoryBase(kept);
-      ty25Probes.push(
-        ...(clean.verdict === 'held' ? [] : [`the base child held to its own figure reads ${clean.verdict}: ${clean.faults.join('; ')}`]),
-        ...(planted.verdict === 'over' && planted.faults.length === 1 && planted.faults[0].includes('"decode-planted"')
-          ? []
-          : [`the child that kept every decoded page of one suite (high-water ${plantedFinal} MB against the bound ${planted.bound ?? 'none'} MB) is not named by suite: ${planted.verdict} ${planted.faults.join('; ')}`]),
-        ...(none.verdict === 'no base' && none.faults.length === 0 ? [] : [`no base reads ${none.verdict}, where it is no verdict at all`]),
-        ...(keptRead.rows.map((row) => row.platform).join() === 'alpha,zeta' && keptRead.spec === MEMORY_BASE_SPEC
-          ? []
-          : [`writing one platform's base did not keep the other's, in key order: ${keptRead.rows.map((row) => row.platform).join(', ')}`]),
-      );
-      ty25Words =
-        `a child decoding the same ${PAGE_SIDE}² page 24 times in each of two suites and idle in a third reaches ${baseFinal} MB and is held under its own ` +
-        `bound (${clean.bound ?? '?'} MB, × ${MEMORY_MARGIN}); the same child keeping ${plantPages} page(s) (${plantPages * pageMegabytes} MB, over twice the base) ` +
-        'of one suite in a module-level array ' +
-        `reaches ${plantedFinal} MB and is named — ${planted.faults[0] ?? 'nothing'} — while no base gives no verdict and writing one ` +
-        "platform's base keeps every other platform's";
-    }
-    const ty25Held = ty25Probes.length === 0;
-    say(
-      'TY25_THE_MEMORY_CEILING_NAMES_A_RUN_THAT_RETAINS_ONE_SUITES_DECODED_PAGES_BY_THE_SUITE',
-      ty25Held,
-      probeDetail(ty25Held, ty25Probes, ty25Words),
-      'issue #1121: the run reached 4.5 GB resident and nothing turned it red, so a suite added later that retains its ' +
-        'pages would have made the machine slow rather than the run red; a ceiling nobody has seen fire is not a ceiling',
-    );
-
-    // --- TY26: this run is under its platform's ceiling so far ---------------
-    //
-    // The live half. The whole run's high-water is held at its end, after the tables
-    // (`memoryCeiling` in `main`); here the high-water every suite so far has
-    // printed is held to the same bound, so a run that is already over says so
-    // inside the suite that measures the run. No row for this platform and
-    // this Bun's line (issue #1490) is a SKIP and a HOLE naming the command
-    // that writes one, never a pass and never a FAIL.
-    {
-      const base = readMemoryBase(import.meta.dir);
-      const sofar = Math.max(0, ...[...live.printedRss.values()].map((r) => r.after));
-      const verdict = ty26Verdict(base, process.platform, Bun.version, sofar);
-      if (verdict.hole !== null) {
-        for (const line of memoryHoleLines('TY26_THIS_RUN_IS_UNDER_ITS_PLATFORMS_MEMORY_CEILING', verdict.hole, `this run's high-water is ${sofar} MB so far`)) console.log(line);
-      } else {
-        const { entry, bound } = verdict;
-        const ty26Probes = verdict.probes;
-        const ty26Held = ty26Probes.length === 0;
-        say(
-          'TY26_THIS_RUN_IS_UNDER_ITS_PLATFORMS_MEMORY_CEILING',
-          ty26Held,
-          probeDetail(
-            ty26Held,
-            ty26Probes,
-            `the ${memoryRuntimeName(process.platform, Bun.version)} row (this run's Bun is ${Bun.version}) holds a base high-water of ${entry.highWater} MB over ${entry.suites} suite(s) on bun ${entry.bun}, so the bound is ${bound} MB ` +
-              `(× ${MEMORY_MARGIN}); the high-water every suite so far printed is ${sofar} MB, and the whole run's is held to the same bound after the tables`,
-          ),
-          'issue #1121: a per-suite bound would bound the order suites run in, since a suite grows the resident set only past ' +
-            'the mark an earlier one left; the final figure is that mark whichever suite set it',
-        );
-      }
-    }
-
-    // --- TY47–TY49: the memory base is a runtime's, row by row (issue #1490) --
-    //
-    // On linux the same tree peaked at 1,870 MB on Bun 1.2.0 (then the declared
-    // minimum) against a 1,853 MB bound written on 1.4.2, whose own nine runs
-    // of one day read 1,451–1,699 MB: red on the runtime alone. So a row is one
-    // platform's AND one Bun release line's, and `TY26`, `TY40` and the ceiling
-    // after the tables hold a run to the row of its own runtime. The three
-    // controls drive that selection under planted runtimes through the same
-    // functions the live run calls (`ty26Verdict`, `memoryRowOf`,
-    // `memoryRowHole`, `memoryCeiling`, `childrenCeiling`, `memoryBaseText`,
-    // `parseMemoryBase`), over a planted base of rows no real runtime has.
-    {
-      const PLANT = 'ty47-platform';
-      const rowAt = (platform: string, bun: string, highWater: number, core?: number): MemoryBaseRow => ({
-        platform,
-        bunLine: bunLineOf(bun) ?? bun,
-        entry: { highWater, suites: 9, bun, ...(core === undefined ? {} : { children: { jobs: 4, suites: { core } } }) },
-      });
-      const planted: MemoryBase = { spec: MEMORY_BASE_SPEC, rows: [rowAt(PLANT, '1.2.0', 1500, 900), rowAt(PLANT, '1.4.2', 1000, 600), rowAt('ty47-other', '1.4.2', 100, 50)] };
-      const parentRun = (mb: number): Map<string, SuiteRss> => new Map([['ty47-suite', { after: mb, delta: mb }]]);
-      const childRun = (mb: number): Map<string, SuiteRss> => new Map([['core', { after: 0, delta: 0, children: { highWater: mb, unit: 'ty47 child' } }]]);
-
-      // TY47 (a): a peak one MB over the selected row's bound fires on that runtime, at the bound it does not, and the other line's bound is not the one read.
-      {
-        const probes: string[] = [];
-        const read: string[] = [];
-        for (const [bun, other] of [
-          ['1.4.2', '1.2.0'],
-          ['1.2.0', '1.4.2'],
-        ] as const) {
-          const runtime = memoryRuntimeName(PLANT, bun);
-          const row = memoryRowOf(planted, PLANT, bun);
-          const otherRow = memoryRowOf(planted, PLANT, other);
-          if (row === undefined || otherRow === undefined) {
-            probes.push(`the planted ${runtime} row was not selected`);
-            continue;
-          }
-          const bound = Math.floor(row.highWater * MEMORY_MARGIN);
-          const over = ty26Verdict(planted, PLANT, bun, bound + 1);
-          const at = ty26Verdict(planted, PLANT, bun, bound);
-          if (over.hole !== null || over.probes.length !== 1 || !over.probes[0].includes(`${bound + 1} MB`) || !over.probes[0].includes(`${runtime} bound of ${bound} MB`)) {
-            probes.push(`a high-water of ${bound + 1} MB under bun ${bun}, one over the ${runtime} bound of ${bound} MB, reads ${JSON.stringify(over)}`);
-          }
-          if (at.hole !== null || at.probes.length !== 0) probes.push(`a high-water at the ${runtime} bound of ${bound} MB reads ${JSON.stringify(at)}`);
-          // The other line's bound, crossed: on this runtime it is no verdict of its own unless it crosses this row's too.
-          const otherBound = Math.floor(otherRow.highWater * MEMORY_MARGIN);
-          const crossed = ty26Verdict(planted, PLANT, bun, otherBound + 1);
-          const wantOver = otherBound + 1 > bound;
-          if (crossed.hole !== null || (crossed.probes.length > 0) !== wantOver) {
-            probes.push(`${otherBound + 1} MB, one over the ${memoryRuntimeName(PLANT, other)} bound, under bun ${bun} reads ${JSON.stringify(crossed)} where the ${runtime} bound of ${bound} MB makes it ${wantOver ? 'over' : 'held'}`);
-          }
-          // The ceiling after the tables and the children's, through the row the same selection hands them.
-          const final = memoryCeiling(parentRun(bound + 1), row, runtime);
-          if (final.verdict !== 'over' || !final.faults[0]?.includes(`${runtime} bound of ${bound} MB`)) probes.push(`the whole run's ceiling over ${bound + 1} MB under bun ${bun} reads ${final.verdict}: ${final.faults.join('; ')}`);
-          const figure = row.children?.suites.core ?? 0;
-          const childBound = childrenBound(figure);
-          const child = childrenCeiling(childRun(childBound + 1), row, runtime);
-          const childAt = childrenCeiling(childRun(childBound), row, runtime);
-          if (child.verdict !== 'over' || !child.faults[0]?.includes(`${runtime} bound of ${childBound} MB`)) probes.push(`a core child of ${childBound + 1} MB under bun ${bun} reads ${child.verdict}: ${child.faults.join('; ')}`);
-          if (childAt.verdict !== 'held') probes.push(`a core child at the ${runtime} bound of ${childBound} MB reads ${childAt.verdict}`);
-          read.push(`${runtime}: ${bound + 1} MB is named over ${bound} (${row.highWater} × ${MEMORY_MARGIN}) and ${bound} is not, a core child of ${childBound + 1} MB over ${childBound} (${figure} × ${CHILDREN_MARGIN}), ${otherBound + 1} MB ${wantOver ? 'over' : 'held'}`);
-        }
-        const held = probes.length === 0;
-        say(
-          'TY47_A_PLANTED_PEAK_OVER_ITS_RUNTIMES_ROW_IS_NAMED_UNDER_THAT_RUNTIME_AND_ANOTHER_LINES_BOUND_IS_NOT_READ',
-          held,
-          probeDetail(held, probes, `over a planted base of two Bun lines of one platform: ${read.join('; ')}`),
-          'issue #1490: with the base keyed by runtime, the bound a run is held to is chosen before it is read, so a selection that fell to the wrong row or to none ' +
-            'would turn a gate into a SKIP everywhere; the plant is the growth the rule claims to see, on each line',
-        );
-      }
-
-      // TY48 (b): a runtime with no row is the HOLE — a SKIP gutter and the sentence naming the runtime and the command — never a pass and never a FAIL, whatever the figure.
-      {
-        const probes: string[] = [];
-        const name = 'TY48_A_RUNTIME_WITH_NO_ROW_IS_A_SKIP_AND_A_HOLE_NAMING_IT_AND_THE_WRITER_NEVER_A_PASS_OR_A_FAIL';
-        const huge = 1_000_000;
-        const holes: Array<[string, MemoryBase | null, string, string, readonly string[]]> = [
-          ['a Bun line with no row', planted, PLANT, '9.9.0', [`none for ${memoryRowName(PLANT, '9.9')}`, "this run's Bun is 9.9.0", `holds rows for ${memoryRowName(PLANT, '1.2')}, ${memoryRowName(PLANT, '1.4')}`]],
-          ['a platform with no row', planted, 'ty48-nowhere', '1.4.2', [`none for ${memoryRowName('ty48-nowhere', '1.4')}`]],
-          ['no base file', null, PLANT, '1.4.2', [`there is no ${MEMORY_BASE_PATH}`]],
-          ['a version with no major.minor', planted, PLANT, 'canary', ['bun canary, a version with no major.minor']],
-        ];
-        const read: string[] = [];
-        for (const [what, base, platform, bun, wants] of holes) {
-          const verdict = ty26Verdict(base, platform, bun, huge);
-          if (verdict.hole === null) {
-            probes.push(`${what} (${memoryRuntimeName(platform, bun)}) is held to a row: ${JSON.stringify(verdict)}`);
-            continue;
-          }
-          const missing = [...wants, '`bun selftest.ts --memory-base`'].filter((w) => !verdict.hole?.includes(w));
-          if (missing.length > 0) probes.push(`${what}: the HOLE ${JSON.stringify(verdict.hole)} does not say ${missing.map((w) => JSON.stringify(w)).join(', ')}`);
-          if (memoryRowHole(base, platform, bun) !== verdict.hole) probes.push(`${what}: TY26's HOLE and TY40's differ`);
-          const lines = memoryHoleLines(name, verdict.hole);
-          const gutters = lines.map((line) => /^ {2}(PASS|FAIL|SKIP) {2}/.exec(line)?.[1] ?? null);
-          if (gutters[0] !== 'SKIP' || gutters[1] !== null || !lines[1].startsWith('          ⚠️ HOLE: ')) probes.push(`${what}: the lines print gutters ${JSON.stringify(gutters)}: ${JSON.stringify(lines)}`);
-          const row = memoryRowOf(base, platform, bun);
-          const final = memoryCeiling(parentRun(huge), row, memoryRuntimeName(platform, bun));
-          const child = childrenCeiling(childRun(huge), row, memoryRuntimeName(platform, bun));
-          if (final.verdict !== 'no base' || final.faults.length > 0 || child.verdict !== 'no base' || child.faults.length > 0) {
-            probes.push(`${what}: the ceilings after the tables read ${final.verdict} and ${child.verdict} over ${huge} MB, where they are no verdict`);
-          }
-          read.push(`${what} -> ${verdict.hole.slice(0, verdict.hole.indexOf(' — '))}`);
-        }
-        // The other side: a runtime that has its row is no HOLE.
-        if (memoryRowHole(planted, PLANT, '1.4.2') !== null) probes.push(`${memoryRuntimeName(PLANT, '1.4.2')} has its row and still reads a HOLE`);
-        const held = probes.length === 0;
-        say(
-          name,
-          held,
-          probeDetail(held, probes, `under ${huge} MB, each of these is a SKIP line and a HOLE line, and the ceilings after the tables no verdict: ${read.join('; ')}; a runtime with its row is no HOLE`),
-          'issue #1490: on Bun 1.2.0 (then the declared minimum), TY26 and TY40 were red against a base written on 1.4.2 — a gate nobody can keep there; ' +
-            'with no row for the runtime the honest verdict is that nothing was measured, which a PASS would hide and a FAIL would blame on the tree',
-        );
-      }
-
-      // TY49 (c): the row is the Bun's major.minor, not its full version — 1.4.9 is held to the 1.4 row, 1.40.1 to 1.40's, 1.5.0 to none — and only the writer makes it.
-      {
-        const probes: string[] = [];
-        const lines: MemoryBase = { spec: MEMORY_BASE_SPEC, rows: [rowAt(PLANT, '1.3.11', 300), rowAt(PLANT, '1.4.2', 1000), rowAt(PLANT, '1.40.0', 5000)] };
-        for (const [bun, want] of [
-          ['1.4.9', 1000],
-          ['1.4.2', 1000],
-          ['1.4.0-canary.3+abc', 1000],
-          ['1.40.1', 5000],
-          ['1.3.11', 300],
-          ['1.5.0', null],
-          ['1', null],
-        ] as const) {
-          const got = memoryRowOf(lines, PLANT, bun)?.highWater ?? null;
-          if (got !== want) probes.push(`bun ${bun} selects the row holding ${String(got)} MB where the ${want === null ? 'rule is none' : `row of its line holds ${want} MB`}`);
-        }
-        // The writer replaces the row of the written Bun's line — a 1.4.9 run's row is the 1.4 row, not a new one — and keeps the rest, in line order.
-        const rewritten = parseMemoryBase(memoryBaseText(lines, PLANT, { highWater: 1111, suites: 9, bun: '1.4.9' }));
-        const shape = rewritten.rows.map((row) => `${row.bunLine}:${row.entry.highWater}:${row.entry.bun}`).join(', ');
-        if (shape !== '1.3:300:1.3.11, 1.4:1111:1.4.9, 1.40:5000:1.40.0') probes.push(`a 1.4.9 run's row, written over the planted rows, reads ${shape}`);
-        // The reader refuses a row whose line is not its own Bun's (typed, not written) and two rows of one line.
-        const refusals: Array<[string, string, string]> = [
-          ['a typed bunLine', JSON.stringify({ spec: MEMORY_BASE_SPEC, rows: [{ platform: PLANT, bunLine: '1.5', highWater: 9, suites: 1, bun: '1.4.2' }] }), 'so this row was typed'],
-          ['two rows of one line', JSON.stringify({ spec: MEMORY_BASE_SPEC, rows: [1, 2].map((n) => ({ platform: PLANT, bunLine: '1.4', highWater: 9, suites: 1, bun: `1.4.${n}` })) }), `holds two rows for ${memoryRowName(PLANT, '1.4')}`],
-          ['a row with no major.minor', JSON.stringify({ spec: MEMORY_BASE_SPEC, rows: [{ platform: PLANT, bunLine: '1.4', highWater: 9, suites: 1, bun: 'x' }] }), 'states no Bun version with a major.minor'],
-        ];
-        const refused: string[] = [];
-        for (const [what, text, words] of refusals) {
-          try {
-            parseMemoryBase(text);
-            probes.push(`${what} was read`);
-          } catch (err) {
-            if ((err as Error).message.includes(words)) refused.push(what);
-            else probes.push(`${what} was refused as ${JSON.stringify((err as Error).message)}, not by "${words}"`);
-          }
-        }
-        // A `/2` document, keyed by platform alone, reads as one row per entry of its own Bun's line, and the writer writes it back as `/3`.
-        const v2 = JSON.stringify({ spec: MEMORY_BASE_SPEC_V2, platforms: { [PLANT]: { highWater: 1000, suites: 9, bun: '1.4.2' }, 'ty49-other': { highWater: 50, suites: 9, bun: '1.3.11' } } });
-        const migrated = parseMemoryBase(v2);
-        const back = parseMemoryBase(memoryBaseText(migrated, PLANT, { highWater: 1000, suites: 9, bun: '1.4.2' }));
-        const migratedShape = back.rows.map((row) => `${memoryRowName(row.platform, row.bunLine)}:${row.entry.highWater}`).join(', ');
-        if (back.spec !== MEMORY_BASE_SPEC || migratedShape !== `${memoryRowName(PLANT, '1.4')}:1000, ${memoryRowName('ty49-other', '1.3')}:50`) {
-          probes.push(`a ${MEMORY_BASE_SPEC_V2} document reads and writes back as ${back.spec} ${migratedShape}`);
-        }
-        const held = probes.length === 0;
-        say(
-          'TY49_A_RUNS_ROW_IS_ITS_BUNS_MAJOR_MINOR_NOT_ITS_FULL_VERSION_AND_ONLY_THE_WRITER_KEYS_ONE',
-          held,
-          probeDetail(
-            held,
-            probes,
-            `over rows of bun 1.3, 1.4 and 1.40: 1.4.9, 1.4.2 and a 1.4 canary select 1.4's, 1.40.1 selects 1.40's, 1.3.11 1.3's, and 1.5.0 and "1" none; ` +
-              `a 1.4.9 run's write replaces the 1.4 row and keeps the rest in line order (${shape}); the reader refuses ${refused.join(', ')}; ` +
-              `a ${MEMORY_BASE_SPEC_V2} document reads as rows of its entries' own lines and writes back as ${MEMORY_BASE_SPEC} (${migratedShape})`,
-          ),
-          'issue #1490: keyed by the full version, every patch release would be a row nobody has written and the control a SKIP on it; ' +
-            'keyed by the platform alone, the declared minimum was red on the runtime; and a key typed by hand would go stale like any hand-kept table',
-        );
-      }
-    }
-
-    // --- TY40: each suite's children are held under that suite's own figure, and a planted child is named (#1143, #1166) --
-    //
-    // `TY26` reads this process; since #1129 and #1136 the heaviest work runs in
-    // `--unit` children it cannot see. The live half holds each suite so far
-    // that measured a child to that suite's tracked figure × `CHILDREN_MARGIN`
-    // (issue #1166: one figure per suite, written only by a writer, moved only by
-    // `--reset-children-base`). The plant runs the run's own path —
-    // `unitValues` → `inParallel` → the driver — over `TY40`'s scratch unit
-    // kind: one unit holding a stated amount beside one holding nothing, read as
-    // children of the suite with the largest figure. The ceiling has to name the
-    // planted unit, with its figure and its suite, by the label the suite line
-    // would print.
-    //
-    // 🎯 The plant is sized AT the growth the rule claims to see: the heaviest
-    // suite's bound plus `TY40_PLANT_OVER_MB`, the smallest whole MB over it —
-    // not a margin past it. Then each tracked suite's figure is replayed through
-    // `childrenCeiling` itself: a child one MB over its bound is named by suite,
-    // one at its bound is not, and a suite the base holds no figure for is
-    // listed as held to nothing rather than dropped.
-    //
-    // 🔒 The plant is sized from the BASE ENTRY alone, and bounded by
-    // `TY40_PLANT_LIMIT_MB`. With no figures it does not run and the control is
-    // a SKIP that says so. PR #1145 sized it off the run's own children's
-    // reading, and on Linux that reading was 1,024x the truth: the plant asked
-    // for hundreds of GB, `Buffer.alloc` threw, and the merge job on main died
-    // of the control (issue #1143). A refused allocation and a unit that did not
-    // complete are both read as the plant's fault.
-    //
-    // ⚠️ Their peaks are taken back out of `UNIT_PEAKS_TAKEN` once read: the
-    // plant's child is deliberate, and left in it would become `run-tally`'s
-    // own children's high-water — the reading the plant exists to test.
-    //
-    // 🔍 A reading of the plant below what the plant held is not a verdict on
-    // the tree (issue #1185). The driver's figure is a resident-set high-water,
-    // and under memory pressure macOS compresses the plant's pages out of the
-    // resident set as it writes them: holding 1,397 MB the plant read 610–1,217
-    // MB beside a sibling holding 8–16 GB, while `/usr/bin/footprint` counted
-    // 1,410. Such a run did not register the plant, so whether the rule names
-    // it cannot be concluded: a SKIP that states the figure held, the figure
-    // read, the platform and what the unit read of its own footprint — never a
-    // FAIL of the tree, never a PASS. Everything else here keeps running and
-    // keeps failing. The verdict is held both ways on every run by forged
-    // readings through the same judgement: one byte under what was held is that
-    // SKIP, what was held is named.
-    {
-      const probes: string[] = [];
-      let plantWords = '';
-      let plantUnread: string | null = null;
-      let unitWord = 'not read here: no plant child ran';
-      const name = 'TY40_THE_RUNS_CHILDREN_ARE_UNDER_ITS_PLATFORMS_CHILDREN_CEILING_AND_A_PLANTED_UNIT_IS_NAMED_BY_ITS_FIGURE';
-      const skipLine = (reason: string): string => `  SKIP  ${name}: ${reason}`;
-      const jobs = Math.max(2, JOBS);
-      const base = readMemoryBase(import.meta.dir);
-      // Issue #1490: this runtime's row — its platform's and its Bun line's — or the HOLE, never another runtime's figures.
-      const entry = memoryRowOf(base, process.platform, Bun.version);
-      const rowHole = memoryRowHole(base, process.platform, Bun.version);
-      const children = entry?.children;
-      const unreadV1 = base?.unreadV1?.includes(memoryRuntimeName(process.platform, Bun.version)) === true;
-      const taken = UNIT_PEAKS_TAKEN.length;
-      const peakOf = (label: string): UnitPeak | undefined => UNIT_PEAKS_TAKEN.slice(taken).find((p) => p.label === label);
-      const suiteOf = (peaks: UnitPeak[]): SuiteRss => {
-        const r: SuiteRss = { after: 0, delta: 0 };
-        const c = suiteChildren(peaks);
-        if (c !== undefined) r.children = c;
-        return r;
-      };
-      // The suite with the largest figure (the first by name on a tie): the plant is read as its child.
-      const heaviest =
-        children === undefined
-          ? undefined
-          : Object.keys(children.suites)
-              .sort()
-              .reduce<string | undefined>((top, suite) => (top === undefined || children.suites[suite] > children.suites[top] ? suite : top), undefined);
-      const boundsWords =
-        children === undefined
-          ? ''
-          : Object.keys(children.suites)
-              .sort()
-              .map((suite) => `${suite} ${children.suites[suite]} → ${childrenBound(children.suites[suite])} MB`)
-              .join(', ');
-      if (entry === undefined || children === undefined || heaviest === undefined) {
-        plantWords =
-          `the plant did not run: it is sized from the ${memoryRuntimeName(process.platform, Bun.version)} row's children's figures alone, and ${MEMORY_BASE_PATH} holds none` +
-          (unreadV1 ? ` it reads — its ${process.platform} entry carries a ${MEMORY_BASE_SPEC_V1} figure, one per platform, where ${MEMORY_BASE_SPEC} holds one per suite` : '');
-      } else {
-        const plantFigure = children.suites[heaviest];
-        const ceiling = childrenBound(plantFigure);
-        const plantMegabytes = ceiling + TY40_PLANT_OVER_MB;
-        const plantLabel = `TY40 plant holding ${plantMegabytes} MB`;
-        const besideLabel = 'TY40 beside the plant holding 0 MB';
-        // The rule over every tracked figure, through `childrenCeiling` itself: one MB over a suite's bound is named by suite, its bound is not.
-        const forged = (suite: string, highWater: number): Map<string, SuiteRss> => new Map([[suite, { after: 0, delta: 0, children: { highWater, unit: `forged ${suite} child` } }]]);
-        for (const suite of Object.keys(children.suites).sort()) {
-          const bound = childrenBound(children.suites[suite]);
-          const over = childrenCeiling(forged(suite, bound + 1), entry, 'plant');
-          const at = childrenCeiling(forged(suite, bound), entry, 'plant');
-          if (over.verdict !== 'over' || over.faults.length !== 1 || !over.faults[0].includes(`"${suite}"`) || !over.faults[0].includes(`${bound + 1} MB`) || !over.faults[0].includes(`bound of ${bound} MB`)) {
-            probes.push(`a "${suite}" child of ${bound + 1} MB, one over its bound of ${bound} MB, is not named by suite and figure: ${over.verdict} ${over.faults.join('; ')}`);
-          }
-          if (at.verdict !== 'held') probes.push(`a "${suite}" child at its bound of ${bound} MB reads ${at.verdict}: ${at.faults.join('; ')}`);
-        }
-        const unheldSuite = 'ty40-no-figure';
-        const unheld = childrenCeiling(forged(unheldSuite, ceiling + 1), entry, 'plant');
-        if (unheld.verdict !== 'held' || unheld.faults.length > 0 || unheld.suites.length !== 1 || unheld.suites[0].bound !== null || unheld.suites[0].suite !== unheldSuite) {
-          probes.push(`a suite the base holds no figure for reads ${unheld.verdict} with ${JSON.stringify(unheld.suites)}, where it is listed with no bound and no fault`);
-        }
-        if (plantMegabytes > TY40_PLANT_LIMIT_MB) {
-          probes.push(
-            `the plant would hold ${plantMegabytes} MB (the ${process.platform} "${heaviest}" bound of ${ceiling} MB + ${TY40_PLANT_OVER_MB}), over its limit of ${TY40_PLANT_LIMIT_MB} MB, ` +
-              "so it was not run — that suite's children's figure has outgrown what a plant may ask a runner for; raise the limit with its reason or lower the children",
-          );
-        } else {
-          try {
-            const values = unitValues(
-              [
-                { kind: 'ty40-allocate', megabytes: plantMegabytes, label: plantLabel },
-                { kind: 'ty40-allocate', megabytes: 0, label: besideLabel },
-              ],
-              jobs,
-            ) as AllocateUnitValue[];
-            const refused = values.flatMap((v, k) => (v.refused === undefined ? [] : [`${k === 0 ? plantLabel : besideLabel}: ${v.refused}`]));
-            const plant = peakOf(plantLabel);
-            const beside = peakOf(besideLabel);
-            if (refused.length > 0) {
-              probes.push(`the plant could not allocate what it states — ${refused.join('; ')}`);
-            } else if (plant === undefined || beside === undefined) {
-              probes.push(`the driver handed back no peak for ${plant === undefined ? 'the planted unit' : 'the unit beside it'}`);
-            } else {
-              unitWord = plant.scale === 1 ? 'bytes' : 'KiB';
-              const cleanRun = new Map([[heaviest, suiteOf([beside])], ['ty40-idle', suiteOf([])]]);
-              const plantedRun = new Map([[heaviest, suiteOf([beside, plant])]]);
-              const clean = childrenCeiling(cleanRun, entry, 'plant');
-              const noBase = childrenCeiling(plantedRun, { highWater: entry.highWater, suites: entry.suites, bun: entry.bun }, 'plant');
-              const noChildren = childrenCeiling(new Map([['ty40-idle', suiteOf([])]]), entry, 'plant');
-              if (clean.verdict !== 'held') probes.push(`the unit holding nothing, held to the ${process.platform} "${heaviest}" figure, read ${clean.verdict}: ${clean.faults.join('; ')}`);
-              // Issue #1185: what the plant held is what its unit reports writing (one byte per 4 KiB), never the figure it was asked for.
-              const heldBytes = values[0].touched * 4096;
-              const mb = (bytes: number): string => `${megabytes(bytes)} MB (${bytes} bytes)`;
-              const unresidentWords = (u: UnitFootprint | undefined): string =>
-                u === undefined
-                  ? "the unit's own resident set after its writes was not below them, so it took no reading that counts compressed pages"
-                  : u.footprintBytes !== null
-                    ? `the unit's own resident set after its writes was ${mb(u.rssBytes)}, and its phys_footprint, which counts compressed and swapped pages, ${mb(u.footprintBytes)}` +
-                      (u.peakBytes === null ? '' : `, peak ${mb(u.peakBytes)}`) +
-                      ' (/usr/bin/footprint, read by the unit)'
-                    : `the unit's own resident set after its writes was ${mb(u.rssBytes)}, and ${u.why}`;
-              // The judgement on one reading of the plant: unread when its peak is below what it held, else named — or the faults saying why not.
-              const judgePlant = (p: UnitPeak, value: AllocateUnitValue): { unread: string | null; named: string; faults: string[] } => {
-                if (p.peakBytes < value.touched * 4096) {
-                  return {
-                    unread:
-                      `the plant held ${mb(value.touched * 4096)} and the driver read its peak as ${mb(p.peakBytes)} through Bun.spawn's maxRSS on ${process.platform} — ` +
-                      `below what it held, so the reading did not register the plant and whether a "${heaviest}" child one MB over its bound of ${ceiling} MB is named ` +
-                      'cannot be concluded on this run (issue #1185, measured on macOS: under memory pressure the compressor takes written pages out of the resident set, which is all maxRSS counts); ' +
-                      unresidentWords(value.unresident),
-                    named: '',
-                    faults: [],
-                  };
-                }
-                const run = childrenCeiling(new Map([[heaviest, suiteOf([beside, p])]]), entry, 'plant');
-                const named = run.verdict === 'over' && run.faults.length === 1 && run.faults[0].includes(`"${plantLabel}"`) && run.faults[0].includes(`"${heaviest}"`) && run.faults[0].includes(`${megabytes(p.peakBytes)} MB`);
-                return {
-                  unread: null,
-                  named: run.faults[0] ?? 'nothing',
-                  faults: named ? [] : [`the unit holding ${plantMegabytes} MB (peak ${megabytes(p.peakBytes)} MB, "${heaviest}" bound ${ceiling} MB) is not named by unit, suite and figure: ${run.verdict} ${run.faults.join('; ')}`],
-                };
-              };
-              const real = judgePlant(plant, values[0]);
-              if (heldBytes !== plantMegabytes * 1024 * 1024) probes.push(`the plant's unit reports writing ${mb(heldBytes)} where it was asked for ${plantMegabytes} MB`);
-              if (real.unread === null) probes.push(...real.faults);
-              else plantUnread = real.unread;
-              // The verdict held both ways, through the same judgement, on every run: a peak one byte under what was held is the SKIP; a peak at it is named.
-              const forgedSkip = (peakBytes: number, value: AllocateUnitValue, wants: readonly string[], what: string): string => {
-                const forged = judgePlant({ ...plant, peakBytes }, value);
-                const line = forged.unread === null ? null : skipLine(forged.unread);
-                if (line === null || !line.startsWith(`  SKIP  ${name}: `) || !wants.every((w) => line.includes(w))) {
-                  probes.push(`${what} is not the SKIP naming ${wants.map((w) => JSON.stringify(w)).join(', ')}: ${line ?? `read as ${forged.faults.length === 0 ? 'named' : forged.faults.join('; ')}`}`);
-                  return '';
-                }
-                return line;
-              };
-              const plainValue: AllocateUnitValue = { megabytes: values[0].megabytes, touched: values[0].touched };
-              const oneUnder = forgedSkip(heldBytes - 1, plainValue, [`held ${mb(heldBytes)}`, `as ${mb(heldBytes - 1)}`, `on ${process.platform}`], 'a peak one byte under what the plant held');
-              const compressedLike: AllocateUnitValue = { ...plainValue, unresident: { rssBytes: beside.peakBytes, footprintBytes: heldBytes + beside.peakBytes, peakBytes: heldBytes + beside.peakBytes, why: '' } };
-              forgedSkip(beside.peakBytes, compressedLike, [`held ${mb(heldBytes)}`, `as ${mb(beside.peakBytes)}`, `phys_footprint, which counts compressed and swapped pages, ${mb(heldBytes + beside.peakBytes)}`], 'a peak at the unit beside it with a footprint at what was held');
-              const atHeld = judgePlant({ ...plant, peakBytes: heldBytes }, plainValue);
-              if (atHeld.unread !== null || atHeld.faults.length > 0) probes.push(`a peak at what the plant held, ${mb(heldBytes)}, is not named: ${atHeld.unread ?? atHeld.faults.join('; ')}`);
-              const footprintTable: ReadonlyArray<readonly [string, number | null, number | null]> = [
-                ['    phys_footprint: 1410 MB\n    phys_footprint_peak: 1410 MB\n', 1410 * 1024 * 1024, 1410 * 1024 * 1024],
-                ['    phys_footprint: 1328 KB\n    phys_footprint_peak: 1.5 GB\n', 1328 * 1024, Math.round(1.5 * 1024 * 1024 * 1024)],
-                ['    phys_footprint_peak: 1410 MB\n', null, 1410 * 1024 * 1024],
-                ['nothing it reads\n', null, null],
-              ];
-              for (const [text, footprintBytes, peakBytes] of footprintTable) {
-                const got = footprintOf(text);
-                if (got.footprintBytes !== footprintBytes || got.peakBytes !== peakBytes) probes.push(`footprintOf(${JSON.stringify(text)}) reads ${JSON.stringify(got)} where it is ${JSON.stringify({ footprintBytes, peakBytes })}`);
-              }
-              if (noBase.verdict !== 'no base' || noBase.faults.length > 0) probes.push(`an entry with no children's figures reads ${noBase.verdict}, where it is no verdict at all`);
-              if (noChildren.verdict !== 'no children' || noChildren.faults.length > 0) probes.push(`a run that measured no child reads ${noChildren.verdict}, where it is no verdict at all`);
-              // The line states the figure and the unit, and reads back as what was measured; one that drops them is named.
-              const plantedRss = plantedRun.get(heaviest) ?? { after: 0, delta: 0 };
-              const line = durationLine('ty40-planted', 2, 0.1, plantedRss);
-              const read = DURATION_LINE.exec(line);
-              const readBack = read === null ? null : printedMemory(read);
-              if (readBack?.children?.highWater !== megabytes(plant.peakBytes) || readBack.children.unit !== plantLabel) {
-                probes.push(`the suite line ${JSON.stringify(line)} reads back as ${JSON.stringify(readBack?.children ?? null)}`);
-              }
-              const block: SuiteBlock = { key: 'ty40-planted', ran: true, controls: 2, quiet: 0, headers: 1, fails: 0, returned: 0, names: [] };
-              const dropped = durationFaults([block], new Map([['ty40-planted', 0.1]]), new Map([['ty40-planted', 0.1]]), 1, new Map([['ty40-planted', plantedRss]]), new Map([['ty40-planted', { after: 0, delta: 0 }]]));
-              if (!dropped.some((fault) => fault.includes('printed no children') && fault.includes(plantLabel))) {
-                probes.push(`a line that dropped the children's figure was not named: ${dropped.join('; ') || 'no fault'}`);
-              }
-              const kept = parseMemoryBase(memoryBaseText({ spec: MEMORY_BASE_SPEC, rows: [{ platform: 'zeta', bunLine: '1.0', entry: { highWater: 9, suites: 1, bun: '1.0.0' } }] }, 'alpha', entry));
-              const keptRow = (platform: string): MemoryBaseEntry | undefined => kept.rows.find((row) => row.platform === platform)?.entry;
-              if (JSON.stringify(keptRow('alpha')?.children) !== JSON.stringify(children) || keptRow('zeta')?.children !== undefined || kept.spec !== MEMORY_BASE_SPEC) {
-                probes.push(`writing the children's figures for one platform did not keep them, or touched another's: ${JSON.stringify(kept)}`);
-              }
-              const restWords =
-                "each tracked suite's child one MB over its bound is named and one at it is not, " +
-                "a suite with no figure is listed as held to nothing, an entry with no children's figures and a run with no child give no verdict, " +
-                "the suite line carries the unit and its figure and one that drops them is named, and writing one platform's figures keeps every other platform's";
-              const sizedWords =
-                `sized from the base alone at the growth the rule names (the "${heaviest}" figure ${plantFigure} MB × ${CHILDREN_MARGIN} = ${ceiling} MB, ` +
-                `+ ${TY40_PLANT_OVER_MB}, under its limit of ${TY40_PLANT_LIMIT_MB} MB)`;
-              plantWords =
-                real.unread !== null
-                  ? `${real.unread}; the plant was ${sizedWords}, and the rest of this control ran: ${restWords}`
-                  : `the plant held — ${sizedWords}, the unit holding ${plantMegabytes} MB ` +
-                    `beside one holding nothing (${megabytes(beside.peakBytes)} MB) peaks at ${megabytes(plant.peakBytes)} MB through the driver at --jobs ${jobs} and is named over the bound ` +
-                    `of ${ceiling} MB — ${real.named} — while ${restWords}; a peak at what the plant held is named and one a byte under it is not a verdict (issue #1185) — ` +
-                    `forged, it reads ${JSON.stringify(oneUnder.trim())}`;
-            }
-          } catch (err) {
-            probes.push(`the plant's units did not complete, so the plant is at fault rather than the run: ${(err as Error).message.slice(0, 400)}`);
-          } finally {
-            UNIT_PEAKS_TAKEN.length = taken;
-          }
-        }
-      }
-      const scaleProbes = [
-        [294748160, 294404096, 1],
-        [287840, 294404096, 1024],
-        [21725184, 21741568, 1],
-        [1, 1e9, null],
-        [0, 1e8, null],
-      ] as const;
-      for (const [raw, rss, want] of scaleProbes) {
-        if (maxRssScale(raw, rss) !== want) probes.push(`maxRssScale(${raw}, ${rss}) reads ${String(maxRssScale(raw, rss))} where it is ${String(want)}`);
-      }
-      // Issue #1482: on a Bun with no `process.resourceUsage` this process's own maxRSS cannot be read, and this
-      // control is a SKIP naming that rather than a pass over the rest.
-      const ownUnread = PROCESS_RESOURCE_USAGE === null ? `process.resourceUsage is absent on Bun ${Bun.version}, so this process's own maxRSS unit was not read` : null;
-      if (PROCESS_RESOURCE_USAGE !== null) {
-        const ownRaw = PROCESS_RESOURCE_USAGE().maxRSS;
-        const ownScale = maxRssScale(ownRaw, process.memoryUsage().rss);
-        if (ownScale === null) probes.push(`this process's maxRSS ${ownRaw} beside its rss ${process.memoryUsage().rss} bytes reads as neither bytes nor KiB`);
-      }
-      // The live half: every suite so far that measured a child, under its own figure.
-      const sofar = childrenCeiling(live.printedRss, entry, memoryRuntimeName(process.platform, Bun.version));
-      probes.push(...sofar.faults);
-      const unheldSoFar = sofar.verdict === 'held' ? sofar.suites.filter((s) => s.bound === null) : [];
-      const soFarWords = (suites: readonly SuiteChildrenHeld[]): string => suites.map((s) => `"${s.suite}" ${s.highWater} MB ("${s.unit}")`).join(', ');
-      const sofarSkips = sofar.verdict === 'no base' || sofar.verdict === 'no children' || unheldSoFar.length > 0;
-      if (probes.length === 0 && rowHole !== null) {
-        // Issue #1490: no row for this runtime — the HOLE, before any other reason this control could not conclude.
-        for (const line of memoryHoleLines(name, rowHole, `${ownUnread === null ? '' : `${ownUnread}; `}${plantWords || 'no plant was read'}`)) console.log(line);
-      } else if (probes.length === 0 && ownUnread !== null) {
-        console.log(`  SKIP  ${name}: ${ownUnread} — a HOLE in this run, not a pass; the rest of this control ran and found nothing: ${plantWords || 'no plant was read'}`);
-      } else if (probes.length === 0 && !sofarSkips && plantUnread !== null) {
-        console.log(
-          skipLine(
-            `${plantWords}; each suite so far that measured a child is under its own bound: ${childrenHeldText(sofar.suites, process.platform) || 'none'}, ` +
-              `and the whole run's are held the same way after the tables; Bun.spawn's maxRSS reads in ${unitWord} on ${process.platform}`,
-          ),
-        );
-      } else if (probes.length === 0 && sofarSkips) {
-        console.log(
-          `  SKIP  ${name}: ` +
-            (sofar.verdict === 'no base'
-              ? `${MEMORY_BASE_PATH} holds no children's figures for ${process.platform}` +
-                (unreadV1 ? ` that this selftest reads — its entry carries a ${MEMORY_BASE_SPEC_V1} figure, one per platform, where ${MEMORY_BASE_SPEC} holds one per suite (issue #1166)` : '') +
-                `, so this run's children${sofar.suites.length === 0 ? '' : ` (so far ${soFarWords(sofar.suites)})`} are held to nothing — ` +
-                'write them with `bun selftest.ts --memory-base` on a green one-process full run at --jobs 2 or more, or `bun selftest.ts --merge <file>… --memory-base-children [<file>]` over a green run\'s shard documents'
-              : sofar.verdict === 'no children'
-                ? `no suite before this one measured a child's peak (--jobs ${JOBS}${JOBS === 1 ? ': the sequential path reads none' : ''}), so the ${process.platform} children's bounds (${boundsWords}) are held over nothing`
-                : `${soFarWords(unheldSoFar)} measured a child and the ${process.platform} base holds no figure for ${unheldSoFar.length === 1 ? 'that suite' : 'those suites'}, so ${unheldSoFar.length === 1 ? 'it is' : 'they are'} held to nothing ` +
-                  `(held: ${childrenHeldText(sofar.suites.filter((s) => s.bound !== null), process.platform) || 'none'}) — a writer adds a suite's figure when the base holds none: ` +
-                  "commit the linux one from the merge's selftest-memory-base artifact, or write darwin's with `bun selftest.ts --memory-base`") +
-            `; ${plantWords}; Bun.spawn's maxRSS reads in ${unitWord} on ${process.platform}`,
-        );
-      } else {
-        const held = probes.length === 0;
-        say(
-          name,
-          held,
-          probeDetail(
-            held,
-            probes,
-            `the ${process.platform} base's children's figures at --jobs ${children?.jobs ?? '?'} × ${CHILDREN_MARGIN} are the bounds ${boundsWords || '?'}; ` +
-              `each suite so far that measured a child is under its own: ${childrenHeldText(sofar.suites, process.platform) || 'none'}, ` +
-              `and the whole run's are held the same way after the tables; ${plantWords}; Bun.spawn's maxRSS reads in ${unitWord} on ${process.platform}`,
-          ),
-          "issue #1143: the ceiling read one process while the heaviest work ran in --unit children it could not see (core's workers near 1 GB each), " +
-            "so a unit that doubled its memory passed every control and a CI shard would die of the runner's limit with no line naming the unit; " +
-            "issue #1166: one figure per platform, ratcheted to the noise's top, let a packer child grow 167 % before anything named it",
-        );
-      }
-    }
-
-    // --- TY42: a known child reads its known size through the driver, and a driver reporting a wrong scale is named (#1143) --
-    //
-    // The control that was missing when PR #1145 merged: nothing held a child
-    // whose size is KNOWN, so a figure 1,024x the truth printed on Linux and
-    // the only control that could have judged it was a SKIP there. A `bun -e`
-    // child that allocates and touches 256 MiB runs through the real path —
-    // `inParallel`, the driver, its calibration child, the normalisation — and
-    // its peak has to read inside [256 MiB, 1 GiB) on every platform: never
-    // below what it touched, and under four times it, which no `bun -e` load
-    // reaches (darwin, measured: 294,535,168 bytes). The plants are drivers
-    // that report the unit's figure ×1,024 and ÷1,024 — the two ways a scale
-    // read through the wrong API goes wrong — each read by name with the
-    // figure, and a calibration that reads neither unit leaves the peak
-    // unread rather than guessed. No base is read, so it runs everywhere.
-    {
-      const probes: string[] = [];
-      const mib = 1024 * 1024;
-      const low = 256 * mib;
-      const high = 1024 * mib;
-      const known = 'TY42 child holding 256 MiB';
-      const idle = 'TY42 child holding nothing';
-      const hold = (n: number): string =>
-        `const b = Buffer.alloc(${n} * 1024 * 1024); let t = 0; for (let i = 0; i < b.length; i += 4096) { b[i] = 1; t += b[i]; } if (t !== Math.ceil(b.length / 4096)) process.exit(3);`;
-      const units: ParallelUnit[] = [
-        { argv: [process.execPath, '-e', hold(256)], cwd: import.meta.dir, label: known },
-        { argv: [process.execPath, '-e', hold(0)], cwd: import.meta.dir, label: idle },
-      ];
-      const figure = (bytes: number): string => `${bytes} bytes (${(bytes / mib).toFixed(1)} MiB)`;
-      // What the known child read, or `null` when it read inside the window.
-      const knownFault = (results: readonly UnitResult[], driver: string): string | null => {
-        const r = results[0];
-        if (r === undefined) return `${driver}: no result for "${known}"`;
-        if (r.status !== 0) return `${driver}: "${known}" exited ${String(r.status)}: ${r.stderr.trim().slice(0, 200)}`;
-        if (r.peakBytes === null) return `${driver}: "${known}" read no peak (scale ${String(r.scale)})`;
-        if (r.peakBytes < low || r.peakBytes >= high) return `${driver}: "${known}" read ${figure(r.peakBytes)} at scale ${String(r.scale)}, outside [256 MiB, 1 GiB)`;
-        return null;
-      };
-      const planted = (from: string, to: string): string => {
-        const source = UNIT_DRIVER.split(from).join(to);
-        if (source === UNIT_DRIVER) probes.push(`the plant replacing ${JSON.stringify(from)} changed nothing in the driver, so it plants nothing`);
-        return source;
-      };
-      const unitRead = 'maxRss: usage === undefined ? null : Number(usage.maxRSS)';
-      const calibrationRead = 'maxRss: child.exitCode === 0 && usage !== undefined ? Number(usage.maxRSS) : null';
-      const taken = UNIT_PEAKS_TAKEN.length;
-      let realWords = '';
-      const plantWords: string[] = [];
-      try {
-        const real = inParallel(units, Math.max(2, JOBS));
-        const realFault = knownFault(real, 'the driver');
-        if (realFault !== null) probes.push(realFault);
-        const r = real[0];
-        const c = r?.calibration ?? null;
-        if (c === null) probes.push('the driver handed back no calibration');
-        if (real[1]?.status !== 0) probes.push(`"${idle}" exited ${String(real[1]?.status)}`);
-        realWords =
-          `"${known}" read ${r?.peakBytes === null || r?.peakBytes === undefined ? 'nothing' : figure(r.peakBytes)} at scale ${String(r?.scale)} through the driver, ` +
-          `its calibration child holding ${c?.bytes ?? '?'} bytes reported maxRSS ${String(c?.maxRss ?? '?')} in ${c === null ? '?' : c.ms.toFixed(1)} ms`;
-        for (const [name, to] of [
-          ['×1,024', `${unitRead} * 1024`],
-          ['÷1,024', `${unitRead} / 1024`],
-        ] as const) {
-          const fault = knownFault(inParallel(units, 2, planted(unitRead, to)), `the driver reporting ${name}`);
-          if (fault === null || !fault.includes(`"${known}"`) || !fault.includes(' bytes (')) {
-            probes.push(`the driver reporting the unit's figure ${name} was not read by name and figure: ${fault ?? 'it read inside the window'}`);
-          } else {
-            plantWords.push(fault);
-          }
-        }
-        const unread = inParallel(units, 2, planted(calibrationRead, `${calibrationRead.replace(' : null', ' * 64 : null')}`));
-        const unreadFault = knownFault(unread, 'the driver whose calibration reads 64x');
-        if (unread.some((u) => u.peakBytes !== null || u.scale !== null) || unreadFault === null || !unreadFault.includes('read no peak')) {
-          probes.push(`a calibration reading neither unit was not left unread: ${unread.map((u) => `peak ${String(u.peakBytes)} scale ${String(u.scale)}`).join(', ')}`);
-        } else {
-          plantWords.push(unreadFault);
-        }
-      } catch (err) {
-        probes.push(`the known child's batch did not complete: ${(err as Error).message.slice(0, 400)}`);
-      } finally {
-        UNIT_PEAKS_TAKEN.length = taken;
-      }
-      const table: ReadonlyArray<readonly [UnitCalibration | undefined, 1 | 1024 | null]> = [
-        [{ bytes: CALIBRATION_BYTES, maxRss: 93175808, exit: 0, ms: 0 }, 1],
-        [{ bytes: CALIBRATION_BYTES, maxRss: 90992, exit: 0, ms: 0 }, 1024],
-        [{ bytes: CALIBRATION_BYTES, maxRss: CALIBRATION_BYTES / 2, exit: 0, ms: 0 }, null],
-        [{ bytes: CALIBRATION_BYTES, maxRss: CALIBRATION_BYTES * 64, exit: 0, ms: 0 }, null],
-        [{ bytes: CALIBRATION_BYTES, maxRss: 1, exit: 0, ms: 0 }, null],
-        [{ bytes: CALIBRATION_BYTES, maxRss: null, exit: 3, ms: 0 }, null],
-        [undefined, null],
-      ];
-      for (const [calibration, want] of table) {
-        const got = spawnMaxRssScale(calibration).scale;
-        if (got !== want) probes.push(`spawnMaxRssScale(${JSON.stringify(calibration ?? null)}) reads ${String(got)} where it is ${String(want)}`);
-      }
-      const held = probes.length === 0;
-      say(
-        'TY42_A_KNOWN_256_MIB_CHILD_READS_INSIDE_256_MIB_TO_1_GIB_AND_A_DRIVER_REPORTING_A_WRONG_SCALE_IS_NAMED_BY_ITS_FIGURE',
-        held,
-        probeDetail(held, probes, `${realWords}; planted — ${plantWords.join('; ')}; the calibration's windows read bytes, KiB and the five readings that are neither`),
-        "issue #1143: PR #1145 read a child's maxRSS scale off the driver's own Node reading (KiB on Linux) and applied it to Bun.spawn's (bytes there), " +
-          'so CI printed core children high-water 736924 MB, and the one control that could judge it was a SKIP — this one needs no base and runs everywhere',
-      );
-    }
-  }
-
-  // --- TY27–TY31: the run as n shards whose merge is the verdict (#1116) ----
-  //
-  // Driven through real tallies with `console.log` routed into them, the way
-  // `main` routes it, over a miniature of six suites: five that each leave one
-  // entry in a run state and print one case, and `omega`, which reads the whole
-  // run — the state every suite before it left — and so is the merge's. Each
-  // shard's document is the one `shardDocument` writes, and the merge replays
-  // them through the same `RunTally.of` the live merge does.
-  {
-    const KEYS = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'omega'];
-    const SOURCE = 'miniature-source';
-    const miniature = (opts: { shard?: ShardSpec; given?: GivenDocument[]; failing?: string; plan?: ReadonlyMap<string, number> }): { tally: RunTally; lines: string[]; called: string[]; refusal: string | null } => {
-      const tally = new RunTally(null);
-      tally.timed = true;
-      if (opts.plan !== undefined) tally.plan = opts.plan;
-      const left: string[] = [];
-      tally.states = [
-        {
-          name: 'left',
-          mark: () => left.length,
-          since: (mark) => left.slice(mark as number),
-          apply: (share) => void left.push(...(share as string[])),
-        },
-      ];
-      if (opts.shard !== undefined) tally.shard = opts.shard;
-      if (opts.given !== undefined) {
-        tally.replay = new MergeReplay(opts.given);
-        for (const doc of tally.replay.docs) tally.absorbOutside(doc.outside);
-      }
-      const lines: string[] = [];
-      const called: string[] = [];
-      let refusal: string | null = null;
-      const real = console.log;
-      console.log = (...args: unknown[]): void => {
-        const line = args.map((arg) => (typeof arg === 'string' ? arg : String(arg))).join(' ');
-        lines.push(line);
-        tally.observe(line);
-      };
-      try {
-        for (const key of KEYS) {
-          tally.of(
-            key,
-            () => {
-              called.push(key);
-              console.log(`\n── ${key} ──`);
-              if (key === 'omega') {
-                return reportCase('PROBE_omega', left.join() === KEYS.slice(0, 5).join(), `the run left [${left.join(', ')}]`, 'an origin line');
-              }
-              left.push(key);
-              return reportCase(`PROBE_${key}`, key !== opts.failing, `a detail line for ${key}`, 'an origin line');
-            },
-            { whole: key === 'omega' },
-          );
-        }
-      } catch (err) {
-        if (!(err instanceof MergeRefusal)) throw err;
-        refusal = err.message;
-      } finally {
-        console.log = real;
-      }
-      return { tally, lines, called, refusal };
-    };
-    /** What a run ends on, with every figure off a clock or the allocator masked: the floor, the counts, the verdict. */
-    const end = (t: RunTally): string[] => {
-      const wall = performance.now() / 1000;
-      const verdict = shardVerdict(t);
-      return [
-        ...tallyFaults(t.everyBlock, t.gutter, t.total, t.parts).map((f) => `floor: ${f}`),
-        ...originDurationFaults(t, wall).map((f) => `floor: ${f}`),
-        ...(t.replay === null ? [] : replayFaults(t.replay).map((f) => `floor: ${f}`)),
-        `blocks: ${JSON.stringify(t.blocks)}`,
-        `counts: ${t.blocks.map((block) => `${block.key}=${t.countOf(block.key)}`).join(' ')}`,
-        `gutter: ${JSON.stringify([...t.gutter].sort())} over ${t.total} case line(s)`,
-        `timed: ${[...t.seconds.keys()].join(' ')}; printed: ${[...t.printedSeconds.keys()].join(' ')}`,
-        `verdict: ${verdict === null ? (t.failures > 0 ? 1 : 0) : verdict.code}`,
-      ];
-    };
-    const document = (run: { tally: RunTally }, spec: ShardSpec, file = `shard-${spec.i}.json`, source = SOURCE): GivenDocument => {
-      const verdict = shardVerdict(run.tally);
-      const doc = shardDocument(run.tally, spec, source, performance.now() / 1000, 0, [], verdict?.code ?? 0, JOBS);
-      return { file, doc: JSON.parse(JSON.stringify(doc)) as ShardDocument };
-    };
-    const shardsOf = (n: number, failing?: string, plan?: ReadonlyMap<string, number>): GivenDocument[] =>
-      Array.from({ length: n }, (_, k) => document(miniature({ shard: { i: k + 1, n }, failing, plan }), { i: k + 1, n }));
-    const one = miniature({});
-    const oneEnd = end(one.tally);
-    const omegaLine = (lines: readonly string[]): string => lines.find((line) => line.includes('PROBE_omega')) ?? 'no omega line';
-
-    // --- TY27: a shard runs exactly its own indices and exits 2 when green ----
-    {
-      const probes: string[] = [];
-      const n = 3;
-      for (let i = 1; i <= n; i++) {
-        const run = miniature({ shard: { i, n } });
-        const own = KEYS.filter((key, index) => key !== 'omega' && index % n === i - 1);
-        if (run.called.join() !== own.join()) probes.push(`shard ${i}/${n} called [${run.called.join(', ')}] where its indices are [${own.join(', ')}]`);
-        for (const key of KEYS.filter((k) => !own.includes(k))) {
-          if (!run.lines.some((line) => line.startsWith(`  SKIP  ${key}: not run — --shard`))) probes.push(`shard ${i}/${n} printed no "SKIP  ${key}: not run — --shard" line`);
-        }
-        const floor = end(run.tally).filter((line) => line.startsWith('floor: '));
-        if (floor.length > 0) probes.push(`shard ${i}/${n}'s floor faulted: ${floor.join('; ')}`);
-        const verdict = shardVerdict(run.tally);
-        if (verdict?.code !== 2 || !verdict.lines[verdict.lines.length - 1].includes(`SHARD ${i}/${n} — not a verdict`)) {
-          probes.push(`shard ${i}/${n} would end with exit ${verdict?.code ?? 'none'} on ${verdict?.lines.join(' | ') ?? 'nothing'}`);
-        }
-        if (!run.tally.leftToMerge.includes('omega') || run.called.includes('omega')) probes.push(`shard ${i}/${n} did not leave omega, the whole-run reader, to the merge`);
-      }
-      const refused = ['0/3', '4/3', '1/0', '1.5/3', '+1/3', '1/3/2', ' 1/3', '', '3'];
-      for (const value of refused) if (typeof parseShardSpec(value) !== 'string') probes.push(`--shard ${JSON.stringify(value)} was accepted`);
-      const accepted = parseShardSpec('3/3');
-      if (typeof accepted === 'string' || accepted.i !== 3 || accepted.n !== 3) probes.push(`--shard 3/3 was refused: ${String(accepted)}`);
-      const held = probes.length === 0;
-      say(
-        'TY27_A_SHARD_RUNS_EXACTLY_ITS_OWN_REGISTRATION_INDICES_LEAVES_THE_WHOLE_RUN_READERS_TO_THE_MERGE_AND_EXITS_2_WHEN_GREEN',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `over [${KEYS.join(', ')}] each of 3 shards called exactly the suites whose index is i − 1 modulo 3, printed one SKIP for every other ` +
-            `suite and for omega, which reads the whole run, kept a clean floor and ends with exit 2 on a line saying it is one shard; ` +
-            `--shard refuses ${refused.map((v) => JSON.stringify(v)).join(', ')} by name and accepts "3/3"`,
-        ),
-        'issue #1116: a shard is a true statement about its suites and none about the tree, so it ends like --only; and a suite ' +
-          "that reads every earlier suite's state would read a shard's share of it and print a verdict about part of the run",
-      );
-    }
-
-    // --- TY28: the merge of 1 shard and of 3 is the one-process run ----------
-    {
-      const probes: string[] = [];
-      for (const n of [1, 3]) {
-        const given = shardsOf(n);
-        const refusals = mergeRefusals(given, SOURCE);
-        if (refusals.length > 0) {
-          probes.push(`n = ${n}: the merge refused its own shards: ${refusals.join('; ')}`);
-          continue;
-        }
-        const merged = miniature({ given });
-        if (merged.refusal !== null) probes.push(`n = ${n}: the replay refused: ${merged.refusal}`);
-        const mergedEnd = end(merged.tally);
-        oneEnd.forEach((line, k) => {
-          if (mergedEnd[k] !== line) probes.push(`n = ${n}: line ${k + 1} of the end reads ${JSON.stringify(mergedEnd[k] ?? null)} where the one-process run's reads ${JSON.stringify(line)}`);
-        });
-        if (mergedEnd.length !== oneEnd.length) probes.push(`n = ${n}: the end is ${mergedEnd.length} line(s) and the one-process run's ${oneEnd.length}`);
-        if (merged.called.join() !== 'omega') probes.push(`n = ${n}: the merge called [${merged.called.join(', ')}] where it calls only omega`);
-        if (omegaLine(merged.lines) !== omegaLine(one.lines)) probes.push(`n = ${n}: omega read ${omegaLine(merged.lines)} where one process reads ${omegaLine(one.lines)}`);
-      }
-      const held = probes.length === 0;
-      say(
-        'TY28_THE_MERGE_OF_ONE_SHARD_AND_OF_THREE_ENDS_LINE_FOR_LINE_AS_THE_ONE_PROCESS_RUN',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `the merges of n = 1 and n = 3 documents end on the ${oneEnd.length} line(s) the one-process run ends on — the floor, every block, ` +
-            "every count, the gutter, which suites were timed and printed, and the verdict — with the clock's figures the only " +
-            `difference, and omega, run by the merge after every shard's share of the run state, reads ${omegaLine(one.lines).trim()}`,
-        ),
-        'issue #1116: the merge is the verdict only if it is the one-process run read off n processes, so the floor and the summary ' +
-          'are that run\'s own code over the replayed numbers rather than a second summary kept in step with it',
-      );
-    }
-
-    // --- TY29: a merge missing a shard, or given one twice, is refused -------
-    {
-      const three = shardsOf(3);
-      const otherList = (): GivenDocument[] => {
-        const forged = shardsOf(3);
-        forged[1] = { ...forged[1], doc: { ...forged[1].doc, registered: forged[1].doc.registered.map((key) => (key === 'gamma' ? 'gamma2' : key)) } };
-        return forged;
-      };
-      const cases: Array<[string, GivenDocument[], string]> = [
-        ['shard 2 of 3 missing', [three[0], three[2]], 'shard 2/3 is missing'],
-        ['shard 1 given twice', [three[0], { ...three[0], file: 'copy.json' }, three[1], three[2]], 'shard 1/3 was given 2 times'],
-        ['a shard of another count', [three[0], three[1], shardsOf(4)[2]], 'different counts'],
-        ['another registration list', otherList(), 'first differ at registration index 2'],
-        ['another selftest.ts', [three[0], { ...three[1], doc: { ...three[1].doc, source: 'another-source' } }, three[2]], 'sha256'],
-      ];
-      const probes: string[] = [];
-      const read: string[] = [];
-      for (const [what, given, words] of cases) {
-        const refusals = mergeRefusals(given, SOURCE);
-        if (!refusals.some((r) => r.includes(words))) probes.push(`${what}: refused as [${refusals.join('; ') || 'nothing'}], not by "${words}"`);
-        else read.push(`${what} -> ${refusals.find((r) => r.includes(words))}`);
-      }
-      if (mergeRefusals(three, SOURCE).length > 0) probes.push(`the three shards themselves were refused: ${mergeRefusals(three, SOURCE).join('; ')}`);
-      const held = probes.length === 0;
-      say(
-        'TY29_A_MERGE_MISSING_A_SHARD_GIVEN_ONE_TWICE_OR_MIXING_RUNS_IS_REFUSED_BY_NAME',
-        held,
-        probeDetail(held, probes, `${read.join('; ')}; the three shards of one run are accepted`),
-        "issue #1116: a merge is the verdict only over one run's shards each once — a missing shard is suites measured by nothing, a " +
-          'duplicate counts its suites twice, and shards of two runs or two trees are two verdicts added together',
-      );
-    }
-
-    // --- TY30: a merge of a red shard is red ---------------------------------
-    {
-      const given = shardsOf(3, 'beta');
-      const merged = miniature({ given });
-      const mergedEnd = end(merged.tally);
-      const red = given[1].doc;
-      const probes = [
-        ...(red.exit === 1 ? [] : [`the shard that ran beta wrote exit ${red.exit}, not 1`]),
-        ...(red.run.some((r) => r.failLines.some((line) => line.startsWith('  FAIL  PROBE_beta'))) ? [] : ["the shard's document does not carry beta's FAIL line"]),
-        ...(mergeRefusals(given, SOURCE).length === 0 ? [] : [`a red shard was refused rather than merged: ${mergeRefusals(given, SOURCE).join('; ')}`]),
-        ...(merged.tally.failures === 1 ? [] : [`the merge counts ${merged.tally.failures} failure(s), not 1`]),
-        ...(mergedEnd.includes('verdict: 1') ? [] : [`the merge ends on ${mergedEnd[mergedEnd.length - 1]}, not a red verdict`]),
-        ...(mergedEnd.some((line) => line.startsWith('floor: ')) ? [`the merge's floor faulted on a red shard: ${mergedEnd.filter((l) => l.startsWith('floor: ')).join('; ')}`] : []),
-      ];
-      // The exit a shard wrote is held to its own record: a document claiming green over a failure is named.
-      const forged = shardsOf(3, 'beta');
-      forged[1] = { ...forged[1], doc: { ...forged[1].doc, exit: 2 } };
-      const forgedFaults = replayFaults(new MergeReplay(forged));
-      if (!forgedFaults.some((f) => f.includes('shard 2/3 exited 2') && f.includes('says 1'))) probes.push(`a red shard whose document says exit 2 is not named: ${forgedFaults.join('; ') || 'nothing'}`);
-      const held = probes.length === 0;
-      say(
-        'TY30_A_MERGE_OF_A_RED_SHARD_IS_RED_AND_NAMES_ITS_FAIL_LINE',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `with PROBE_beta failing in shard 2/3 the shard wrote exit 1 and beta's FAIL line, the merge counts 1 failure and ends red with a ` +
-            `clean floor, and the same document forged to exit 2 is named: ${forgedFaults[0] ?? 'nothing'}`,
-        ),
-        'issue #1116: a red found in one shard is a red in the whole, and the merge is where CI reads it, so it has to reach the merge ' +
-          'by name rather than as a shard job somebody has to open',
-      );
-    }
-
-    // --- TY31: a merge with a suite unrun is refused, and the plant is read ---
-    {
-      const unrun = (): GivenDocument[] => {
-        const forged = shardsOf(3);
-        const owner = forged[1].doc;
-        // The plant: shard 2 writes beta as another shard's rather than running it — what a shard that skipped in silence writes.
-        forged[1] = { ...forged[1], doc: { ...owner, run: owner.run.filter((r) => r.block.key !== 'beta'), others: [...owner.others, 'beta'] } };
-        return forged;
-      };
-      const leftToMerge = (): GivenDocument[] =>
-        shardsOf(3).map((g) => ({
-          ...g,
-          doc: { ...g.doc, run: g.doc.run.filter((r) => r.block.key !== 'beta'), others: g.doc.others.filter((key) => key !== 'beta'), merge: [...g.doc.merge, 'beta'] },
-        }));
-      const plantRefusals = mergeRefusals(unrun(), SOURCE);
-      // Past the documents' check — the plant a merge with that clause taken out would let through — the replay itself refuses.
-      const replayed = miniature({ given: unrun() });
-      const mergedPlant = mergeRefusals(leftToMerge(), SOURCE);
-      const claimed = miniature({ given: leftToMerge() });
-      const probes = [
-        ...(plantRefusals.some((r) => r.includes('"beta" (registration index 1) was run by no shard')) ? [] : [`a shard that left beta unrun was refused as [${plantRefusals.join('; ') || 'nothing'}]`]),
-        ...(replayed.refusal?.includes('"beta"') === true ? [] : [`replayed past that check, beta's absence was not refused: ${replayed.refusal ?? 'the replay ran to its end'}`]),
-        ...(mergedPlant.length === 0 ? [] : [`documents agreeing that the merge runs beta were refused before the replay: ${mergedPlant.join('; ')}`]),
-        ...(claimed.refusal?.includes('"beta" was left to the merge by the shards') === true ? [] : [`documents leaving beta to a merge that registers it as a shard's were not refused: ${claimed.refusal ?? 'the replay ran to its end'}`]),
-      ];
-      const held = probes.length === 0;
-      say(
-        'TY31_A_MERGE_WITH_A_SUITE_NO_SHARD_RAN_IS_REFUSED_BY_NAME_AND_THE_PLANT_IS_READ_PAST_THE_DOCUMENT_CHECK',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `a shard that writes beta as another shard's is refused — ${plantRefusals[0] ?? 'nothing'} — and replayed past that check the ` +
-            `replay refuses it too — ${replayed.refusal ?? 'nothing'} — while documents that all leave beta to the merge pass the document ` +
-            `check and are refused by the merge that registers beta as a shard's — ${claimed.refusal ?? 'nothing'}`,
-        ),
-        "issue #1116: nothing in the one-process floor counts the registration list, because one process has a block for every suite " +
-          'by construction; a merge does not, so a suite no shard ran would leave the summary short with every figure still derived',
-      );
-    }
-
-    // --- TY41: the merge writes each suite's children's figure off the documents it read, and a red merge writes nothing (#1144, #1166) --
-    //
-    // `--memory-base-children` writes what `mergedChildrenBase` hands back, after
-    // `main`'s every exit. The miniature's shards carry forged children's peaks
-    // in their records — the field a live shard's `rss` carries — and the run's
-    // figures have to be each suite's largest over the documents; the written
-    // ones every tracked figure kept and the other suites' added (issue #1166;
-    // `TY43` holds the writer's every case), at the `--jobs` they state, with
-    // the entry's parent half and every other platform as the base held them.
-    // The plant is a red shard: the same documents with `beta` failing, and the
-    // same forged to claim exit 2 over the failure (`TY30`'s forgery).
-    {
-      const PLATFORM = 'zeta';
-      const PEAKS: Record<string, SuiteChildren> = {
-        alpha: { highWater: 300, unit: 'unit a' },
-        beta: { highWater: 700, unit: 'unit b' },
-        gamma: { highWater: 500, unit: 'unit c' },
-        delta: { highWater: 650, unit: 'unit d' },
-      };
-      const forge = (given: GivenDocument[], peaks: Record<string, SuiteChildren>, jobsOf: (i: number) => number = () => 2, platform = PLATFORM): GivenDocument[] =>
-        given.map((g) => ({
-          ...g,
-          doc: {
-            ...g.doc,
-            platform,
-            jobs: jobsOf(g.doc.shard.i),
-            run: g.doc.run.map((r) => (peaks[r.block.key] === undefined ? r : { ...r, rss: { ...r.rss, children: peaks[r.block.key] } })),
-          },
-        }));
-      // Issue #1490: the row is this Bun's line's, as the shards' documents state it; `other` is another platform's.
-      const entry: MemoryBaseEntry = { highWater: 2000, suites: 6, bun: Bun.version, children: { jobs: 2, suites: { beta: 100 } } };
-      const other: MemoryBaseEntry = { highWater: 9, suites: 1, bun: '1.0.0' };
-      const rowOf = (platform: string, e: MemoryBaseEntry): MemoryBaseRow => ({ platform, bunLine: bunLineOf(e.bun) ?? e.bun, entry: e });
-      const base: MemoryBase = { spec: MEMORY_BASE_SPEC, rows: [rowOf(PLATFORM, entry), rowOf('eta', other)] };
-      const otherLine: MemoryBaseEntry = { ...entry, bun: '0.9.0' };
-      const write = (given: GivenDocument[], over: MemoryBase | null = base, platform = PLATFORM): ChildrenBaseWrite | string => {
-        const merged = miniature({ given });
-        if (merged.tally.replay === null) return 'the miniature replayed nothing';
-        return mergedChildrenBase(merged.tally, merged.tally.replay, over, platform, 2);
-      };
-      const probes: string[] = [];
-      // The positive control: the write is each suite's max over the documents, read off them here independently.
-      const given = forge(shardsOf(3), PEAKS);
-      const docFigures: Record<string, number> = {};
-      for (const g of given) {
-        for (const r of g.doc.run) {
-          if (r.rss.children !== undefined) docFigures[r.block.key] = Math.max(docFigures[r.block.key] ?? 0, r.rss.children.highWater);
-        }
-      }
-      const docMax = Math.max(...Object.values(docFigures));
-      const tracked = entry.children?.suites ?? {};
-      const green = write(given);
-      let greenWords = 'nothing';
-      if (typeof green === 'string') probes.push(`a green merge of three shards was refused: ${green}`);
-      else {
-        const parsed = parseMemoryBase(green.text);
-        const got = memoryRowOf(parsed, PLATFORM, Bun.version);
-        // Issue #1166: the run's figures are each suite's largest over the documents; the written ones every tracked figure kept and the rest added.
-        const want = JSON.stringify({ jobs: 2, suites: sortedFigures({ ...docFigures, ...tracked }) });
-        if (JSON.stringify(sortedFigures(green.run)) !== JSON.stringify(sortedFigures(docFigures))) {
-          probes.push(`the merge read this run's children's figures as ${JSON.stringify(green.run)} where each suite's largest over the documents is ${JSON.stringify(docFigures)}`);
-        }
-        if (JSON.stringify(got?.children ?? null) !== want) {
-          probes.push(`the merge wrote children ${JSON.stringify(got?.children ?? null)} where the tracked ${JSON.stringify(tracked)} kept over the documents' ${JSON.stringify(docFigures)} is ${want}`);
-        }
-        if (got?.highWater !== entry.highWater || got.suites !== entry.suites || got.bun !== entry.bun) {
-          probes.push(`the merge moved the parent's half: ${JSON.stringify(got)} where the base held ${JSON.stringify(entry)}`);
-        }
-        const eta = memoryRowOf(parsed, 'eta', other.bun);
-        if (JSON.stringify(eta) !== JSON.stringify(other) || parsed.rows.length !== 2) probes.push(`the merge moved another platform's row: ${JSON.stringify(parsed.rows)}`);
-        if (!green.from.includes('"unit b"') || !green.from.includes('shard 2/3')) probes.push(`the write names its child as ${green.from}, not "unit b" in shard 2/3`);
-        greenWords = `children ${childrenFiguresText(got?.children?.suites ?? {})} at --jobs ${got?.children?.jobs} (${green.said}), the run's largest child ${green.from}, the parent's ${got?.highWater} MB kept`;
-      }
-      // A shard that measured no child may have run at another --jobs: only the processes whose children entered the figure must agree.
-      const quiet = write(forge(shardsOf(3), { alpha: PEAKS.alpha, beta: PEAKS.beta }, (i) => (i === 3 ? 4 : 2)));
-      if (typeof quiet === 'string') probes.push(`a shard that measured no child, at another --jobs, refused the write: ${quiet}`);
-      // The plant and every refusal: each must write nothing, by name.
-      const forgedExit = forge(shardsOf(3, 'beta'), PEAKS);
-      forgedExit[1] = { ...forgedExit[1], doc: { ...forgedExit[1].doc, exit: 2 } };
-      const refusals: Array<[string, ChildrenBaseWrite | string, string]> = [
-        ['a red shard (beta failing in shard 2/3)', write(forge(shardsOf(3, 'beta'), PEAKS)), 'the merged run is red — 1 failure(s)'],
-        ['the red shard forged to exit 2', write(forgedExit), 'shard 2/3 exited 2'],
-        ['shards at two --jobs', write(forge(shardsOf(3), PEAKS, (i) => (i === 3 ? 4 : 2))), 'shard 3/3 at 4'],
-        ['a platform with no row', write(given, { spec: MEMORY_BASE_SPEC, rows: [rowOf('eta', other)] }), `holds no ${memoryRuntimeName(PLATFORM, Bun.version)} row`],
-        ['a row of another Bun line only (issue #1490)', write(given, { spec: MEMORY_BASE_SPEC, rows: [rowOf(PLATFORM, otherLine), rowOf('eta', other)] }), `holds no ${memoryRuntimeName(PLATFORM, Bun.version)} row`],
-        ['shards of another platform', write(given, base, 'eta'), `shard 1/3 ran on ${memoryRuntimeName(PLATFORM, Bun.version)}`],
-        [
-          'shards of another Bun line (issue #1490)',
-          write(given.map((g, i) => (i === 0 ? { ...g, doc: { ...g.doc, bun: '0.9.0' } } : g))),
-          `shard 1/3 ran on ${memoryRuntimeName(PLATFORM, '0.9.0')}`,
-        ],
-        ['no child measured', write(forge(shardsOf(3), {})), "measured a child's peak"],
-      ];
-      const read: string[] = [];
-      for (const [what, got, words] of refusals) {
-        if (typeof got !== 'string') probes.push(`${what}: the merge wrote children ${JSON.stringify(got.entry.children)} rather than nothing`);
-        else if (!got.includes(words) || !got.includes('so nothing is written')) probes.push(`${what}: refused as ${JSON.stringify(got)}, not by "${words}"`);
-        else read.push(`${what} -> ${got}`);
-      }
-      // The doors, before any suite: the flag without --merge, given twice, and --memory-base under --merge pointing at it.
-      const NO_SUITE = 'ty41-no-such-suite';
-      const doors: string[] = [];
-      for (const [how, args, words] of [
-        ['no --merge', ['--only', NO_SUITE, '--memory-base-children', 'x.json'], 'selftest: --memory-base-children writes the children\'s half of the memory base off a merged run\'s shard documents; it needs --merge'],
-        ['given twice', ['--merge', 'ty41-absent.json', '--memory-base-children', 'a.json', '--memory-base-children', 'b.json'], 'selftest: --memory-base-children was given twice'],
-        ['--memory-base under --merge', ['--merge', 'ty41-absent.json', '--memory-base'], "selftest: --merge reads the shards' documents and cannot be given with --memory-base — a merge writes only the children's half of the memory base, with --memory-base-children"],
-      ] as const) {
-        const run = spawnSync(process.execPath, ['selftest.ts', ...args], { cwd: import.meta.dir, encoding: 'utf8', env: { ...process.env, RIGC_JOBS: '', RIGC_SHARD: '', RIGC_TALLY_OUT: '' } });
-        const said = run.stderr.trim().split('\n')[0] ?? '';
-        if (run.status !== 2 || !said.startsWith(words) || run.stdout.includes('──')) {
-          probes.push(`${how}: exit ${String(run.status)} saying ${JSON.stringify(said.slice(0, 200))}${run.stdout.includes('──') ? ', after walking the registry' : ''}`);
-        } else doors.push(`${how} -> exit 2`);
-      }
-      const held = probes.length === 0;
-      say(
-        'TY41_THE_MERGE_WRITES_EACH_SUITES_CHILDREN_FIGURE_AS_ITS_MAX_OVER_THE_DOCUMENTS_KEEPING_EVERY_TRACKED_ONE_AND_A_RED_MERGE_WRITES_NOTHING',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `over three shards carrying forged children's peaks the merge wrote ${greenWords}, the documents' figures being ${childrenFiguresText(docFigures)} (largest ${docMax} MB) and the tracked ${childrenFiguresText(tracked)}; ` +
-            `a shard with no child at another --jobs does not refuse it; and each of these writes nothing: ${read.join('; ')}; at the door: ${doors.join(', ')}`,
-        ),
-        "issue #1144: CI runs the full selftest only as shards and a merge, and the merge refused --memory-base, so Linux's children's figure " +
-          "had no writer and TY40 read SKIP on every CI run; a child's peak is its own process's, so the max over the shards is the run's",
-      );
-    }
-
-    // --- TY43: a writer keeps every tracked children's figure, and moving one is a spelling of its own (#1151, #1166) --
-    //
-    // Both writers hand their figures to `writtenChildren`; the clauses below are
-    // one reading of it, run over the real function and over two plants — the
-    // ratchet of #1151 (it raises a tracked figure on a higher reading, which is
-    // how noise moved the linux figure three times in a day) and the writer
-    // before #1151 (it writes the run's figures, lower or not) — so every clause
-    // has been seen to fire. The figures are forged: `core` 587 and `packer`
-    // 389 MB at --jobs 4 are the linux figures as tracked, 650/380 and 506/300
-    // readings above and below them, `run-tally` 23 MB a suite the base lacks.
-    // Then the merge's own write over the miniature's documents, and the doors.
-    {
-      type Writer = (tracked: ChildrenFigures | undefined, run: Readonly<Record<string, number>>, jobs: number, reset: boolean) => ChildrenWrite | string;
-      const TRACKED: ChildrenFigures = { jobs: 4, suites: { core: 587, packer: 389 } };
-      const HIGHER = { core: 650, packer: 380 };
-      const LOWER = { core: 506, packer: 300 };
-      const clauses = (writer: Writer): string[] => {
-        const out: string[] = [];
-        const expect = (what: string, got: ChildrenWrite | string, children: ChildrenFigures | undefined, words: string): void => {
-          if (typeof got === 'string') out.push(`${what}: refused as ${JSON.stringify(got)} rather than written`);
-          else if (JSON.stringify(got.children) !== JSON.stringify(children) || !got.said.startsWith(words)) {
-            out.push(`${what}: wrote ${JSON.stringify(got.children ?? null)} saying ${JSON.stringify(got.said)}, where ${JSON.stringify(children ?? null)} saying "${words}…" is the rule`);
-          }
-        };
-        expect('a higher reading without --reset-children-base', writer(TRACKED, HIGHER, 4, false), TRACKED, 'kept core 587 MB (this run 650 MB), packer 389 MB (this run 380 MB) at --jobs 4');
-        expect('a lower reading without --reset-children-base', writer(TRACKED, LOWER, 4, false), TRACKED, 'kept core 587 MB (this run 506 MB), packer 389 MB (this run 300 MB) at --jobs 4');
-        expect('a suite the base holds no figure for', writer(TRACKED, { ...HIGHER, 'run-tally': 23 }, 4, false), { jobs: 4, suites: { core: 587, packer: 389, 'run-tally': 23 } }, 'kept core 587 MB (this run 650 MB), packer 389 MB (this run 380 MB) at --jobs 4; added run-tally 23 MB');
-        expect('a tracked suite this run did not measure', writer(TRACKED, { core: 600 }, 4, false), TRACKED, 'kept core 587 MB (this run 600 MB), packer 389 MB (this run none)');
-        expect('a lower reading with --reset-children-base', writer(TRACKED, LOWER, 4, true), { jobs: 4, suites: LOWER }, 'reset core 587 → 506 MB, packer 389 → 300 MB at --jobs 4 (--reset-children-base)');
-        expect('a higher reading with --reset-children-base', writer(TRACKED, { ...HIGHER, 'run-tally': 23 }, 4, true), { jobs: 4, suites: { ...HIGHER, 'run-tally': 23 } }, 'reset core 587 → 650 MB, packer 389 → 380 MB, run-tally none → 23 MB');
-        expect('no tracked figures', writer(undefined, LOWER, 4, false), { jobs: 4, suites: LOWER }, 'wrote core 506 MB, packer 300 MB at --jobs 4');
-        expect('no child measured (--jobs 1)', writer(TRACKED, {}, 1, false), TRACKED, 'kept core 587 MB, packer 389 MB at --jobs 4');
-        expect('no child measured with --reset-children-base', writer(TRACKED, {}, 1, true), undefined, 'dropped core 587 MB, packer 389 MB');
-        expect('another --jobs with --reset-children-base', writer(TRACKED, { core: 870 }, 2, true), { jobs: 2, suites: { core: 870 } }, 'replaced core 587 MB, packer 389 MB at --jobs 4 → core 870 MB at --jobs 2');
-        const elsewhere = writer(TRACKED, { core: 870 }, 2, false);
-        if (typeof elsewhere !== 'string' || !elsewhere.includes('read at --jobs 4') || !elsewhere.includes('give --reset-children-base')) {
-          out.push(`a figure read at another --jobs without --reset-children-base: ${typeof elsewhere === 'string' ? `refused as ${JSON.stringify(elsewhere)}` : `wrote ${JSON.stringify(elsewhere.children ?? null)}`}, not refused naming both --jobs and the spelling`);
-        }
-        return out;
-      };
-      const probes = clauses(writtenChildren).map((p) => `the writer: ${p}`);
-      // The plants: each must be read, by the clause it breaks.
-      const plants: Array<[string, Writer, string]> = [
-        [
-          "the ratchet of #1151, which raises a tracked figure on a higher reading",
-          (t, run, jobs) => {
-            const suites: Record<string, number> = { ...(t?.suites ?? {}) };
-            for (const [suite, figure] of Object.entries(run)) suites[suite] = Math.max(suites[suite] ?? 0, figure);
-            return { children: { jobs, suites: sortedFigures(suites) }, said: `raised to ${childrenFiguresText(suites)}` };
-          },
-          'a higher reading without --reset-children-base',
-        ],
-        [
-          "the writer before #1151, which writes the run's figures lower or not",
-          (_t, run, jobs) => ({ children: Object.keys(run).length === 0 ? undefined : { jobs, suites: sortedFigures(run) }, said: `wrote ${childrenFiguresText(run)}` }),
-          'a lower reading without --reset-children-base',
-        ],
-      ];
-      const plantsRead: string[] = [];
-      for (const [what, writer, clause] of plants) {
-        const caught = clauses(writer).find((p) => p.startsWith(`${clause}:`));
-        if (caught === undefined) probes.push(`the plant "${what}" was not read by the clause "${clause}"`);
-        else plantsRead.push(`${what} -> ${caught}`);
-      }
-      // The merge's own write: a tracked figure above the documents' reading and one below are both kept, and the spelling moves it.
-      const merged = miniature({
-        given: shardsOf(3).map((g) => ({
-          ...g,
-          doc: { ...g.doc, platform: 'zeta', jobs: 2, run: g.doc.run.map((r) => (r.block.key === 'beta' ? { ...r, rss: { ...r.rss, children: { highWater: 700, unit: 'unit b' } } } : r)) },
-        })),
-      });
-      const mergeWords: string[] = [];
-      if (merged.tally.replay === null) probes.push('the miniature replayed nothing');
-      else {
-        const replay = merged.tally.replay;
-        const baseAt = (figure: number): MemoryBase => ({
-          spec: MEMORY_BASE_SPEC,
-          rows: [{ platform: 'zeta', bunLine: bunLineOf(Bun.version) ?? Bun.version, entry: { highWater: 2000, suites: 6, bun: Bun.version, children: { jobs: 2, suites: { beta: figure } } } }],
-        });
-        for (const [what, tracked, reset, want, words] of [
-          ['tracked 900 MB over a run of 700 MB', 900, false, 900, 'kept beta 900 MB (this run 700 MB)'],
-          ['tracked 500 MB under a run of 700 MB', 500, false, 500, 'kept beta 500 MB (this run 700 MB)'],
-          ['tracked 900 MB with --reset-children-base', 900, true, 700, 'reset beta 900 → 700 MB'],
-          ['tracked 500 MB with --reset-children-base', 500, true, 700, 'reset beta 500 → 700 MB'],
-        ] as const) {
-          const got = mergedChildrenBase(merged.tally, replay, baseAt(tracked), 'zeta', 2, reset);
-          if (typeof got === 'string') probes.push(`the merge, ${what}: refused as ${JSON.stringify(got)}`);
-          else {
-            const written = memoryRowOf(parseMemoryBase(got.text), 'zeta', Bun.version)?.children;
-            if (written?.suites.beta !== want || got.run.beta !== 700 || !got.said.startsWith(words)) {
-              probes.push(`the merge, ${what}: wrote ${JSON.stringify(written ?? null)} over a run of ${JSON.stringify(got.run)} saying ${JSON.stringify(got.said)}, where beta ${want} MB saying "${words}…" is the rule`);
-            } else mergeWords.push(`${what} -> ${written.suites.beta} MB (${got.said})`);
-          }
-        }
-      }
-      // The doors, before any suite: the spelling without a writer, beside --merge alone, and given twice.
-      const NO_SUITE = 'ty43-no-such-suite';
-      const needs = "selftest: --reset-children-base lets a writer of the children's memory base move a tracked figure";
-      const doors: string[] = [];
-      for (const [how, args, words] of [
-        ['without a writer', ['--only', NO_SUITE, '--reset-children-base'], needs],
-        ['under --merge without --memory-base-children', ['--merge', 'ty43-absent.json', '--reset-children-base'], needs],
-        ['given twice', ['--merge', 'ty43-absent.json', '--memory-base-children', 'a.json', '--reset-children-base', '--reset-children-base'], 'selftest: --reset-children-base was given twice'],
-      ] as const) {
-        const run = spawnSync(process.execPath, ['selftest.ts', ...args], { cwd: import.meta.dir, encoding: 'utf8', env: { ...process.env, RIGC_JOBS: '', RIGC_SHARD: '', RIGC_TALLY_OUT: '' } });
-        const said = run.stderr.trim().split('\n')[0] ?? '';
-        if (run.status !== 2 || !said.startsWith(words) || run.stdout.includes('──')) {
-          probes.push(`${how}: exit ${String(run.status)} saying ${JSON.stringify(said.slice(0, 200))}${run.stdout.includes('──') ? ', after walking the registry' : ''}`);
-        } else doors.push(`${how} -> exit 2`);
-      }
-      const held = probes.length === 0;
-      say(
-        'TY43_A_WRITER_OF_THE_CHILDRENS_BASE_KEEPS_EVERY_TRACKED_FIGURE_AND_MOVES_ONE_ONLY_WITH_RESET_CHILDREN_BASE',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `over a tracked core 587 MB, packer 389 MB at --jobs 4 the writer kept both against higher and lower readings and a tracked suite left unmeasured, ` +
-            'added a suite the base lacked, moved them up and down only with --reset-children-base, refused a figure read at --jobs 2 without the spelling ' +
-            `and replaced the tracked figures with it given the spelling; the plants were read — ${plantsRead.join('; ')}; ` +
-            `the merge: ${mergeWords.join('; ')}; at the door: ${doors.join(', ')}`,
-        ),
-        "issue #1151: one run's largest child is not the figure — CI read 506 to 720 MB on the same code — and a writer that took the run's figure as measured " +
-          "let one low run tighten TY40's bound into a red main from noise; issue #1166: the ratchet that replaced it moved the linux figure on noise three times in a day, " +
-          'each a hand commit, and walked the bound to the top of the noise',
-      );
-    }
-
-    // --- TY32–TY35: concurrent units and the time-balanced deal (#1128) ------
-
-    // --- TY32: --jobs is a whole number from 1; anything else is refused by name --
-    {
-      const probes: string[] = [];
-      const refused = ['0', '-1', 'x', '1.5', '+2', ' 2', '2 ', ''];
-      for (const value of refused) {
-        const read = parseJobs(value);
-        if (typeof read !== 'string' || !read.startsWith(`--jobs ${JSON.stringify(value)} is not a whole number`)) probes.push(`--jobs ${JSON.stringify(value)} read as ${JSON.stringify(read)}`);
-      }
-      for (const [value, want] of [['1', 1], ['4', 4], ['16', 16]] as const) if (parseJobs(value) !== want) probes.push(`--jobs ${value} read as ${JSON.stringify(parseJobs(value))}`);
-      // The door itself: a process given a bad --jobs, or RIGC_JOBS, refuses before it runs a suite.
-      // 🔒 Each door also names a suite no registration has, under --only: a --jobs that is wrongly
-      // ACCEPTED then walks the registry as SKIPs and is refused for the unknown name, rather than
-      // starting a whole selftest inside this one — measured, the day this control was planted.
-      const NO_SUITE = 'ty32-no-such-suite';
-      const doors: string[] = [];
-      for (const [how, args, env] of [
-        ['--jobs 0', ['--jobs', '0'], {}],
-        ['--jobs -1', ['--jobs', '-1'], {}],
-        ['--jobs x', ['--jobs', 'x'], {}],
-        ['RIGC_JOBS=0', [], { RIGC_JOBS: '0' }],
-      ] as const) {
-        const run = spawnSync(process.execPath, ['selftest.ts', '--only', NO_SUITE, ...args], { cwd: import.meta.dir, encoding: 'utf8', env: { ...process.env, RIGC_JOBS: '', ...env } });
-        const said = run.stderr.trim().split('\n')[0] ?? '';
-        if (run.status !== 2 || !said.startsWith('selftest: --jobs "') || !said.includes('is not a whole number of concurrent units from 1') || run.stdout.includes('──')) {
-          probes.push(`${how}: exit ${String(run.status)} saying ${JSON.stringify(said.slice(0, 160))}${run.stdout.includes('──') ? ', after walking the registry' : ''}`);
-        } else doors.push(`${how} -> ${said}`);
-      }
-      const held = probes.length === 0;
-      say(
-        'TY32_JOBS_IS_A_WHOLE_NUMBER_FROM_1_AND_EVERY_OTHER_SPELLING_IS_REFUSED_BY_NAME_BEFORE_ANY_SUITE_RUNS',
-        held,
-        probeDetail(held, probes, `--jobs refuses ${refused.map((v) => JSON.stringify(v)).join(', ')} by name and reads "1", "4", "16"; at the door, exit 2 before any suite: ${doors.join('; ')}`),
-        'issue #1128: a --jobs read generously would decide how many units run at once by guessing, and 0 would either hang ' +
-          'the helper or quietly mean something else',
-      );
-    }
-
-    // --- TY33: units come back in their own order; a driver that interleaves their lines is read --
-    // Three units that each print two lines with a pause between them, the
-    // first pausing longest. Sequentially and three at a time, `inParallel`
-    // hands back what each printed, in the units' order, so the log a suite
-    // makes from them is one text. The plant is the hazard the helper exists to
-    // remove: a driver that streams every unit's stdout into one shared log as
-    // it arrives — what printing straight to the terminal does — so the lines
-    // of three running units interleave, and the log differs.
-    {
-      const probes: string[] = [];
-      const units: ParallelUnit[] = [0, 1, 2].map((k) => ({
-        argv: [process.execPath, '-e', `console.log("unit ${k} line 1"); await Bun.sleep(${(3 - k) * 250}); console.log("unit ${k} line 2"); console.error("unit ${k} stderr"); process.exit(${k});`],
-        cwd: import.meta.dir,
-      }));
-      const logOf = (results: readonly UnitResult[]): string => results.map((r, k) => `  unit ${k} exit ${String(r.status)}\n${r.stdout}${r.stderr}`).join('');
-      const one = logOf(inParallel(units, 1));
-      const three = logOf(inParallel(units, 3));
-      if (three !== one) probes.push(`three at a time the units' log reads ${JSON.stringify(three)} where one at a time it reads ${JSON.stringify(one)}`);
-      const interleaving = [
-        'const spec = JSON.parse(await Bun.file(process.argv[process.argv.length - 1]).text());',
-        'const shared = [];',
-        'let next = 0;',
-        'const lane = async () => {',
-        '  while (next < spec.units.length) {',
-        '    const unit = spec.units[next++];',
-        "    const child = Bun.spawn(unit.argv, { cwd: unit.cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });",
-        '    const decoder = new TextDecoder();',
-        '    for await (const chunk of child.stdout) shared.push(decoder.decode(chunk));',
-        '    await child.exited;',
-        '  }',
-        '};',
-        'await Promise.all(Array.from({ length: spec.jobs }, lane));',
-        "await Bun.write(spec.out, JSON.stringify(spec.units.map((_, k) => ({ status: 0, stdout: k === 0 ? shared.join('') : '', stderr: '', maxRss: null }))));",
-      ].join('\n');
-      const lines = (results: readonly UnitResult[]): string => results.map((r) => r.stdout).join('');
-      const planted = lines(inParallel(units, 3, interleaving));
-      const ordered = lines(inParallel(units, 1));
-      if (planted === ordered) probes.push(`the interleaving driver's log read ${JSON.stringify(planted)}, the units' own order — the plant interleaved nothing`);
-      const held = probes.length === 0;
-      say(
-        'TY33_UNITS_COME_BACK_IN_THEIR_OWN_ORDER_AT_ANY_JOBS_AND_A_DRIVER_THAT_INTERLEAVES_THEIR_LINES_IS_READ',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `three units, the first pausing longest between its two lines: one at a time and three at a time the log is the same ${one.split('\n').length - 1} line(s); ` +
-            `the planted driver streaming every unit into one log hands back the same ${planted.split('\n').filter(Boolean).length} line(s) in another order, and the difference is read`,
-        ),
-        'issue #1128: --jobs decides when a unit runs and never what a suite prints, which holds only because no unit prints to the ' +
-          'run and the suite prints after every unit has finished; a unit printing as it ran is exactly the interleaving planted here',
-      );
-    }
-
-    // --- TY34: the deal over a stated base is longest-first; without one, round-robin --
-    {
-      const probes: string[] = [];
-      // In registration order and NOT heaviest first, so a deal in the base's order is a different deal.
-      const base: ShardsBase = { spec: SHARDS_BASE_SPEC, suites: [{ suite: 'alpha', seconds: 4 }, { suite: 'beta', seconds: 9 }, { suite: 'gamma', seconds: 5 }, { suite: 'delta', seconds: 10 }] };
-      // Stated, not derived: delta 10 to shard 1; beta 9 to shard 2 (0 < 10); gamma 5 to shard 2 (9 < 10); alpha 4 to shard 1 (10 < 14).
-      // Dealt in the base's order instead it would be alpha 1, beta 2, gamma 1, delta 1 — loads 19 and 9.
-      const want: Array<[string, number]> = [['alpha', 1], ['beta', 2], ['gamma', 2], ['delta', 1]];
-      const plan = shardPlan(base, 2);
-      const got = want.map(([key]) => [key, plan.get(key) ?? 0]);
-      if (JSON.stringify(got) !== JSON.stringify(want) || plan.size !== want.length) probes.push(`the plan of 4/9/5/10 s over 2 shards is ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
-      const ties = shardPlan({ spec: SHARDS_BASE_SPEC, suites: [{ suite: 'x', seconds: 5 }, { suite: 'y', seconds: 5 }, { suite: 'z', seconds: 5 }] }, 2);
-      if (JSON.stringify([...ties]) !== JSON.stringify([['x', 1], ['y', 2], ['z', 1]])) probes.push(`three equal suites over 2 shards were dealt ${JSON.stringify([...ties])}, not in registration order to the lowest shard`);
-      // A suite the base does not name — epsilon, index 4 — is dealt round-robin: shard (4 mod 2) + 1 = 1.
-      if (shardOwner(plan, 4, 'epsilon', 2) !== 1 || shardOwner(new Map(), 1, 'beta', 2) !== 2) probes.push('a suite with no entry was not dealt round-robin by its registration index');
-      // Through real shards: each calls exactly its dealt suites, and the merge of the two ends as one process does.
-      const dealt = (i: number): string[] => KEYS.filter((key, index) => key !== 'omega' && shardOwner(plan, index, key, 2) === i);
-      for (const i of [1, 2]) {
-        const run = miniature({ shard: { i, n: 2 }, plan });
-        if (run.called.join() !== dealt(i).join()) probes.push(`shard ${i}/2 over the plan called [${run.called.join(', ')}], dealt [${dealt(i).join(', ')}]`);
-      }
-      const given = shardsOf(2, undefined, plan);
-      const refusals = mergeRefusals(given, SOURCE);
-      if (refusals.length > 0) probes.push(`the merge refused shards dealt by one plan: ${refusals.join('; ')}`);
-      else {
-        const merged = miniature({ given });
-        const mergedEnd = end(merged.tally);
-        if (merged.refusal !== null || mergedEnd.join('\n') !== oneEnd.join('\n')) probes.push(`the merge of the planned shards ends ${JSON.stringify(mergedEnd.find((l, k) => l !== oneEnd[k]) ?? merged.refusal)}, not as the one-process run`);
-      }
-      const without = shardsOf(2);
-      if (JSON.stringify(without[0].doc.owners) !== JSON.stringify(KEYS.map((key, index) => (key === 'omega' ? 0 : (index % 2) + 1)))) probes.push(`with no base the shards dealt ${JSON.stringify(without[0].doc.owners)}, not round-robin`);
-      const held = probes.length === 0;
-      say(
-        'TY34_THE_DEAL_OVER_A_STATED_BASE_IS_LONGEST_FIRST_AND_A_SUITE_WITH_NO_ENTRY_IS_DEALT_ROUND_ROBIN',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `alpha/beta/gamma/delta at 4/9/5/10 s over 2 shards dealt ${got.map(([k, v]) => `${k}→${v}`).join(', ')} (loads 14 and 14, where their own order would give 19 and 9); three equal suites x, y, z dealt 1, 2, 1; ` +
-            `epsilon, absent from the base, round-robin to shard 1; each planned shard called exactly its suites and their merge ends as the one-process run; with no base, owners ${JSON.stringify(without[0].doc.owners)}`,
-        ),
-        "issue #1128: CI's wall is the heaviest shard, and dealing by registration index put two heavy suites on one shard beside a " +
-          '45 s one; the deal is read off measured seconds and falls back to the old rule only where there is no measurement',
-      );
-    }
-
-    // --- TY35: shards dealt two ways, or a suite run by two shards, is refused by the merge --
-    {
-      const probes: string[] = [];
-      const one = new Map([['alpha', 1], ['beta', 1], ['gamma', 2], ['delta', 2], ['epsilon', 1]]);
-      const other = new Map([['alpha', 1], ['beta', 2], ['gamma', 2], ['delta', 2], ['epsilon', 1]]);
-      // The plant: shard 1 dealt by one base, shard 2 by another — both claim beta.
-      const mixed = [document(miniature({ shard: { i: 1, n: 2 }, plan: one }), { i: 1, n: 2 }), document(miniature({ shard: { i: 2, n: 2 }, plan: other }), { i: 2, n: 2 })];
-      const ranBeta = mixed.filter((g) => g.doc.run.some((r) => r.block.key === 'beta')).length;
-      const mixedRefusals = mergeRefusals(mixed, SOURCE);
-      if (ranBeta !== 2) probes.push(`the plant ran beta in ${ranBeta} shard(s), not 2, so it assigns nothing twice`);
-      if (!mixedRefusals.some((r) => r.includes('deals "beta" (registration index 1) to shard 1') && r.includes('to shard 2'))) probes.push(`shards dealt two ways were refused as [${mixedRefusals.join('; ') || 'nothing'}]`);
-      // The same twice-run suite under one deal, forged: shard 2's document also carries beta's record.
-      const fair = shardsOf(2, undefined, one);
-      const betaRecord = fair[0].doc.run.find((r) => r.block.key === 'beta');
-      const forged = [fair[0], { ...fair[1], doc: { ...fair[1].doc, run: [...fair[1].doc.run, ...(betaRecord === undefined ? [] : [betaRecord])].sort((x, y) => x.index - y.index), others: fair[1].doc.others.filter((k) => k !== 'beta') } }];
-      const forgedRefusals = mergeRefusals(forged, SOURCE);
-      if (!forgedRefusals.some((r) => r.includes('"beta" (registration index 1) was run by 2 shards'))) probes.push(`a suite run by two shards under one deal was refused as [${forgedRefusals.join('; ') || 'nothing'}]`);
-      if (mergeRefusals(fair, SOURCE).length > 0) probes.push(`the fair shards were refused: ${mergeRefusals(fair, SOURCE).join('; ')}`);
-      const held = probes.length === 0;
-      say(
-        'TY35_SHARDS_DEALT_TWO_WAYS_OR_A_SUITE_RUN_BY_TWO_SHARDS_IS_REFUSED_BY_THE_MERGE',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `two shards dealt from two bases both ran beta and the merge refuses them — ${mixedRefusals.find((r) => r.includes('deals "beta"')) ?? 'nothing'}; ` +
-            `under one deal, beta's record forged into the other shard too — ${forgedRefusals.find((r) => r.includes('was run by 2 shards')) ?? 'nothing'}; the fair pair is accepted`,
-        ),
-        'issue #1128: the deal now depends on a file, and two shards that read two versions of it would each run what it believes ' +
-          'is its own; the merge reads who owns a suite off the documents and refuses them when they disagree',
-      );
-    }
-
-    // --- TY46: the publish's tally reader accepts the merge's own document and refuses each plant by name (issue #1249) --
-    //
-    // `prepublishOnly` accepts a merged tally in place of the one-process
-    // selftest only when `tallyDecision` holds it to the tree being published.
-    // The genuine document is the WRITER's — `mergedTallyDocument` over a
-    // miniature merge of three shards — so the reader and the writer are held to
-    // one shape here rather than each to a description of it. Every plant is one
-    // edit of that document and has to come back refused under its own name.
-    // A bounded subprocess below also calls the async coverage checker and
-    // reader entry with generated source/API/Git contexts and a command trace.
-    {
-      const probes: string[] = [];
-      const read: string[] = [];
-      const merged = miniature({ given: shardsOf(3) });
-      const replay = merged.tally.replay;
-      if (merged.refusal !== null || replay === null) {
-        probes.push(`the miniature merge of 3 shards did not replay: ${merged.refusal ?? 'no replay'}`);
-      } else {
-        const written = mergedTallyDocument(merged.tally, replay, SOURCE, 0);
-        // The writer states this checkout's commit; where there is none (no git), a stated one stands in, and the detail says so.
-        const STATED = '0123456789abcdef0123456789abcdef01234567';
-        const head = written.commit ?? STATED;
-        if (written.commit === null) read.push(`no commit could be read here, so ${STATED.slice(0, 12)}… stands in for it on the document and its shards`);
-        const genuine: MergedTally = JSON.parse(JSON.stringify({ ...written, commit: head, shards: written.shards.map((shard) => ({ ...shard, commit: shard.commit ?? STATED })) })) as MergedTally;
-        const tree: TallyTree = { head, dirty: [], source: SOURCE };
-        const path = 'ty46/selftest_merged.json';
-        const accepted = tallyDecision(genuine, path, tree);
-        if (!accepted.accepted) probes.push(`the merge's own document was refused: ${accepted.reasons.join('; ')}`);
-        else if (accepted.line !== `accepted tally ${path} for ${head}: ${genuine.registered.length} suites, ${genuine.cases} case lines, 0 FAIL`) probes.push(`the accepted line reads ${JSON.stringify(accepted.line)}`);
-        else read.push(`the merge's own document of ${genuine.shards.length} shards is accepted: "${accepted.line}"`);
-        const copy = (): MergedTally => JSON.parse(JSON.stringify(genuine)) as MergedTally;
-        const lastShard = genuine.shards.length;
-        const firstShardSuite = genuine.suites.findIndex((suite) => suite.shard === 1);
-        const plants: Array<[string, string, () => { doc: unknown; tree?: TallyTree }]> = [
-          ['another commit', 'TALLY_COMMIT', () => ({ doc: genuine, tree: { ...tree, head: 'f'.repeat(40) } })],
-          ['no HEAD to hold it to', 'TALLY_COMMIT', () => ({ doc: genuine, tree: { ...tree, head: null } })],
-          ['a shard at another commit', 'TALLY_COMMIT', () => {
-            const doc = copy();
-            doc.shards[0].commit = 'e'.repeat(40);
-            return { doc };
-          }],
-          ['a tree changed against its commit', 'TALLY_DIRTY', () => ({ doc: genuine, tree: { ...tree, dirty: [' M src/compile.ts'] } })],
-          ['another selftest.ts', 'TALLY_SOURCE', () => ({ doc: genuine, tree: { ...tree, source: 'another-source' } })],
-          ['a red shard', 'TALLY_SHARD_RED', () => {
-            const doc = copy();
-            doc.shards[0].exit = 1;
-            return { doc };
-          }],
-          ['a shard missing', 'TALLY_SHARD_MISSING', () => {
-            const doc = copy();
-            doc.shards = doc.shards.filter((shard) => shard.i !== lastShard);
-            return { doc };
-          }],
-          ['the merge exit forged to 1', 'TALLY_MERGE_EXIT', () => {
-            const doc = copy();
-            doc.exit = 1;
-            return { doc };
-          }],
-          ['a FAIL under a shard exit forged to 2', 'TALLY_FORGED', () => {
-            const doc = copy();
-            if (firstShardSuite !== -1) doc.suites[firstShardSuite].fails = 1;
-            return { doc };
-          }],
-          ['a suite missing', 'TALLY_SUITE_MISSING', () => {
-            const doc = copy();
-            doc.suites = doc.suites.slice(1);
-            return { doc };
-          }],
-          ['another format word', 'TALLY_SPEC', () => ({ doc: { ...copy(), spec: 'selftest-shard/5' } })],
-        ];
-        for (const [what, code, plant] of plants) {
-          const made = plant();
-          const decision = tallyDecision(made.doc, path, made.tree ?? tree);
-          if (decision.accepted) probes.push(`"${what}" was accepted: ${decision.line}`);
-          else if (!decision.reasons.some((reason) => reason.startsWith(`${code}: `))) probes.push(`"${what}" was refused as [${decision.reasons.join('; ')}], not ${code}`);
-          else read.push(`${what} -> ${code}`);
-        }
-        // The merge's own refusal (issue #1249): two shards' documents at two commits are two runs.
-        const pair = shardsOf(2);
-        const split = [pair[0], { ...pair[1], doc: { ...pair[1].doc, commit: pair[1].doc.commit === 'd'.repeat(40) ? 'c'.repeat(40) : 'd'.repeat(40) } }];
-        const splitRefusals = mergeRefusals(split, SOURCE);
-        if (mergeRefusals(pair, SOURCE).length > 0) probes.push(`a fair pair of shards was refused: ${mergeRefusals(pair, SOURCE).join('; ')}`);
-        else if (!splitRefusals.some((r) => r.includes('were written at 2 commits'))) probes.push(`two shards at two commits were refused as [${splitRefusals.join('; ') || 'nothing'}]`);
-        else read.push('two shards at two commits are refused by the merge');
-        // The legacy tally variable is named here so a rename is read.
-        if (PREPUBLISH_TALLY_VARIABLE !== 'RIGC_PREPUBLISH_TALLY') probes.push(`the reader reads ${PREPUBLISH_TALLY_VARIABLE}, which no workflow sets`);
-
-        // Generated regression inputs, separate from the authentic-run measurements.
-        const coverageRoot = mkdtempSync(join(harnessTemp(), 'rigc-ty46-coverage-'));
-        try {
-          const workflowDir = join(coverageRoot, '.github', 'workflows');
-          const bin = join(coverageRoot, 'bin');
-          mkdirSync(workflowDir, { recursive: true });
-          mkdirSync(bin);
-          const generatedSource = '// generated TY46 validation input\n';
-          writeFileSync(join(coverageRoot, 'selftest.ts'), generatedSource);
-          const sibling = join(coverageRoot, 'selftest_sibling.ts');
-          writeFileSync(sibling, '// generated TY46 sibling input\n');
-          const sourceHash = selftestSourceDigest(coverageRoot);
-          const documents = Array.from({ length: genuine.n }, (_, index) => {
-            const spec = { i: index + 1, n: genuine.n };
-            return document(miniature({ shard: spec }), spec, `shard-${spec.i}.json`, sourceHash);
-          });
-          const siblingBefore = readFileSync(sibling);
-          try {
-            writeFileSync(sibling, '// changed TY46 sibling input\n');
-            const changedTree = treeOf(coverageRoot);
-            const changed = tallyDecision({ ...genuine, source: sourceHash, shards: genuine.shards.map((shard) => ({ ...shard, source: sourceHash })) }, path, {
-              ...tree, source: changedTree.source,
-            });
-            const mixedSource = mergeRefusals(documents, changedTree.source);
-            if (changedTree.source !== selftestSourceDigest(coverageRoot) || changedTree.source === sourceHash ||
-              changed.accepted || !changed.reasons.some((reason) => reason.startsWith('TALLY_SOURCE:')) ||
-              !mixedSource.some((reason) => reason.includes('shards of two trees')) ||
-              readFileSync(join(coverageRoot, 'selftest.ts'), 'utf8') !== generatedSource) {
-              probes.push('editing only a sibling failed to invalidate both the merge and publish source binding');
-            } else read.push('editing only a sibling invalidates both the merge and publish source binding');
-          } finally {
-            writeFileSync(sibling, siblingBefore);
-          }
-          const generatedMerge = miniature({ given: documents });
-          if (generatedMerge.refusal !== null || generatedMerge.tally.replay === null) {
-            throw new Error(`generated coverage merge failed: ${generatedMerge.refusal ?? 'no replay'}`);
-          }
-          const generated = mergedTallyDocument(generatedMerge.tally, generatedMerge.tally.replay, sourceHash, 0);
-          generated.commit = head;
-          for (const shard of generated.shards) shard.commit = head;
-          writeFileSync(join(coverageRoot, 'tally.json'), JSON.stringify(generated));
-          writeFileSync(join(workflowDir, 'ci.yml'), JSON.stringify({ jobs: { selftest: { uses: './.github/workflows/selftest-shards.yml' } } }));
-          writeFileSync(join(workflowDir, 'selftest-shards.yml'), JSON.stringify({ jobs: {
-            shard: { name: 'shard ${{ matrix.shard }}', strategy: { matrix: { shard: generated.shards.map(shard => shard.i) } } },
-            test: { steps: [{ run: 'bun run typecheck' }, { run: 'bun run lint' }, { name: 'Merge', run: 'bun selftest.ts --merge shards/*.json' }] },
-          } }));
-          const git = join(bin, 'git');
-          writeFileSync(git, `#!/bin/sh\ncase "$*" in\n'rev-parse HEAD') printf '%s\\n' '${head}';;\n'status --porcelain') :;;\n*) exit 91;;\nesac\n`);
-          chmodSync(git, 0o755);
-          const program = `
-            import { readFileSync } from 'node:fs';
-            import { join } from 'node:path';
-            import { coveredTallyDecision, runPrepublish } from ${JSON.stringify(join(import.meta.dir, 'scripts', 'prepublish_gate.ts'))};
-            const root = process.env.TY46_ROOT;
-            const path = join(root, 'tally.json');
-            const tally = JSON.parse(readFileSync(path, 'utf8'));
-            const context = { repository: 'sample/core', runId: 1, attempt: 1, workflow: '.github/workflows/ci.yml' };
-            const originalRun = { id: 1, run_attempt: 1, path: context.workflow, head_sha: tally.commit,
-              repository: { full_name: context.repository }, head_repository: { full_name: context.repository },
-              status: 'completed', conclusion: 'success' };
-            const names = tally.shards.map(shard => 'selftest / shard ' + shard.i).concat('selftest / test');
-            const originalJobs = { total_count: names.length, jobs: names.map(name => ({ name, run_id: 1,
-              run_attempt: 1, head_sha: tally.commit, status: 'completed', conclusion: 'success',
-              steps: name === 'selftest / test' ? ['Run bun run typecheck', 'Run bun run lint', 'Merge'].map(name =>
-                ({ name, status: 'completed', conclusion: 'success' })) : [] })) };
-            const apiFor = scenario => {
-              const run = structuredClone(originalRun), jobs = structuredClone(originalJobs);
-              if (scenario === 'attempt') run.run_attempt = 2;
-              if (scenario === 'job') { jobs.jobs.shift(); jobs.total_count = jobs.jobs.length; }
-              const steps = jobs.jobs.find(job => job.name === 'selftest / test').steps;
-              if (scenario === 'coverage-short') steps.splice(1, 1);
-              if (scenario === 'step') steps[0].conclusion = 'skipped';
-              let reads = 0;
-              return async route => {
-                if (route.includes('/attempts/')) return jobs;
-                reads++;
-                return scenario === 'requery' && reads > 1 ? { ...run, run_attempt: 2 } : run;
-              };
-            };
-            const rows = [];
-            console.log = () => {};
-            console.error = () => {};
-            for (const scenario of ['valid', 'attempt', 'job', 'coverage-short', 'step', 'requery', 'absent', 'unset', 'exit19']) {
-              const hasTally = !['absent', 'unset', 'exit19'].includes(scenario);
-              const decision = hasTally ? await coveredTallyDecision(root, tally, path, context, apiFor(scenario)) : null;
-              const commands = [];
-              const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: context.repository, GITHUB_EVENT_NAME: 'push',
-                GITHUB_WORKFLOW_REF: 'sample/core/.github/workflows/release.yml@refs/heads/main',
-                RIGC_PREPUBLISH_TALLY: hasTally ? path : scenario === 'absent' ? join(root, 'absent.json') : undefined };
-              const code = await runPrepublish(root, env, {
-                coverage: (root, doc, path) => coveredTallyDecision(root, doc, path, context, apiFor(scenario)),
-                run: (_root, script) => { commands.push(script); return scenario === 'exit19' && script === 'selftest' ? 19 : 0; },
-              });
-              rows.push({ scenario, decision, commands, code });
-            }
-            process.stdout.write(JSON.stringify(rows));
-          `;
-          const result = spawnSync(process.execPath, ['-e', program], { encoding: 'utf8', timeout: 10000,
-            env: { ...process.env, TY46_ROOT: coverageRoot, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, GITHUB_TOKEN: '', GH_TOKEN: '' } });
-          if (result.status !== 0) throw new Error(`coverage subprocess exit ${result.status}: ${result.stderr}`);
-          const rows = JSON.parse(result.stdout) as Array<{ scenario: string; decision: TallyDecision | null; commands: string[]; code: number }>;
-          const expected = ['valid', 'attempt', 'job', 'coverage-short', 'step', 'requery', 'absent', 'unset', 'exit19'];
-          if (rows.map(row => row.scenario).join() !== expected.join()) probes.push('coverage subprocess did not execute the declared scenarios');
-          for (const row of rows) {
-            const calls = row.scenario === 'valid' ? [] : ['typecheck', 'lint', 'selftest'];
-            const exit = row.scenario === 'exit19' ? 19 : 0;
-            if (row.commands.join() !== calls.join() || row.code !== exit) probes.push(`${row.scenario}: entry ran [${row.commands}] and exited ${row.code}`);
-            if (row.scenario === 'valid' && row.decision?.accepted !== true) probes.push('generated covering tally was not accepted');
-            if (['attempt', 'job', 'coverage-short', 'step', 'requery'].includes(row.scenario) &&
-              (row.decision?.accepted !== false || !row.decision.reasons.some(reason => reason.startsWith('TALLY_COVERAGE:')))) {
-              probes.push(`${row.scenario}: coverage refusal was not named TALLY_COVERAGE`);
-            }
-          }
-          read.push(`generated coverage checker and entry: ${rows.map(row => `${row.scenario} -> ${row.commands.length} commands, exit ${row.code}`).join('; ')}`);
-        } catch (error) {
-          probes.push(`generated whole-chain coverage regression: ${error instanceof Error ? error.message : String(error)}`);
-        } finally {
-          rmSync(coverageRoot, { recursive: true, force: true });
-        }
-      }
-      const held = probes.length === 0;
-      say(
-        'TY46_THE_PUBLISH_ACCEPTS_THE_MERGES_OWN_TALLY_AT_ITS_COMMIT_AND_REFUSES_EVERY_OTHER_BY_NAME',
-        held,
-        probeDetail(held, probes, read.join('; ')),
-        'issue #1249: the publish runs the whole selftest in one process unless a merged tally proves the same gate already ran over ' +
-          'exactly this commit; a reader that accepted a red, partial or foreign tally would be a switch that skips the gate',
-      );
-    }
-
-    // --- TY37: the build-root helper refuses a prefix that could leave the art's directory, by name (issue #1127) --
-    {
-      const probes: string[] = [];
-      const art = mkdtempSync(join(harnessTemp(), 'rigc-ty37-art-'));
-      const refusalOf = (prefix: string): string | null => {
-        try {
-          buildRootIn(art, prefix);
-          return null;
-        } catch (err) {
-          return (err as Error).message;
-        }
-      };
-      const refused: string[] = [];
-      for (const prefix of ['../rigc-ty37-escape-', 'nested/rigc-ty37-', '..\\rigc-ty37-escape-', '']) {
-        const said = refusalOf(prefix);
-        if (said === null) probes.push(`the prefix ${JSON.stringify(prefix)} was accepted`);
-        else if (!said.includes(`the prefix ${JSON.stringify(prefix)} is not a plain directory name`) || !said.includes(art)) probes.push(`the prefix ${JSON.stringify(prefix)} was refused without naming itself and the art directory: ${JSON.stringify(said)}`);
-        else refused.push(JSON.stringify(prefix));
-      }
-      const strays = [...readdirSync(art), ...readdirSync(dirname(art)).filter((name) => name.startsWith('rigc-ty37-escape-'))];
-      if (strays.length > 0) probes.push(`a refused prefix still made [${strays.join(', ')}]`);
-      // The tolerance: a plain name is a fresh directory one level inside the art's.
-      const made = buildRootIn(art, 'rigc-ty37-');
-      const from = relative(art, made);
-      if (dirname(made) !== art || !from.startsWith('rigc-ty37-')) probes.push(`the plain prefix made ${made}, not a directory directly inside ${art}`);
-      const held = probes.length === 0;
-      say(
-        'TY37_THE_BUILD_ROOT_HELPER_REFUSES_A_PREFIX_THAT_COULD_LEAVE_THE_ART_DIRECTORY_BY_NAME',
-        held,
-        probeDetail(
-          held,
-          probes,
-          `buildRootIn refuses ${refused.join(', ')} before making anything, each naming the prefix and the art directory; a plain prefix makes ${JSON.stringify(from.replace(/[A-Za-z0-9]{6}$/, 'XXXXXX'))} directly inside it`,
-        ),
-        "issue #1127: every fixture build now lands inside its art's directory so its page names spell no temp directory, and that holds only while the helper cannot be handed a path that leaves it — a prefix is a name, and anything else is refused where it is given",
-      );
-    }
-  }
-
-  // --- TY39: a run leaves tmpdir() as it found it; a process that leaks one directory is read (issue #1137) --
-  // Each child below is a whole selftest process given a fresh, empty TMPDIR of
-  // its own (inside this run's root), so what it leaves there is its alone and
-  // no other process on the machine can add to the count. Read on the exit
-  // paths a run has that a child can reach without editing a site: a name
-  // `--only` does not register (exit 2 after every suite was skipped), a
-  // partial run that ran real sites (exit 2), and a `--merge` the run refuses
-  // (exit 2) — each after its fixtures exist, so after its root was made.
-  // `--keep-temp` must leave exactly its root and name it; a refused spelling
-  // must stop before a suite runs. The plant is a process that makes one
-  // directory under `tmpdir()` and does not remove it, read by the same count.
-  {
-    const probes: string[] = [];
-    const read: string[] = [];
-    const NO_SUITE = 'ty39-no-such-suite';
-    const childEnv = (temp: string, extra: Record<string, string> = {}): Record<string, string> => {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) if (value !== undefined && key !== 'RIGC_KEEP_TEMP') env[key] = value;
-      return { ...env, TMPDIR: temp, RIGC_JOBS: '', ...extra };
-    };
-    const fresh = (): string => mkdtempSync(join(harnessTemp(), 'rigc-ty39-'));
-    // The spellings, held without a process.
-    for (const [argv, env] of [
-      [['--keep-temp=1'], undefined],
-      [['--keep-temps'], undefined],
-      [['--keeptemp'], undefined],
-      [['--keep-temp', '--keep-temp'], undefined],
-      [[], 'yes'],
-      [[], '0'],
-      [[], 'true'],
-    ] as const) {
-      const said = parseKeepTemp(argv, env);
-      if (typeof said !== 'string') probes.push(`${JSON.stringify(argv)} with RIGC_KEEP_TEMP=${JSON.stringify(env ?? null)} was read as ${JSON.stringify(said)}, not refused`);
-    }
-    for (const [argv, env, want] of [
-      [[], undefined, false],
-      [[], '', false],
-      [['--keep-temp'], undefined, true],
-      [[], '1', true],
-    ] as const) {
-      const said = parseKeepTemp(argv, env);
-      if (said !== want) probes.push(`${JSON.stringify(argv)} with RIGC_KEEP_TEMP=${JSON.stringify(env ?? null)} was read as ${JSON.stringify(said)}, not ${String(want)}`);
-    }
-    // The runs: each must leave its TMPDIR empty.
-    const merged = join(fresh(), 'forged-shard.json');
-    writeFileSync(merged, '{}\n');
-    for (const [how, args] of [
-      [`--only ${NO_SUITE}`, ['--only', NO_SUITE]],
-      ['--only draw-order --jobs 1', ['--only', 'draw-order', '--jobs', '1']],
-      ['--merge <a forged document>', ['--merge', merged]],
-    ] as const) {
-      const temp = fresh();
-      const run = spawnSync(process.execPath, ['selftest.ts', ...args], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp), maxBuffer: 64 * 1024 * 1024 });
-      const grew = tempGrowth(new Map(), tempCensus(temp));
-      if (run.status !== 2) probes.push(`${how}: exit ${String(run.status)}, not the 2 this path ends with: ${JSON.stringify(run.stderr.trim().slice(0, 200))}`);
-      if (grew.length > 0) probes.push(`${how} left ${grew.join(', ')} in its tmpdir()`);
-      else read.push(`${how} (exit ${String(run.status)}) left 0`);
-    }
-    // --keep-temp: exactly the root, named on stderr.
-    {
-      const temp = fresh();
-      const run = spawnSync(process.execPath, ['selftest.ts', '--only', NO_SUITE, '--keep-temp'], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp) });
-      const left = readdirSync(temp).filter((name) => name.startsWith('rigc-'));
-      const named = run.stderr.split('\n').find((line) => line.startsWith("selftest: --keep-temp kept this process's temp root: ")) ?? null;
-      if (left.length !== 1 || !/^rigc-selftest-[A-Za-z0-9]{6}$/.test(left[0]) || named === null || !named.endsWith(join(temp, left[0]))) {
-        probes.push(`--keep-temp left [${left.join(', ')}] and said ${JSON.stringify(named)}, not exactly its rigc-selftest-XXXXXX root, named`);
-      } else read.push('--keep-temp left its root alone and named it');
-    }
-    // The door: a refused spelling stops before any suite and makes nothing.
-    {
-      const temp = fresh();
-      const run = spawnSync(process.execPath, ['selftest.ts', '--only', NO_SUITE], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp, { RIGC_KEEP_TEMP: 'yes' }) });
-      const said = run.stderr.trim().split('\n')[0] ?? '';
-      const left = readdirSync(temp);
-      if (run.status !== 2 || !said.startsWith('selftest: RIGC_KEEP_TEMP="yes" is not 1') || run.stdout.includes('──') || left.length > 0) {
-        probes.push(`RIGC_KEEP_TEMP=yes: exit ${String(run.status)} saying ${JSON.stringify(said.slice(0, 160))}${run.stdout.includes('──') ? ', after walking the registry' : ''}, leaving [${left.join(', ')}]`);
-      } else read.push(`RIGC_KEEP_TEMP=yes -> ${said}`);
-    }
-    // The plant: a process that leaks one directory under tmpdir(), read by the same count.
-    {
-      const temp = fresh();
-      const before = tempCensus(temp);
-      spawnSync(process.execPath, ['-e', "const { mkdtempSync } = require('node:fs'); const { join } = require('node:path'); const { tmpdir } = require('node:os'); mkdtempSync(join(tmpdir(), 'rigc-ty39-plant-'));"], { encoding: 'utf8', env: childEnv(temp) });
-      const grew = tempGrowth(before, tempCensus(temp));
-      if (grew.length !== 1 || grew[0] !== 'rigc-ty39-plant- +1') probes.push(`the plant that leaks one rigc-ty39-plant- directory was counted as [${grew.join(', ')}]`);
-      else read.push(`the plant read as ${grew[0]}`);
-    }
-    const held = probes.length === 0;
-    say(
-      'TY39_A_RUN_LEAVES_TMPDIR_AS_IT_FOUND_IT_ON_EVERY_EXIT_PATH_AND_A_LEAKED_DIRECTORY_IS_NAMED_BY_PREFIX',
-      held,
-      probeDetail(held, probes, `each child in an empty tmpdir() of its own: ${read.join('; ')}; --keep-temp refuses every other spelling by name`),
-      'issue #1137: every temp directory the harness made used to stay behind — 500,703 entries on one machine, and Bun pays ' +
-        "for each at every start under that directory — so the run's directories now live in one root the exit removes, and " +
-        'what a run leaves is counted rather than promised',
-    );
-  }
-
-  // --- TY44: a run removes the stale roots killed runs left, and nothing else (issue #1156) --
-  // Each reading plants the same five entries in a fresh directory of its own
-  // (inside this run's root, so nothing else on the machine can be swept or
-  // add one): a root untouched for longer than the age, a root touched just
-  // inside it, a directory of another prefix as old as the stale root, a
-  // symlink of a root's name as old, pointing at an old directory, and a file
-  // of a root's name as old. The ages are forged with `utimesSync` /
-  // `lutimesSync` rather than injected, so the control adds no input to the
-  // product and reads the age the run itself uses. A sweep is right when the
-  // stale root is the only entry gone. The real sweep is read through whole
-  // child processes: a run (the parent of its own run, so it sweeps) and a
-  // `--unit` child (a share of its parent's run, so it must not). The plants
-  // are this file's own sweep called with the age ignored and with the name
-  // widened to every `rigc-` entry, read by the same judge. `--keep-temp` is
-  // read beside it: the run that keeps its root still sweeps, a later run
-  // leaves the kept root while it is younger than the age, and removes it after.
-  {
-    const probes: string[] = [];
-    const read: string[] = [];
-    const ageMs = STALE_ROOT_AGE_HOURS * 3600 * 1000;
-    const HOUR = 3600 * 1000;
-    const childEnv = (temp: string): Record<string, string> => {
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) if (value !== undefined && key !== 'RIGC_KEEP_TEMP') env[key] = value;
-      return { ...env, TMPDIR: temp, RIGC_JOBS: '' };
-    };
-    const STALE = 'rigc-selftest-ty44st';
-    const FRESH = 'rigc-selftest-ty44fr';
-    const OTHER = 'rigc-ty44other-ty44ot';
-    const LINK = 'rigc-selftest-ty44ln';
-    const FILE = 'rigc-selftest-ty44fl';
-    const TARGET = 'ty44-link-target';
-    const plant = (): string => {
-      const temp = mkdtempSync(join(harnessTemp(), 'rigc-ty44-'));
-      const stamp = (path: string, ago: number): void => {
-        const at = new Date(Date.now() - ago);
-        utimesSync(path, at, at);
-      };
-      for (const dir of [STALE, FRESH, OTHER, TARGET]) {
-        mkdirSync(join(temp, dir));
-        writeFileSync(join(temp, dir, 'inside.txt'), 'planted by TY44\n');
-      }
-      writeFileSync(join(temp, FILE), 'planted by TY44\n');
-      symlinkSync(join(temp, TARGET), join(temp, LINK));
-      for (const old of [STALE, OTHER, TARGET, FILE]) stamp(join(temp, old), ageMs + HOUR);
-      const linkAt = new Date(Date.now() - ageMs - HOUR);
-      lutimesSync(join(temp, LINK), linkAt, linkAt);
-      stamp(join(temp, FRESH), ageMs - HOUR);
-      return temp;
-    };
-    // What is wrong with the directory after a sweep, as one phrase per fault; empty when only the stale root is gone.
-    const judge = (temp: string, allowed: readonly string[] = []): string[] => {
-      const faults: string[] = [];
-      if (existsSync(join(temp, STALE))) faults.push(`the root untouched for ${STALE_ROOT_AGE_HOURS + 1} h is still there`);
-      if (!existsSync(join(temp, FRESH, 'inside.txt'))) faults.push(`the root touched ${STALE_ROOT_AGE_HOURS - 1} h ago was removed`);
-      if (!existsSync(join(temp, OTHER, 'inside.txt'))) faults.push(`${OTHER}, another prefix, was removed`);
-      let link = false;
-      try {
-        link = lstatSync(join(temp, LINK)).isSymbolicLink();
-      } catch {
-        link = false;
-      }
-      if (!link) faults.push(`the symlink ${LINK} was removed`);
-      if (!existsSync(join(temp, TARGET, 'inside.txt'))) faults.push(`the directory the symlink points at lost its file`);
-      if (!existsSync(join(temp, FILE))) faults.push(`the file ${FILE} was removed`);
-      // Only `rigc-` entries: Bun may keep a cache of its own in a TMPDIR it is given, which is not the run's.
-      const unexpected = readdirSync(temp).filter((entry) => entry.startsWith('rigc-') && ![STALE, FRESH, OTHER, LINK, FILE, ...allowed].includes(entry));
-      if (unexpected.length > 0) faults.push(`the run left [${unexpected.sort().join(', ')}]`);
-      return faults;
-    };
-    // The run: a whole selftest process, the sweeper of its own run, in the planted tmpdir() — under
-    // --keep-temp, which keeps its own root and does not stop the sweep (issue #1156, clause 2).
-    const NO_SUITE = 'ty44-no-such-suite';
-    const ROOT_SHAPE = /^rigc-selftest-[A-Za-z0-9]{6}$/;
-    const planted = [STALE, FRESH, OTHER, LINK, FILE];
-    {
-      const temp = plant();
-      const run = spawnSync(process.execPath, ['selftest.ts', '--only', NO_SUITE, '--keep-temp'], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp), maxBuffer: 64 * 1024 * 1024 });
-      const kept = readdirSync(temp).filter((entry) => ROOT_SHAPE.test(entry) && !planted.includes(entry));
-      const faults = judge(temp, kept);
-      const said = run.stderr.split('\n').find((line) => line.startsWith('selftest: removed ')) ?? null;
-      // The planted root holds one file of 16 bytes, so its size reads 0.0 MB.
-      const want = `selftest: removed 1 rigc-selftest- root(s) untouched for more than ${STALE_ROOT_AGE_HOURS} h from ${temp}, 0.0 MB of files, left by runs killed by a signal`;
-      const named = run.stderr.split('\n').find((line) => line.startsWith("selftest: --keep-temp kept this process's temp root: ")) ?? null;
-      if (run.status !== 2) probes.push(`the run exited ${String(run.status)}, not the 2 an unregistered --only ends with: ${JSON.stringify(run.stderr.trim().slice(0, 200))}`);
-      if (faults.length > 0) probes.push(`after a run: ${faults.join('; ')}`);
-      if (said !== want) probes.push(`the run said ${JSON.stringify(said)} on stderr, not ${JSON.stringify(want)}`);
-      if (kept.length !== 1 || named === null || !named.endsWith(join(temp, kept[0]))) probes.push(`--keep-temp kept [${kept.join(', ')}] and said ${JSON.stringify(named)}, not its one root, named`);
-      if (run.stdout.includes('rigc-selftest-ty44')) probes.push('the run named a swept root on stdout, which is the same text whatever tmpdir() holds');
-      if (run.status === 2 && faults.length === 0 && said === want && kept.length === 1) {
-        read.push(
-          `a run under --keep-temp removed the stale root alone — the root touched ${STALE_ROOT_AGE_HOURS - 1} h ago, ${OTHER}, the symlink of a root's name, ` +
-            `the directory it points at and the file of a root's name all stayed — kept its own and said so on stderr ("${said.replace(temp, '<tmpdir>')}")`,
-        );
-      }
-      // A later run over the same directory: the kept root is younger than the age, nothing is stale, and it says nothing.
-      const later = spawnSync(process.execPath, ['selftest.ts', '--only', NO_SUITE], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp), maxBuffer: 64 * 1024 * 1024 });
-      const spoke = later.stderr.split('\n').filter((line) => line.includes('rigc-selftest- root'));
-      const after = judge(temp, kept).filter((fault) => !fault.startsWith('the root untouched'));
-      const keptStays = kept.length === 1 && existsSync(join(temp, kept[0]));
-      if (spoke.length > 0 || after.length > 0 || !keptStays) probes.push(`a later run with nothing stale said ${JSON.stringify(spoke)}, leaving [${after.join('; ')}]${keptStays ? '' : ' and the kept root gone'}`);
-      else read.push('a later run left the kept root, younger than the age, and said nothing');
-      // Once the kept root is older than the age, the sweep a later run calls removes it.
-      if (kept.length === 1) {
-        const at = new Date(Date.now() - ageMs - HOUR);
-        utimesSync(join(temp, kept[0]), at, at);
-        const swept = sweepStaleRoots(temp, Date.now(), ageMs);
-        if (swept.removed.join(',') !== kept[0] || existsSync(join(temp, kept[0]))) probes.push(`the kept root, ${STALE_ROOT_AGE_HOURS + 1} h old, was not the one root the sweep removed: [${swept.removed.join(', ')}]`);
-        else read.push(`then, ${STALE_ROOT_AGE_HOURS + 1} h old, it is removed`);
-      }
-    }
-    // A `--unit` child given the same directory sweeps nothing.
-    {
-      const temp = plant();
-      const io = mkdtempSync(join(harnessTemp(), 'rigc-ty44-unit-'));
-      const spec: AllocateUnitSpec = { kind: 'ty40-allocate', megabytes: 0, label: 'ty44-unit' };
-      writeFileSync(join(io, 'spec.json'), JSON.stringify(spec));
-      const run = spawnSync(process.execPath, ['selftest.ts', '--unit', join(io, 'spec.json'), join(io, 'out.json')], { cwd: import.meta.dir, encoding: 'utf8', env: childEnv(temp) });
-      const faults = judge(temp).filter((fault) => !fault.startsWith('the root untouched'));
-      const stale = existsSync(join(temp, STALE, 'inside.txt'));
-      if (run.status !== 0 || !existsSync(join(io, 'out.json'))) probes.push(`the --unit child exited ${String(run.status)} without its value: ${JSON.stringify(run.stderr.trim().slice(0, 200))}`);
-      if (!stale || faults.length > 0) probes.push(`a --unit child swept: ${[...(stale ? [] : ['the stale root was removed']), ...faults].join('; ')}`);
-      else if (run.status === 0) read.push('a --unit child left the stale root where it was');
-    }
-    // The sweep itself, in this process: what it reports removing is the stale root alone and the bytes of its one file.
-    {
-      const temp = plant();
-      const swept = sweepStaleRoots(temp, Date.now(), ageMs);
-      const faults = judge(temp);
-      const bytes = Buffer.byteLength('planted by TY44\n');
-      if (swept.removed.join(',') !== STALE || swept.bytes !== bytes || swept.failed.length > 0 || faults.length > 0) {
-        probes.push(`the sweep reported removing [${swept.removed.join(', ')}] holding ${swept.bytes} byte(s) with [${swept.failed.join('; ')}] failed, leaving [${faults.join('; ')}], not ${STALE} holding ${bytes}`);
-      } else read.push(`the sweep reports ${STALE} removed holding ${swept.bytes} bytes`);
-    }
-    // The plants, read by the same judge.
-    for (const [how, ignoredAge, name, want] of [
-      ['a sweep that ignores the age', 0, STALE_ROOT_NAME, `the root touched ${STALE_ROOT_AGE_HOURS - 1} h ago was removed`],
-      ['a sweep that widens the name to every rigc- entry', ageMs, /^rigc-/, `${OTHER}, another prefix, was removed`],
-    ] as const) {
-      const temp = plant();
-      sweepStaleRoots(temp, Date.now(), ignoredAge, name);
-      const faults = judge(temp);
-      const hit = faults.find((fault) => fault === want) ?? null;
-      if (hit === null) probes.push(`${how} was read as [${faults.join('; ') || 'nothing'}]`);
-      else read.push(`${how} is read: ${hit}`);
-    }
-    const held = probes.length === 0;
-    say(
-      'TY44_A_RUN_REMOVES_THE_ROOTS_KILLED_RUNS_LEFT_AND_NOTHING_YOUNGER_OR_OF_ANOTHER_NAME_AND_A_UNIT_REMOVES_NONE',
-      held,
-      probeDetail(held, probes, `in a tmpdir() of planted entries, ${STALE_ROOT_AGE_HOURS} h the line: ${read.join('; ')}`),
-      'issue #1156: a run killed by a signal leaves its root and nothing ran to remove it, so every run now removes the ' +
-        'roots no run has touched for longer than any run lasts — and only those, since a younger one may be a run in progress',
-    );
-  }
+  checkTallyMemory(live, say, {
+    JOBS, unitValues, maxRssScale, PROCESS_RESOURCE_USAGE, UNIT_DRIVER, inParallel, CALIBRATION_BYTES, spawnMaxRssScale,
+  });
+  checkTallyShards(say, { JOBS, parseShardSpec, parseJobs, inParallel });
+  checkTallyTemp(say, parseKeepTemp);
 
   // --- TY45: an argument no reader claims is refused by name before anything is made or swept (issue #1174) --
   // Each child is a whole selftest process in an empty TMPDIR of its own holding
@@ -5018,46 +2238,9 @@ function runVerdictSuppliersSuite(): number {
 // repack — a packed build repacked from its own output (issue #1169)
 // ---------------------------------------------------------------------------
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 // ---------------------------------------------------------------------------
 // mesh-split — one authored mesh's pieces, proposed as one mesh each (issue #1414)
 // ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // seam — where two slots that meet stop meeting (issue #1456)
@@ -5112,27 +2295,6 @@ import { runSuite, type Suite } from './selftest/support/legacy-fixture-rows.ts'
 import { runCutsSuite, type CutTable } from './selftest/suites/registered-cut.ts';
 import { runCliSuite } from './selftest/suites/cli.ts';
 import { runLauncherSuite } from './selftest/suites/bin-launcher.ts';
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 function main(): void {
   // `--unit` (issue #1128): this process is one of `inUnits`' units — it runs the

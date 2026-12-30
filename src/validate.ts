@@ -67,7 +67,10 @@ import {
   type SpineGeneration,
 } from './generation.ts';
 import { posedNumbersOf } from './render.ts';
-import { MODEL_DOCUMENT_SPEC } from './model.ts';
+import { documentStage, documentStageBox } from './validate/document-stage.ts';
+import { poseParts, poseReading } from './validate/pose-reading.ts';
+import { polygonRunFindings, linkGeometryFinding } from './validate/geometry-findings.ts';
+import { notAValue, pushValue } from './validate/value-walk.ts';
 import {
   CHANNELS_BY_KIND,
   physicsRuleFor,
@@ -77,7 +80,7 @@ import type { RigInfo } from './types.ts';
 import { ASSERTION_KIND, kindRunsUnder, resolveProfile, type AssertionProfile } from './assertions/kinds.ts';
 import { verdictHarness, type Failure } from './assertions/harness.ts';
 import { isObj, type Json } from './assertions/values.ts';
-import { deformArrayLength, rawLinkedMeshes, type RawLinkedMesh } from './validate/attachments.ts';
+import { deformArrayLength, rawLinkedMeshes } from './validate/attachments.ts';
 import { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones } from './validate/raw-facts.ts';
 import type { SkinEntryFacts } from './assertions/facts/skin_entries.ts';
 import type { AtlasPageFacts } from './assertions/facts/atlas_pages.ts';
@@ -105,7 +108,7 @@ import { a49PackedFootprintsDoNotOverlap } from './assertions/bodies/a49.ts';
 import { a50StageBoxIsTheStage } from './assertions/bodies/a50.ts';
 import { a51BonesLieAlongTheirDeclaredAxis } from './assertions/bodies/a51.ts';
 import { inactiveAtSetup, type SetupWorldFacts } from './assertions/facts/setup_world.ts';
-import { SKIP_NO_STAGE_BOX, type StageBoxFacts } from './assertions/facts/stage_box.ts';
+import type { StageBoxFacts } from './assertions/facts/stage_box.ts';
 import type { MeshEntry as MeshAttachmentEntry, MeshFacts } from './assertions/facts/mesh_attachments.ts';
 import type { ClipEnd, PolygonEntry, PolygonFacts } from './assertions/facts/vertex_polygons.ts';
 import type { LinkEntry, LinkFacts } from './assertions/facts/linked_meshes.ts';
@@ -469,40 +472,6 @@ export type TimelineAddBehaviour = 'accumulates' | 'overwrites' | 'inert';
  * floating point so the probe adds no rounding of its own.
  */
 const PROBE_DISPLACEMENT = 0.375;
-
-/** Every own value of a pose object a timeline could have written, each as its key and its text. */
-function poseParts(pose: object): Array<[string, string]> {
-  const parts: Array<[string, string]> = [];
-  for (const key of Object.keys(pose).sort()) {
-    const value = (pose as Record<string, unknown>)[key];
-    if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') {
-      parts.push([key, String(value)]);
-      continue;
-    }
-    if (Array.isArray(value)) {
-      const entries: unknown[] = value;
-      if (entries.every((one) => typeof one === 'number')) parts.push([key, `[${entries.join(',')}]`]);
-      continue;
-    }
-    if (typeof value !== 'object') continue;
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    // A colour, or anything else built only of numbers. Everything with a
-    // structure — a bone back-reference, a slot's data — is either an identity
-    // (read by name below) or something no timeline writes.
-    if (keys.length > 0 && keys.every((one) => typeof record[one] === 'number')) {
-      parts.push([key, `{${keys.map((one) => `${one}:${String(record[one])}`).join(',')}}`]);
-    } else if (typeof record.name === 'string') {
-      parts.push([key, `@${record.name}`]);
-    }
-  }
-  return parts;
-}
-
-/** Every own value of a pose object a timeline could have written, as text. */
-function poseReading(pose: object): string {
-  return poseParts(pose).map(([key, text]) => `${key}=${text}`).join(',');
-}
 
 /** The whole of what a timeline could have changed, in one comparable string. */
 function skeletonReading(skeleton: Skeleton): string {
@@ -966,22 +935,6 @@ export function spineStage(data: ReturnType<SkeletonJson['readSkeletonData']> | 
   return documentStage(modelText) ?? { width: data?.width, height: data?.height };
 }
 
-/** The stage a `rigc-compiled/3` document states, or `undefined` where there is no such document (`spineStage`). */
-function documentStage(modelText: string | undefined): StageFacts | undefined {
-  if (modelText === undefined) return undefined;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(modelText);
-  } catch {
-    return undefined;
-  }
-  if (!isObj(doc) || doc.spec !== MODEL_DOCUMENT_SPEC || !('stage' in doc)) return undefined;
-  const stage = doc.stage;
-  if (stage === null) return { width: undefined, height: undefined };
-  if (isObj(stage) && typeof stage.width === 'number' && typeof stage.height === 'number') return { width: stage.width, height: stage.height };
-  return undefined;
-}
-
 /**
  * The runtime's supply of `StageBoxFacts` (issue #1168): the box a
  * `rigc-compiled/3` document's `stage.box` asks for — nothing asks without
@@ -1043,23 +996,6 @@ export function spineSetupWorld(data: ReturnType<SkeletonJson['readSkeletonData'
       return { worldX, worldY, a, c };
     },
   };
-}
-
-/** The box a `rigc-compiled/3` document's stage asks for, with that stage — or the SKIP's reason where nothing asks (`spineStageBox`). */
-function documentStageBox(modelText: string | undefined): StageBoxFacts['asked'] & object | string {
-  if (modelText === undefined) return SKIP_NO_STAGE_BOX;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(modelText);
-  } catch {
-    return SKIP_NO_STAGE_BOX;
-  }
-  if (!isObj(doc) || doc.spec !== MODEL_DOCUMENT_SPEC || !isObj(doc.stage)) return SKIP_NO_STAGE_BOX;
-  const { x, y, width, height, box } = doc.stage;
-  if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number') return SKIP_NO_STAGE_BOX;
-  if (!isObj(box)) return SKIP_NO_STAGE_BOX;
-  if (typeof box.slot !== 'string' || typeof box.attachment !== 'string') return SKIP_NO_STAGE_BOX;
-  return { slot: box.slot, attachment: box.attachment, stage: { x, y, width, height } };
 }
 
 /**
@@ -1192,47 +1128,6 @@ export function spinePolygonFacts(data: ReturnType<SkeletonJson['readSkeletonDat
   return { polygons, clipEnds, slots: data.slots.map((s) => s.name) };
 }
 
-/** A33's kept clauses over one polygon's vertex run, in the order it printed them (`spinePolygonFacts`). */
-function polygonRunFindings(what: string, att: BoundingBoxAttachment | ClippingAttachment | PathAttachment, bones: number): string[] {
-  const out: string[] = [];
-  const length = att.worldVerticesLength;
-  const vertexCount = length / 2;
-  if (!att.bones) {
-    if (att.vertices.length !== length) {
-      out.push(
-        `${what} declares ${vertexCount} vertices but holds ${att.vertices.length} unweighted numbers ` +
-          `(expected ${length}); the parser reads that mismatch as a weighted run`,
-      );
-    }
-    return out;
-  }
-  // Weighted: `bones` is boneCount, (index × boneCount), repeated, and
-  // `vertices` holds x, y, weight per binding.
-  let decoded = 0;
-  let bindings = 0;
-  let ok = true;
-  for (let i = 0; i < att.bones.length; decoded++) {
-    const count = att.bones[i++];
-    if (!Number.isInteger(count) || count < 1 || i + count > att.bones.length) {
-      out.push(`${what} vertex ${decoded} claims ${count} bone(s); the run is malformed`);
-      ok = false;
-      break;
-    }
-    for (let k = 0; k < count; k++, i++) {
-      const index = att.bones[i];
-      if (index < 0 || index >= bones) {
-        out.push(`${what} vertex ${decoded} references bone index ${index}`);
-        ok = false;
-      }
-    }
-    bindings += count;
-  }
-  if (!ok) return out;
-  if (decoded !== vertexCount) out.push(`${what} declares ${vertexCount} vertices and its weighted run decodes to ${decoded}`);
-  if (att.vertices.length !== bindings * 3) out.push(`${what} has ${bindings} binding(s) and ${att.vertices.length} weight numbers (expected ${bindings * 3})`);
-  return out;
-}
-
 /**
  * The runtime's supply of `LinkFacts` (issue #1025, cut 4c-2): every link the
  * FILE declares (`rawLinkedMeshes`), and — the clause that stayed here,
@@ -1263,44 +1158,6 @@ export function spineLinkFacts(data: ReturnType<SkeletonJson['readSkeletonData']
     links.push({ skin: skinName, slot: slotName, placeholder, source: link.source, encoding: link.geometry.length === 0 ? [] : [linkGeometryFinding(join, link, loadedLinks.get(join))] });
   }
   return { links };
-}
-
-/**
- * A44's kept clause: a link that states geometry of its own. 🚨 The one shape
- * the parser reads in SILENCE. `readAttachment` returns from the `source`
- * branch at `SkeletonJson.js:586`, before `map.uvs` is touched at all, so
- * `uvs`, `triangles`, `vertices`, `hull` and `edges` written on a link are read
- * by nothing — and `setSourceMesh` then fills the attachment with the SOURCE's
- * arrays. The file says one mesh and every runtime draws another.
- */
-function linkGeometryFinding(join: string, link: RawLinkedMesh, drawn: MeshAttachment | undefined): string {
-  const [skinName, slotName, placeholder] = join.split('\u0000');
-  const at = `skin ${JSON.stringify(skinName)} slot ${JSON.stringify(slotName)} placeholder ${JSON.stringify(placeholder)}`;
-  const keys = link.geometry.map((key) => JSON.stringify(key)).join(', ');
-  // Where the parser looks for `source`, with the two defaults spelled out:
-  // an omitted `skin` is the DEFAULT skin rather than this attachment's own
-  // (`:429`), and an omitted `slot` IS this attachment's own (`:573-579`).
-  const where =
-    `skin ${JSON.stringify(link.skin ?? 'default')}${link.skin === undefined ? ' (the default skin, because no "skin" was stated — never the skin this attachment is written in)' : ''} ` +
-    `slot ${JSON.stringify(link.slot ?? slotName)}${link.slot === undefined ? ' (this attachment\'s own, because no "slot" was stated)' : ''}`;
-  // What the author's own keys describe, printed only when both are
-  // readable — the shape the file states, beside the shape it draws.
-  const states =
-    link.statedVertices === undefined || link.statedTriangles === undefined
-      ? ''
-      : ` (${link.statedVertices} vertices and ${link.statedTriangles} triangles)`;
-  const loaded =
-    drawn === undefined
-      ? 'what it loaded is not shown here because the round trip produced no attachment for it (A00 owns that)'
-      : `it loaded ${drawn.worldVerticesLength / 2} vertices and ${drawn.triangles.length / 3} triangles`;
-  return (
-    `${at} links to ${JSON.stringify(link.source)} and states ${keys}${states}, and a linked mesh has no geometry of ` +
-    'its own. The parser returns from the `source` branch before `readVertices` ' +
-    `(\`SkeletonJson.ts:582-586\`), so ${link.geometry.length === 1 ? 'that key is' : 'those keys are'} read by ` +
-    `nothing at all: what this attachment draws is the geometry of ${JSON.stringify(link.source)} in ${where}, and ` +
-    `${loaded}. Remove ${link.geometry.length === 1 ? 'it' : 'them'}, or remove "source" and author this as a ` +
-    'mesh of its own.'
-  );
 }
 
 /** A transform timeline's six channels, in frame order, and the `to` kind each one is the mix of. */
@@ -3293,172 +3150,6 @@ export interface SkeletonValue {
   /** Stable, name-keyed, and never an index into an emitted array (issue #45). */
   path: string;
   value: number | string;
-}
-
-/**
- * Keys the walk below does not read, each with the reason it is not a value the
- * file carries. It is a SKIP list rather than an include list on purpose: the
- * field names come from the parser, so a field spine-core starts reading is
- * compared the day it starts reading it, and the only hand-kept part is the
- * short list of things that are demonstrably not in the file.
- *
- * ⚠️ `id` is the sharp one. `VertexAttachment.id` is a process-wide counter, so
- * two parses in one process disagree about it by construction — and it reaches
- * `DeformTimeline.getPropertyIds()`, which is why the timeline key below is
- * built from the resolved owner rather than from the property ids.
- */
-const NOT_A_VALUE_IN_THE_FILE: Record<string, string> = {
-  a: 'the derived world matrix',
-  b: 'the derived world matrix',
-  c: 'the derived world matrix',
-  d: 'the derived world matrix',
-  world: 'derived by the runtime',
-  local: 'derived by the runtime',
-  worldX: 'derived by the runtime',
-  worldY: 'derived by the runtime',
-  region: 'the atlas, which is not the skeleton',
-  regions: 'the atlas, which is not the skeleton',
-  uvs: 'computed from the region',
-  offsets: 'computed from the region',
-  tempColor: 'runtime scratch',
-  deform: 'runtime scratch on the setup pose',
-  id: 'a process-wide counter, not a value in the file',
-  index: 'the array position this walk already iterates by name',
-  timelineIds: 'derived from the timelines',
-  timelineSlots: 'derived from the skin',
-  propertyIds: 'carries an attachment id, which is a counter (see above)',
-};
-
-/**
- * The keys above that ARE a value the file carries on these owners, by the
- * owner's class name (issue #1084).
- *
- * The skip list is keyed by field name alone, and four of its names are also
- * the name of a field the parser reads off the file on a different class. Each
- * owner below was found by walking the parsed form of the twelve editor exports
- * and the seven gallery builds for every class carrying a key the list names,
- * and each field was planted and posed before it was let back in:
- *
- * - `a`, `b` — a `Color`'s alpha and blue channels, which share their names with
- *   two entries of a bone's world matrix. Every slot colour, dark colour, bone
- *   colour and attachment colour lost half its channels to that: a slot's alpha
- *   `ff` → `80` moved no value at all, and posed, it changes every slot row.
- * - `local` — a slider's `local` flag, which shares its name with a bone pose's
- *   derived `local`. Flipped on `gallery/look`'s `yaw`, it moves the posed bones.
- * - `offsets` — a transform constraint's six offsets (`rotation`, `x`, `y`,
- *   `scaleX`, `scaleY`, `shearY` in the file), which share their name with a
- *   sequence's region offsets. A `y` offset moved on `6-arcs-pro`'s `tail`
- *   moved no value and moves the posed bones.
- *
- * A fifth entry, `properties` (*derived from the constraint*), is gone rather
- * than excepted: the one class measured carrying it is the transform constraint,
- * where it is the file's from/to map, so the reason was not true of anything.
- *
- * ⚠️ An exception rather than a rewrite of the list: the list's design — a
- * field the parser starts reading is compared the day it starts — is right,
- * and what was wrong was that a name stood for every class carrying it.
- */
-const VALUE_ON_THESE_OWNERS: Record<string, readonly string[]> = {
-  a: ['Color'],
-  b: ['Color'],
-  local: ['SliderData'],
-  offsets: ['TransformConstraintData'],
-};
-
-/** Whether the walk leaves `key` out on an object of class `owner`. */
-function notAValue(owner: string, key: string): boolean {
-  return key in NOT_A_VALUE_IN_THE_FILE && !(VALUE_ON_THESE_OWNERS[key] ?? []).includes(owner);
-}
-
-/**
- * The class an object was parsed into when that class is one of several sharing
- * a shape — it extends another class — or `null`.
- *
- * Reflection reads fields, and two classes with the same fields are the same
- * object to it: a slider reading `rotate` holds a `FromRotate` and one reading
- * `x` a `FromX`, both `{ offset, to }`, so moving a slider to another property
- * moved no value (issue #1084). Measured over the parsed corpus, the only
- * unnamed objects the walk expands whose class extends another are the
- * transform and slider property classes (`From*`, `To*`); a pose, a colour and a
- * sequence are classes of their own, so this adds nothing under them.
- */
-function sharedShapeKind(obj: object): string | null {
-  const proto = Object.getPrototypeOf(obj) as object | null;
-  if (proto === null || proto === Object.prototype) return null;
-  const parent = Object.getPrototypeOf(proto) as object | null;
-  if (parent === null || parent === Object.prototype) return null;
-  return (obj.constructor as { name?: string } | undefined)?.name ?? null;
-}
-
-/** How deep a chain of unnamed objects may go before the walk says so and stops. */
-const VALUE_WALK_DEPTH = 10;
-
-/**
- * Reflection over the parsed form: numbers and strings as they are, arrays by
- * index, objects by their own keys in **sorted** order, and any nested object
- * that carries a `name` by that name rather than by expansion — which is what
- * makes a cross-reference (`parent`, `boneData`, `endSlot`, a constraint's
- * `bones`) a name and terminates every cycle the runtime's back-references
- * would otherwise walk forever.
- *
- * Sorted rather than insertion-ordered because `A18_DETERMINISTIC_EMIT`'s rule
- * applies here too: nothing whose order is the runtime's business may decide
- * what this function emits.
- */
-function pushValue(value: unknown, path: string, out: SkeletonValue[], depth: number): void {
-  if (value === null || value === undefined) {
-    out.push({ path, value: '(none)' });
-    return;
-  }
-  if (typeof value === 'number' || typeof value === 'string') {
-    out.push({ path, value });
-    return;
-  }
-  if (typeof value === 'boolean') {
-    out.push({ path, value: value ? 'true' : 'false' });
-    return;
-  }
-  if (typeof value === 'function') return;
-  if (ArrayBuffer.isView(value) || Array.isArray(value)) {
-    const list = value as ArrayLike<unknown>;
-    // A list whose every entry is an unnamed object of its own shared-shape
-    // class — a transform's `properties` and each one's `to` — is keyed by those
-    // classes rather than by position: the file writes them as an object keyed
-    // by property name, any writer may key it in its own order, and the
-    // parser's list follows that order. By position, the same map written
-    // backwards would read as every property moved (issue #1084).
-    const kinds: string[] = [];
-    for (let i = 0; i < list.length; i++) {
-      const entry = list[i];
-      const kind =
-        typeof entry === 'object' && entry !== null && typeof (entry as Record<string, unknown>).name !== 'string'
-          ? sharedShapeKind(entry)
-          : null;
-      if (kind === null || kinds.includes(kind)) break;
-      kinds.push(kind);
-    }
-    const byKind = list.length > 0 && kinds.length === list.length;
-    for (let i = 0; i < list.length; i++) pushValue(list[i], `${path}/${byKind ? kinds[i] : i}`, out, depth + 1);
-    return;
-  }
-  if (typeof value !== 'object') return;
-  const obj = value as Record<string, unknown>;
-  if (depth > 0 && typeof obj.name === 'string') {
-    out.push({ path, value: obj.name });
-    return;
-  }
-  if (depth > VALUE_WALK_DEPTH) {
-    out.push({ path, value: '(deeper than the walk goes)' });
-    return;
-  }
-  const owner = (obj.constructor as { name?: string } | undefined)?.name ?? '';
-  // The class, where it is the one thing the fields cannot say — see `sharedShapeKind`.
-  const kind = depth > 0 ? sharedShapeKind(obj) : null;
-  if (kind !== null) out.push({ path: `${path}/kind`, value: kind });
-  for (const key of Object.keys(obj).sort()) {
-    if (notAValue(owner, key)) continue;
-    pushValue(obj[key], `${path}/${key}`, out, depth + 1);
-  }
 }
 
 /**

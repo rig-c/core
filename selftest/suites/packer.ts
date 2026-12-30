@@ -1,5 +1,4 @@
-import { reportCase } from '../support/report.ts';
-import type { PackerSuiteDependencies } from './packer/context.ts';
+import { packerContext, type PackerSuiteDependencies } from './packer/context.ts';
 import { checkArrangement } from './packer/arrangement.ts';
 import { checkImporter } from './packer/importer.ts';
 import { checkRenderer } from './packer/renderer.ts';
@@ -51,14 +50,9 @@ import { checkPartition } from './packer/partition.ts';
 // emitted shape out literally rather than comparing against another run of the
 // same code.
 
-export function runPackerSuite({ OVERLAY, ARTICULATED, PACK_FIXTURES, inUnits, selftestUnitWork }: PackerSuiteDependencies): number {
+export function runPackerSuite(dependencies: PackerSuiteDependencies): number {
   console.log('\n── atlas packer + importer (issue #4) ──');
-  let bad = 0;
-  const say = (name: string, ok: boolean, detail: string, why: string): void => {
-    bad += reportCase(name, ok, detail, why);
-  };
-
-  const context = { OVERLAY, ARTICULATED, PACK_FIXTURES, inUnits, selftestUnitWork, say };
+  const context = packerContext(dependencies);
   const arrangement = checkArrangement(context);
   checkImporter(context);
   const renderer = checkRenderer(context);
@@ -73,7 +67,7 @@ export function runPackerSuite({ OVERLAY, ARTICULATED, PACK_FIXTURES, inUnits, s
   const candidates = checkCandidates(context, polygon, cost);
   checkTracing(context, polygon, candidates);
   checkPartition(context, freeEdges, polygon, cost);
-  return bad;
+  return context.failures();
 }
 
 export { anchorRowOf, type AnchorRow, type AnchorUnitSpec } from './packer/anchors.ts';

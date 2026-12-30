@@ -1,9 +1,8 @@
 import { writeJsonAsAuthored } from '../support/authored-json.ts';
-import { harnessTemp } from '../support/harness-temp.ts';
-import { optsForFixture, ARTICULATED } from '../support/legacy-fixtures.ts';
+import { prepareRigCopy } from './rig-spec/context.ts';
+import { ARTICULATED } from '../support/legacy-fixtures.ts';
 import { compile, CompileError } from '../../src/compile.ts';
-import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { checkDeclarations } from './rig-spec/declarations.ts';
 import { checkNumbers } from './rig-spec/numbers.ts';
 import { checkValueTypes } from './rig-spec/value-types.ts';
@@ -21,10 +20,7 @@ import { checkFrameSizes } from './rig-spec/frame-sizes.ts';
 import { RIG_MUTANTS } from './rig-spec/mutants.ts';
 
 function runRigSuite(): number {
-  const opts = optsForFixture(ARTICULATED);
-  const sourceText = readFileSync(opts.rigPath, 'utf8');
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-rigspec-'));
-  const rigPath = join(dir, 'probe.rig.json');
+  const { opts, sourceText, dir, rigPath } = prepareRigCopy();
   let bad = 0;
   console.log(`\n── rig spec refusals (${ARTICULATED.rig}) ──`);
 

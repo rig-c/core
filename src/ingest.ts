@@ -53,8 +53,7 @@ import {
 } from './compile.ts';
 import { CompileError } from './errors.ts';
 import { guidePointer } from './guide.ts';
-import { physicsDrives } from './core/constraints_physics.ts';
-import { CHANNELS_BY_KIND } from './timelines.ts';
+import { CHANNELS_BY_KIND, walkTimelines } from './timelines.ts';
 import {
   LEGACY_BONE_INHERIT_KEY,
   PHYSICS_FIELDS_WHOSE_DEFAULT_MOVED,
@@ -63,9 +62,29 @@ import {
   TOPLEVEL_CONSTRAINT_ARRAYS,
 } from './generation.ts';
 import { EVERY_GLOBAL_PHYSICS, MOTION_SPEC_VERSION, parseMotionSpec } from './motion.ts';
-import { PARSER_DEFAULTS, parserOmits } from './keyorder.ts';
+import { PARSER_DEFAULTS } from './keyorder.ts';
 import { constraintAt, parseRigSpec, resolveBoneInherit, RIG_KEYS, RIG_SPEC_VERSION, type RigSpec } from './rig.ts';
 import type { MotionSpec } from './types.ts';
+import { attachmentGeometry, sequenceBlockRefusal } from './ingest/attachment-data.ts';
+import { consumerDrivenCandidates, inertPhysics } from './ingest/constraint-analysis.ts';
+import { arr, arrEntries, isObj, nameOf, obj, objEntries, type JsonObject } from './ingest/json.ts';
+import {
+  ANIMATION_GROUPS,
+  BONE_TRACK_NAMES,
+  BONE_TRACKS,
+  constraintTrackKey,
+  hexToRgb,
+  hexToRgba,
+  IK_FLAGS,
+  IK_KEY_DEFAULTS,
+  INHERIT_TRACK,
+  PATH_TRACKS,
+  PHYSICS_TRACKS,
+  SLIDER_TRACKS,
+  type TrackShape,
+  TRANSFORM_KEY_DEFAULTS,
+  valueTrackKey,
+} from './ingest/timeline-keys.ts';
 
 /**
  * The invocation this module refuses outright, rather than recording.
@@ -258,46 +277,6 @@ export interface IngestResult {
 }
 
 // ---------------------------------------------------------------------------
-// JSON narrowing — the input is a file somebody else wrote
-// ---------------------------------------------------------------------------
-
-type JsonObject = Record<string, unknown>;
-
-function isObj(v: unknown): v is JsonObject {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-/** The array at `v`, or an empty one. An absent collection is not a fault here. */
-function arr(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : [];
-}
-
-/** The object at `v`, or an empty one. */
-function obj(v: unknown): JsonObject {
-  return isObj(v) ? v : {};
-}
-
-/** `Object.entries` over the OBJECT-valued entries of `v`, in file order. */
-function objEntries(v: unknown): Array<[string, JsonObject]> {
-  return Object.entries(obj(v)).filter((entry): entry is [string, JsonObject] => isObj(entry[1]));
-}
-
-/** `Object.entries` over the ARRAY-valued entries of `v`, in file order. */
-function arrEntries(v: unknown): Array<[string, unknown[]]> {
-  return Object.entries(obj(v)).filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]));
-}
-
-/** The numbers at `v`, or undefined. A mixed array is not a number array. */
-function numbers(v: unknown): number[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  return v.every((n) => typeof n === 'number') ? (v as number[]) : undefined;
-}
-
-function nameOf(v: unknown): string {
-  return isObj(v) && typeof v.name === 'string' ? v.name : '';
-}
-
-// ---------------------------------------------------------------------------
 // field tables — DERIVED from the rig spec's own key sets, never retyped
 // ---------------------------------------------------------------------------
 //
@@ -336,128 +315,6 @@ const CONSTRAINT_FIELDS: Record<string, string[]> = {
   slider: carried('RigSliderConstraint', 'name', 'type'),
 };
 
-/**
- * The physics constraints that drive nothing, by name, each with the component
- * fields it DOES state — every one of them at most 0 (issue #731).
- *
- * 🔑 The question is the core's `physicsDrives` (`src/core/constraints_physics.ts`,
- * issue #1015): a component above 0 drives its part of the step and nothing
- * else does, so a constraint with none of `PHYSICS_COMPONENTS` above 0 moves no
- * bone — `PhysicsConstraint.update` applies a part only on that test
- * (`PhysicsConstraint.js:112`). An unstated component is the parser's 0. `build`
- * refuses exactly that shape by name — `A23_PHYSICS_CONSTRAINT_EFFECTIVE` at the
- * gate — so carrying one through made the decompiled spec of a file an editor
- * exports unbuildable as a whole, over a constraint that did nothing in it.
- *
- * ⚠️ A component that is present and NOT a number is not inert: the parser takes
- * it as written and `"0.5" > 0` is true in the runtime's comparison, so such a
- * constraint is carried and rigc's own parser says what is wrong with it.
- */
-function inertPhysics(root: JsonObject): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const raw of arr(root.constraints)) {
-    const constraint = obj(raw);
-    if (constraint.type !== 'physics' || typeof constraint.name !== 'string') continue;
-    const stated = PHYSICS_COMPONENTS.filter((field) => constraint[field] !== undefined);
-    if (!stated.every((field) => typeof constraint[field] === 'number')) continue;
-    const value = (field: (typeof PHYSICS_COMPONENTS)[number]): number => (constraint[field] === undefined ? 0 : (constraint[field] as number));
-    const drives = physicsDrives({ x: value('x'), y: value('y'), rotate: value('rotate'), shearX: value('shearX'), scaleX: value('scaleX') });
-    if (drives.x || drives.y || drives.rotateOrShearX || drives.scaleX) continue;
-    out.set(
-      constraint.name,
-      stated.map((field) => `${field} ${String(constraint[field])}`),
-    );
-  }
-  return out;
-}
-
-/**
- * The two kinds `A47` / `A48` ask the muted-at-rest question of. An alias rather
- * than the union written at each use, because `IG25`'s scan resolves a composed
- * finding code against the nearest `<name>: '…' | '…'` above it, and `type:` is
- * the identifier `ATTACHMENT_<TYPE>` composes from further down.
- */
-type MixedConstraintKind = 'ik' | 'transform';
-
-/**
- * The ik and transform constraints this file rests muted and never switches on
- * — the shape `A47` / `A48` refuse — with the mixes each one reads (issue #784).
- *
- * 🔑 **Read the way the gate reads it, from the raw JSON.** This module does not
- * link the runtime, so the defaults are the parser's own, spelled here: an ik
- * `mix` is 1 when absent, on the constraint and on every key; a transform mix
- * is 1 when absent except `mixY`, which is the same object's `mixX`, and
- * `mixScaleY`, which is its `mixScaleX` (`SkeletonJson.js`, every
- * `getValue(…, 1)`). A transform reads only the mixes of the `to` properties it
- * declares, and one that declares none is `A48`'s other sentence, which no
- * declaration answers — so it is not a candidate. Live is `!== 0`, the
- * runtime's test. A key lifts a mix when the value it states is live, or when
- * its Bezier handles for that channel are — the curve the runtime interpolates
- * through (`curveChannelValues` in `validate.ts`), which is how a 0 → 0 pair
- * with raised handles moves the bones.
- *
- * ⚠️ A disagreement with the gate is loud either way, never silent: an entry on
- * a constraint the gate reads as live is refused by name (declared but already
- * switched on), and a muted one this misses is `A47` / `A48` refusing it.
- */
-function consumerDrivenCandidates(root: JsonObject): Array<{ type: MixedConstraintKind; name: string; reads: string[] }> {
-  const TO_MIX: Record<string, string> = {
-    rotate: 'mixRotate',
-    x: 'mixX',
-    y: 'mixY',
-    scaleX: 'mixScaleX',
-    scaleY: 'mixScaleY',
-    shearY: 'mixShearY',
-  };
-  /** Frame order of a transform timeline's six curve channels. */
-  const TRANSFORM_ORDER = ['mixRotate', 'mixX', 'mixY', 'mixScaleX', 'mixScaleY', 'mixShearY'];
-  const num = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
-  const transformMixes = (m: JsonObject): Record<string, number> => {
-    const mixX = num(m.mixX, 1);
-    const mixScaleX = num(m.mixScaleX, 1);
-    return {
-      mixRotate: num(m.mixRotate, 1),
-      mixX,
-      mixY: num(m.mixY, mixX),
-      mixScaleX,
-      mixScaleY: num(m.mixScaleY, mixScaleX),
-      mixShearY: num(m.mixShearY, 1),
-    };
-  };
-  /** The Bezier handle values of channel `c` on a key's `curve`; none when it is linear or stepped. */
-  const handles = (key: JsonObject, c: number): number[] =>
-    Array.isArray(key.curve) ? [key.curve[4 * c + 1], key.curve[4 * c + 3]].filter((v): v is number => typeof v === 'number') : [];
-  const keysOf = (kind: MixedConstraintKind, name: string): JsonObject[] =>
-    Object.values(obj(root.animations)).flatMap((animation) => arr(obj(obj(animation)[kind])[name]).map(obj));
-  const out: Array<{ type: MixedConstraintKind; name: string; reads: string[] }> = [];
-  for (const raw of arr(root.constraints)) {
-    const constraint = obj(raw);
-    if (typeof constraint.name !== 'string') continue;
-    if (constraint.type === 'ik') {
-      if (num(constraint.mix, 1) !== 0) continue;
-      const lifted = keysOf('ik', constraint.name).some((key) => num(key.mix, 1) !== 0 || handles(key, 0).some((v) => v !== 0));
-      if (!lifted) out.push({ type: 'ik', name: constraint.name, reads: ['mix'] });
-    } else if (constraint.type === 'transform') {
-      const reads = [
-        ...new Set(
-          Object.values(obj(constraint.properties)).flatMap((from) => Object.keys(obj(obj(from).to)).map((to) => TO_MIX[to])),
-        ),
-      ]
-        .filter((mix): mix is string => mix !== undefined)
-        .sort((a, b) => TRANSFORM_ORDER.indexOf(a) - TRANSFORM_ORDER.indexOf(b));
-      if (reads.length === 0) continue;
-      const setup = transformMixes(constraint);
-      if (reads.some((mix) => setup[mix] !== 0)) continue;
-      const lifted = keysOf('transform', constraint.name).some((key) => {
-        const values = transformMixes(key);
-        return reads.some((mix) => values[mix] !== 0 || handles(key, TRANSFORM_ORDER.indexOf(mix)).some((v) => v !== 0));
-      });
-      if (!lifted) out.push({ type: 'transform', name: constraint.name, reads });
-    }
-  }
-  return out;
-}
-
 /** What omitting one inert physics constraint took with it, for its finding. */
 interface PhysicsOmission {
   /** `animation "<a>" <timeline>`, in file order. */
@@ -476,122 +333,6 @@ interface PhysicsOmission {
  * minus the table itself.
  */
 const SKIN_LISTS = carried('RigSkinEntry', 'attachments');
-
-/**
- * One value-track channel: the JSON field, and what the PARSER reads where a key
- * omits it.
- *
- * ⚠️ A number is a constant default; a STRING is another field of the same key,
- * which is how `mixY` works (`SkeletonJson:988` — it defaults to that key's own
- * `mixX`, not to 1). The same two-shaped table as `CONSTRAINT_TIMELINES`'s
- * `inheritsFrom`, and for the same reason.
- */
-type TrackShape = Array<[field: string, dflt: number | string]>;
-
-/**
- * Bone timeline shapes. Inverts `BONE_TRACKS` + `compileValueTrack`.
- *
- * 🚨 The defaults matter more than they look, and they are not all the same:
- * Spine omits a field that equals the SETUP value, `translate` reads 0 there and
- * `scale` reads 1. A decompiler that filled every omission with 0 would collapse
- * every scale key it read, silently.
- */
-const BONE_TRACKS: Record<string, TrackShape> = {
-  translate: [['x', 0], ['y', 0]],
-  translatex: [['value', 0]],
-  translatey: [['value', 0]],
-  scale: [['x', 1], ['y', 1]],
-  scalex: [['value', 1]],
-  scaley: [['value', 1]],
-  shear: [['x', 0], ['y', 0]],
-  shearx: [['value', 0]],
-  sheary: [['value', 0]],
-  rotate: [['value', 0]],
-};
-
-/**
- * The bone timeline whose key holds a NAME rather than numbers — `inherit`,
- * `{ time, inherit }`, stepped by the format (its reader builds no curve). The
- * field and the default `SkeletonJson`'s `inherit` branch reads where a key
- * omits it: `getValue(aFrame, "inherit", "Normal")`, which the table spells
- * `normal`. Inverts `compileValueTrack`'s named branch (issue #733).
- */
-const INHERIT_TRACK = { property: 'inherit', field: 'inherit', dflt: 'normal' } as const;
-
-/** Every bone timeline the motion spec has a track for, in the order the refusal prints them. */
-const BONE_TRACK_NAMES = [...Object.keys(BONE_TRACKS), INHERIT_TRACK.property];
-
-/**
- * The eight physics timelines — `PHYSICS_TRACKS` in `compile.ts`, same order.
- * `reset` carries no value at all — `compileValueTrack`'s zero-field branch.
- *
- * 🚨 The defaults are the parser's per-key ones and they are **0 on six of the
- * eight**, which is not where a reader looks for them: the constraint's own
- * defaults (`inertia` 0.5, `strength` 100, `damping` 0.85, `mass` 1) sit in the
- * same file at `:306-312` and belong to the constraint, not to a key. A
- * decompiler that filled an omitted `damping` key with 0.85 would write a spec
- * that plays a different animation from the one it read, and every gate would
- * call it green. Copied off `SkeletonJson.js:1062` and `:1090`, not assumed.
- */
-const PHYSICS_TRACKS: Record<string, TrackShape> = {
-  inertia: [['value', 0]],
-  strength: [['value', 0]],
-  damping: [['value', 0]],
-  mass: [['value', 0]],
-  wind: [['value', 0]],
-  gravity: [['value', 0]],
-  mix: [['value', 1]],
-  reset: [],
-};
-
-/** `mix` is three values in ONE key — `PATH_TRACKS` in `compile.ts`. */
-const PATH_TRACKS: Record<string, TrackShape> = {
-  position: [['value', 0]],
-  spacing: [['value', 0]],
-  mix: [['mixRotate', 1], ['mixX', 1], ['mixY', 'mixX']],
-};
-
-/** ⚠️ `time`'s per-key default is **1**, not 0 (`:1121`). Copied, not assumed. */
-const SLIDER_TRACKS: Record<string, TrackShape> = { time: [['value', 1]], mix: [['value', 1]] };
-
-/**
- * The `ik` and `transform` key fields and the value the PARSER reads where a key
- * omits one — `CONSTRAINT_TIMELINES` in `compile.ts`, channels then flags.
- *
- * ⚠️ `mixY` is the one field whose default is not a constant: it is the same
- * key's own `mixX` (`SkeletonJson:988`), which is why it is spelled here as a
- * field name rather than a number.
- */
-const IK_KEY_DEFAULTS: Record<string, number | boolean> = {
-  mix: 1,
-  softness: 0,
-  bendPositive: true,
-  compress: false,
-  stretch: false,
-};
-const TRANSFORM_KEY_DEFAULTS: Record<string, number | boolean | string> = {
-  mixRotate: 1,
-  mixX: 1,
-  mixY: 'mixX',
-  mixScaleX: 1,
-  mixScaleY: 1,
-  mixShearY: 1,
-};
-/** The three ik booleans, which `compileConstraintTrack` stamps from the rig. */
-const IK_FLAGS = ['bendPositive', 'compress', 'stretch'];
-
-/**
- * The animation groups the motion spec carries. Anything else is a blocker.
- *
- * ⚠️ This said *"the groups `readAnimation` reads"* until issue #675, and the
- * `ANIMATION_GROUP` detail below said it to the reader. It is not the same set:
- * `SkeletonJson.readAnimation` reads `drawOrderFolder` too and builds a
- * `DrawOrderFolderTimeline` from it, so on that one name the sentence told an
- * author the parser ignores something it plays. What is true either way is the
- * half that decides the rebuild — the motion spec has no home for it — so that
- * is what both the list and the finding now say.
- */
-const ANIMATION_GROUPS = ['bones', 'slots', 'ik', 'transform', 'path', 'physics', 'slider', 'attachments', 'drawOrder', 'events'];
 
 /** The header fields rigc writes that no rig spec field holds. */
 const HEADER_REDERIVED = ['spine'];
@@ -674,51 +415,6 @@ export const INGEST_VOCABULARY = {
 // ---------------------------------------------------------------------------
 // the inversions
 // ---------------------------------------------------------------------------
-
-/**
- * Spine's flat weight run back into one `{bone, x, y, weight}` list per vertex.
- *
- * 🔒 Inverts `encodeNamedWeights`, and the inversion is **by name** for exactly
- * the reason that function encodes by name: the run holds positions in the
- * EMITTED bone array, a list no spec writes, so a decompiled `vertices` run
- * would rebind every vertex the moment a bone moved in the array (issue #45).
- * The names are the join key on both sides.
- */
-function decodeWeights(vertices: readonly number[], boneNames: readonly string[]): Array<Array<Record<string, unknown>>> {
-  const out: Array<Array<Record<string, unknown>>> = [];
-  let i = 0;
-  while (i < vertices.length) {
-    const count = vertices[i++];
-    const vertex: Array<Record<string, unknown>> = [];
-    for (let k = 0; k < count; k++) {
-      vertex.push({ bone: boneNames[vertices[i]], x: vertices[i + 1], y: vertices[i + 2], weight: vertices[i + 3] });
-      i += 4;
-    }
-    out.push(vertex);
-  }
-  return out;
-}
-
-/**
- * `"rrggbbaa"` back to `[r, g, b, a]` in 0..1. Inverts `rgbaHex`.
- *
- * ⚠️ One byte per channel is all the file holds, so this is exact in the only
- * direction that matters: the rebuild quantises the same floats to the same
- * bytes. It is not a recovery of whatever the original author typed.
- */
-function hexToRgba(hex: string): number[] {
-  return [0, 2, 4, 6].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
-}
-
-/**
- * The three-channel form, which is what a two-colour key's `dark` is written as
- * — `rrggbb` and no alpha, because `RGBA2Timeline` stores three dark channels
- * and the fourth a shader reads there is the premultiply flag rather than a
- * colour (`compile.ts`'s `rgba2Hex` states the same fact from the emit side).
- */
-function hexToRgb(hex: string): number[] {
-  return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
-}
 
 /**
  * Read a skeleton, write the two specs that rebuild it.
@@ -870,6 +566,28 @@ export function ingest(skeleton: unknown, opts: IngestOptions): IngestResult {
   }
 
   // -- animations -----------------------------------------------------------
+  // Read the source before transcription. An absent time means zero, but an
+  // explicit null would become the same zero and escape the motion parser.
+  // Event keys may fire together. Other timelines need distinct ordered keys.
+  walkTimelines(root, (path, kind, _name, keys) => {
+    let previous = -Infinity;
+    for (const [index, raw] of keys.entries()) {
+      const stated = obj(raw).time;
+      const time = stated === undefined ? 0 : stated;
+      const where = `${path}[${index}].time`;
+      if (typeof time !== 'number' || !Number.isFinite(Math.fround(time)) || time < 0) {
+        const found = typeof time === 'number' ? String(time) : JSON.stringify(time);
+        note('blocker', 'TIMELINE_FIELD', where, `time is ${found}, expected a finite float32 time at or after 0`);
+        continue;
+      }
+      if (time < previous || (kind !== 'event' && time === previous)) {
+        const order = kind === 'event' ? 'at or after' : 'strictly after';
+        note('blocker', 'TIMELINE_FIELD', where, `time is ${time}, expected a time ${order} the previous key at ${previous}`);
+      }
+      previous = time;
+    }
+  });
+
   const animations: JsonObject = {};
   for (const [animName, raw] of objEntries(root.animations)) {
     animations[animName] = ingestAnimation(animName, raw, root, note, inert, (name, property, lastKey) => {
@@ -1494,6 +1212,7 @@ function ingestAttachment(
 ): JsonObject {
   // `readAttachment` reads no `type` as `region` (`SkeletonJson:539`), and so
   // does `checkRigSpecKeys`. Both defaults are the parser's, not a guess.
+  // IG25 reads the nearest literal union for `type`; this type comes from the file.
   const type = att.type === undefined ? 'region' : String(att.type);
   const out: JsonObject = {};
 
@@ -1530,18 +1249,8 @@ function ingestAttachment(
     if (att.height !== undefined) out.height = att.height;
   };
 
-  /**
-   * The vertex array, as one of the two encodings `readVertices` decides between.
-   *
-   * Inverts `buildVertexGeometry` / `encodeNamedWeights`: the run is unweighted
-   * when it is exactly as long as the coordinate count the attachment declares,
-   * and a weight run otherwise. That length comparison is the parser's own.
-   */
   const geometry = (declaredPairs: number | undefined): void => {
-    const vertices = numbers(att.vertices);
-    if (vertices === undefined) return;
-    if (declaredPairs !== undefined && vertices.length === declaredPairs * 2) out.vertices = vertices;
-    else out.weights = decodeWeights(vertices, boneNames);
+    Object.assign(out, attachmentGeometry(att.vertices, declaredPairs, boneNames));
   };
 
   const vertexCount = typeof att.vertexCount === 'number' ? att.vertexCount : undefined;
@@ -1660,34 +1369,6 @@ function ingestAttachment(
   return carriedType === undefined ? { name: att.name, ...rest } : { type: carriedType, name: att.name, ...rest };
 }
 
-/**
- * Why a `sequence` block cannot be carried as written, or `null` when it can —
- * the rig spec's own refusals (`checkRigSequence`), stated about a file.
- *
- * Every one of them is a series the parser loads into something other than
- * what the file says (issue #729): no `count` is 0 regions, a `setup` past the
- * end is clamped, a fraction names a region like `stem1.5`.
- */
-function sequenceBlockRefusal(seq: unknown): string | null {
-  if (typeof seq !== 'object' || seq === null || Array.isArray(seq)) {
-    return 'a sequence is an object of `count`, `start`, `digits` and `setup`';
-  }
-  const block = seq as JsonObject;
-  if (block.count === undefined) {
-    return 'it states no `count`, and `readSequence` reads 0 — the attachment loads holding no region and draws nothing';
-  }
-  for (const [field, min] of [['count', 1], ['start', 0], ['digits', 0], ['setup', 0]] as const) {
-    const value = block[field];
-    if (value !== undefined && (typeof value !== 'number' || !Number.isInteger(value) || value < min)) {
-      return `\`${field}\` is ${JSON.stringify(value)}, and the rig spec takes a whole number of at least ${min} there`;
-    }
-  }
-  if (typeof block.setup === 'number' && block.setup >= (block.count as number)) {
-    return `\`setup\` ${block.setup} is past the end of a ${String(block.count)}-frame series, and \`Sequence.resolveIndex\` clamps it to the last frame`;
-  }
-  return null;
-}
-
 /** One animation. Inverts step 5 of `compile()` — the whole timeline half. */
 function ingestAnimation(
   animName: string,
@@ -1741,29 +1422,9 @@ function ingestAnimation(
     for (const raw of keys) {
       const key = obj(raw);
       const entry: JsonObject = { t: timeOf(key) };
-      const filled: string[] = [];
-      // The zero-field branch: `reset` IS the event, so the key carries no value
-      // and the spec spells that `null`.
-      entry.v =
-        shape.length === 0
-          ? null
-          : shape.map(([field, dflt]) => {
-              if (key[field] !== undefined) return key[field];
-              filled.push(field);
-              // A string default names another field of THIS key (`mixY` ->
-              // `mixX`); when that one is absent too the chain ends at 1, which
-              // is what `ConstraintChannel.dflt` holds for both.
-              if (typeof dflt !== 'string') return dflt;
-              return key[dflt] === undefined ? 1 : key[dflt];
-            });
-      if (filled.length > 0) {
-        // The key as the emitter will hold it — every channel stated — asked
-        // the one question the emitter asks of it.
-        const emitted: JsonObject = { ...key };
-        shape.forEach(([field], i) => (emitted[field] = (entry.v as JsonObject[string][])[i]));
-        const site = { object: emitted, previous: () => null };
-        restated += filled.filter((field) => row === undefined || !parserOmits(row, site, field)).length;
-      }
+      const filled = valueTrackKey(key, shape, row);
+      entry.v = filled.value;
+      restated += filled.restated;
       easing(key, entry);
       for (const field of Object.keys(key)) {
         if (field === 'time' || field === 'curve' || fields.includes(field)) continue;
@@ -2222,26 +1883,11 @@ function constraintGroup(
     let restated = 0;
     const ks = keys.map((raw) => {
       const key = obj(raw);
-      const entry: JsonObject = { t: typeof key.time === 'number' ? key.time : 0 };
-      seeT(entry.t as number);
-      const filled: string[] = [];
-      for (const field of fields) {
-        if (!stated.has(field)) continue;
-        if (key[field] !== undefined) entry[field] = key[field];
-        else {
-          const dflt = defaults[field];
-          // `mixY`'s default is the same key's own `mixX`, spelled as that field
-          // name in the table above.
-          entry[field] = typeof dflt === 'string' ? (key[dflt] !== undefined ? key[dflt] : defaults[dflt]) : dflt;
-          filled.push(field);
-        }
-      }
-      if (filled.length > 0) {
-        const emitted: JsonObject = { ...key };
-        for (const field of fields) if (entry[field] !== undefined) emitted[field] = entry[field];
-        const site = { object: emitted, previous: () => null };
-        restated += filled.filter((field) => row === undefined || !parserOmits(row, site, field)).length;
-      }
+      const t = typeof key.time === 'number' ? key.time : 0;
+      seeT(t);
+      const filled = constraintTrackKey(key, t, fields, stated, defaults, row);
+      const entry = filled.entry;
+      restated += filled.restated;
       if (key.curve === 'stepped') entry.ease = 'stepped';
       else if (key.curve !== undefined) entry.curve = key.curve;
       for (const field of Object.keys(key)) {

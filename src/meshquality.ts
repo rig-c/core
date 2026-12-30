@@ -1424,13 +1424,11 @@ function segmentMeetsPolygon(a: Pt, b: Pt, poly: readonly Pt[]): boolean {
 
 /** Distance between two segments that do not meet: the nearest of the four endpoint-to-segment distances. */
 function segmentDistance(a: Pt, b: Pt, c: Pt, d: Pt): number {
-  if (segmentsMeet(a, b, c, d)) return 0;
   return Math.min(distanceToSegment(a, c, d), distanceToSegment(b, c, d), distanceToSegment(c, a, b), distanceToSegment(d, a, b));
 }
 
-/** Distance from a segment to a closed polygon's region: 0 when they meet, else to its nearest edge. */
-function segmentToPolygon(a: Pt, b: Pt, poly: readonly Pt[]): number {
-  if (segmentMeetsPolygon(a, b, poly)) return 0;
+/** Distance to the nearest polygon edge after segmentMeetsPolygon ruled out contact. */
+function disjointDistance(a: Pt, b: Pt, poly: readonly Pt[]): number {
   let best = Infinity;
   const n = poly.length;
   for (let i = 0; i < n; i++) best = Math.min(best, segmentDistance(a, b, poly[i], poly[(i + 1) % n]));
@@ -1517,14 +1515,19 @@ function runsAlongOuterBoundary(a: Pt, b: Pt, poly: readonly Pt[], transition: n
  * read on its own: an exemption from one never removes another's bound.
  */
 export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [number, number], region: RefinementRegion): boolean {
+  return heldDistance(a, b, region) !== null;
+}
+
+/** Return the distance with the decision so density rows need no second polygon walk. */
+function heldDistance(a: Pt, b: Pt, region: RefinementRegion): number | null {
   const poly: readonly Pt[] = region.polygon;
-  if (segmentMeetsPolygon(a, b, poly)) return true;
+  if (segmentMeetsPolygon(a, b, poly)) return 0;
   const transition = region.transition;
-  if (!(transition > 0)) return false;
-  const d = segmentToPolygon(a, b, poly);
-  if (d > transition) return false;
-  if (d < transition - BAND_CONTACT_TOLERANCE) return true;
-  if (runsAlongOuterBoundary(a, b, poly, transition)) return true;
+  if (!(transition > 0)) return null;
+  const d = disjointDistance(a, b, poly);
+  if (d > transition) return null;
+  if (d < transition - BAND_CONTACT_TOLERANCE) return d;
+  if (runsAlongOuterBoundary(a, b, poly, transition)) return d;
   // Where on the edge each polygon side is touched: one point, or several apart.
   const length = hypot2(b[0] - a[0], b[1] - a[1]);
   let first = Infinity;
@@ -1538,7 +1541,7 @@ export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [nu
     first = Math.min(first, t);
     last = Math.max(last, t);
   }
-  return (last - first) * length > BAND_CONTACT_TOLERANCE;
+  return (last - first) * length > BAND_CONTACT_TOLERANCE ? d : null;
 }
 
 /**
@@ -1551,8 +1554,8 @@ export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [nu
 export function regionEdgeBound(a: readonly [number, number], b: readonly [number, number], regions: readonly RefinementRegion[]): number | null {
   let bound: number | null = null;
   for (const region of regions) {
-    if (!edgeIsHeldByRegion(a, b, region)) continue;
-    const d = segmentToPolygon(a, b, region.polygon);
+    const d = heldDistance(a, b, region);
+    if (d === null) continue;
     const here = d === 0 ? region.maxEdgeLength : r6(region.maxEdgeLength + region.grade * d);
     if (bound === null || here < bound) bound = here;
   }
@@ -2566,7 +2569,7 @@ function regionRows(input: MeshMeasureInput, outline: MeshOutline, hullPolygon: 
     return record.meets;
   };
   const heldOf = (region: RefinementRegion, e: Edge): number | null => {
-    const held = (): number | null => (edgeIsHeldByRegion(points[e.a], points[e.b], region) ? segmentToPolygon(points[e.a], points[e.b], region.polygon) : null);
+    const held = (): number | null => heldDistance(points[e.a], points[e.b], region);
     const record = readingOf(region)?.entry(points[e.a], points[e.b]);
     if (record === undefined) return held();
     if (record.held === undefined) record.held = held();

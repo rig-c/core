@@ -17,7 +17,7 @@ import {
   coreDump,
   type OracleDocument,
 } from '../../../tools/pose_oracle.ts';
-import { gridRound, readModel } from '../../../src/core/index.ts';
+import { CoreInputError, gridRound, readModel } from '../../../src/core/index.ts';
 import {
   constraintReachLines,
   gateBuilt,
@@ -28,7 +28,7 @@ import {
   type SteppedCensusField,
 } from '../../../tools/core_gate.ts';
 import { sampleTime, type TimelinePlant } from '../../../src/core/animation.ts';
-import { physicsState, stepPhysics, stepSchedule, type CorePhysicsRecord } from '../../../src/core/constraints_physics.ts';
+import { freshStepContext, physicsState, stepPhysics, stepSchedule, type CorePhysicsRecord } from '../../../src/core/constraints_physics.ts';
 import { type StepAnim, type Obj, type Keyed, type CoreContext } from './context.ts';
 import { type runCc } from './cc.ts';
 import { type runCq } from './cq.ts';
@@ -429,6 +429,125 @@ export function runCk(
       'issue #956: the rules hold together in the update order, a physics constraint re-posing what later ones read. The bones are normal or onlyTranslation because the other three modes are posed by ./world.ts to the grid but not to the bit, and a step amplifies a last-bit difference (src/core/constraints_physics.ts, *What is not exact*)',
     );
   });
+
+  if (parent) {
+    const refusal = (run: () => unknown): string => {
+      try {
+        run();
+        return 'accepted';
+      } catch (err: unknown) {
+        return err instanceof CoreInputError ? err.message : String(err);
+      }
+    };
+    const bones = [{ name: 'root' }];
+    const setup = (fields: Obj = {}) => stepPair(bones, [{ type: 'physics', name: 'spring', bone: 'root', x: 1, ...fields }], {});
+    const parsed = readModel(setup().model).constraints[0].record;
+    if (parsed?.kind !== 'physics') throw new Error('the physics refusal probe did not read its setup');
+    const world = () => ({ a: 1, b: 0, c: 0, d: 1, worldX: 0, worldY: 0 });
+
+    const stepProbes: string[] = [];
+    const checkSetup = (record: CorePhysicsRecord) => {
+      const ctx = freshStepContext();
+      const why = refusal(() => stepPhysics(record, world(), 1, ctx));
+      const expected = `physics constraint "spring": step is ${record.step}, expected a finite number greater than 0`;
+      if (!why.startsWith(expected) || ctx.states.size !== 0) stepProbes.push(expected + ', got ' + why + ' with ' + ctx.states.size + ' states');
+    };
+    for (const fps of [-60, 0]) {
+      const record = readModel(setup({ fps }).model).constraints[0].record;
+      if (record?.kind !== 'physics' || !Object.is(record.step, 1 / fps)) stepProbes.push(`setup reader lost step ${1 / fps} before A23 could read it`);
+      else checkSetup(record);
+    }
+    checkSetup({ ...parsed, step: 0 });
+    checkSetup({ ...parsed, step: NaN });
+    const active = stepPhysics({ ...parsed, massInverse: -1 }, world(), 1, freshStepContext());
+    const muted = freshStepContext();
+    if (!active || stepPhysics({ ...parsed, mix: 0 }, world(), 1, muted) || muted.states.size !== 0) {
+      stepProbes.push('finite signed inverse mass or the muted no-op changed');
+    }
+
+    for (const { step, remaining, x, scaleX, velocity } of [
+      // The first subtraction progresses by one ulp and the second rounds away.
+      { step: Number.EPSILON / 2, remaining: 1.5 + Number.EPSILON, x: 1, scaleX: 0, velocity: 'xVelocity' },
+      { step: Number.MIN_VALUE, remaining: 1, x: 0, scaleX: 1, velocity: 'scaleVelocity' },
+    ] as const) {
+      const ctx = freshStepContext();
+      ctx.phase = 'update';
+      const state = physicsState(ctx, parsed.name);
+      state.pending = false;
+      state.remaining = remaining;
+      // Stop a regressed loop before it can hang the suite.
+      let writes = 0;
+      let latest = state[velocity];
+      Object.defineProperty(state, velocity, {
+        get: () => latest,
+        set: (value: number) => {
+          if (++writes > 4) throw new Error('probe stopped a non-progressing integrator');
+          latest = value;
+        },
+      });
+      const stalled = x > 0 ? 1.5 : remaining;
+      const why = refusal(() => stepPhysics({ ...parsed, step, x, scaleX }, world(), 1, ctx));
+      const expected = 'physics constraint "spring": subtracting step ' + step + ' from remaining time ' + stalled + ' gave ' + stalled + ', expected a strictly smaller remainder';
+      if (why !== expected) stepProbes.push(velocity + ' got ' + why + ', expected ' + expected);
+    }
+    say(
+      'CK16_THE_PHYSICS_STEP_REFUSES_UNUSABLE_SETTINGS_AND_NONPROGRESS_BY_NAME',
+      stepProbes.length === 0,
+      probeDetail(stepProbes.length === 0, stepProbes, 'four invalid steps and stalled subtraction in both integrators refused by name, authored setup reciprocals still available to A23, finite signed inverse mass and valid muted pose accepted'),
+      'issue #1956 protects integration at the step boundary, including a remainder that stalls after an earlier subtraction advanced it',
+    );
+
+    const scheduleProbes: string[] = [];
+    for (const dt of [0, -0.125, Infinity, -Infinity, NaN]) {
+      // An empty schedule lets a missing guard fail the assertion without spinning.
+      const why = refusal(() => stepSchedule('grid', 1, 0, dt));
+      const expected = 'physics step schedule: dt is ' + dt + ', expected a finite number greater than 0';
+      if (why !== expected) scheduleProbes.push('dt ' + dt + ': ' + why);
+    }
+    const schedule = stepSchedule('grid', 0.5, 3, 0.1875);
+    if (JSON.stringify(schedule) !== JSON.stringify([[], [0.1875, 0.25], [0.4375, 0.5]])) scheduleProbes.push('valid interval gave ' + JSON.stringify(schedule));
+    say(
+      'CK17_THE_PHYSICS_SCHEDULE_REFUSES_NONPOSITIVE_AND_NONFINITE_INTERVALS_BY_NAME',
+      scheduleProbes.length === 0,
+      probeDetail(scheduleProbes.length === 0, scheduleProbes, 'five invalid intervals refused even for an empty schedule, and a valid interval still reaches each sample with a short final step'),
+      'issue #1956 requires a finite positive sampling interval before building a schedule',
+    );
+
+    const timelineProbes: string[] = [];
+    const withKeys = (physics: Keyed) => stepPair(bones, [{ type: 'physics', name: 'spring', bone: 'root', x: 1 }], { a: { physics } }).model;
+    const overflow = Number.MAX_VALUE;
+    for (const { kind, key, field, value, rounded } of [
+      { kind: 'reset', key: { time: overflow }, field: 'time', value: overflow, rounded: Infinity },
+      { kind: 'wind', key: { time: overflow, value: 1 }, field: 'time', value: overflow, rounded: Infinity },
+      { kind: 'wind', key: { time: 0, value: overflow }, field: 'value', value: overflow, rounded: Infinity },
+      { kind: 'wind', key: { time: 0, value: -overflow }, field: 'value', value: -overflow, rounded: -Infinity },
+    ]) {
+      const why = coreRefusal(withKeys({ spring: { [kind]: [key] } }));
+      const expected = '"' + kind + '".keys[0]: physics constraint "spring" ' + field + ' ' + value + ' rounds to ' + rounded + ', expected a finite float32 ' + field;
+      if (!why.includes(expected)) timelineProbes.push('expected ' + expected + ', got ' + why);
+    }
+    const maxFloat32 = 2 ** 128 - 2 ** 104;
+    const roundDown = maxFloat32 + 2 ** 102;
+    const collision = 1 + Number.EPSILON;
+    const legal = withKeys({
+      spring: { wind: [{ time: 1, value: roundDown }, { time: collision, value: Number.MIN_VALUE }] },
+      '': { wind: [{ time: 0, value: -roundDown }] },
+    });
+    const keyed = readModel(legal).animations[0].constraints.physicsKeyed ?? [];
+    const [namedWind, globalWind] = keyed;
+    if (keyed.length !== 2 || namedWind?.name !== 'spring' || globalWind?.name !== '*'
+      || namedWind.keys.length !== 2 || namedWind.keys[0].time !== 1 || namedWind.keys[1].time !== 1
+      || namedWind.keys[1].stated?.time !== collision || namedWind.keys[0].values[0] !== maxFloat32
+      || namedWind.keys[1].values[0] !== 0 || globalWind.keys[0]?.values[0] !== -maxFloat32) {
+      timelineProbes.push('legal wildcard overlap, rounded time collision or finite endpoint values changed');
+    }
+    say(
+      'CK18_PHYSICS_TIMELINES_REFUSE_FLOAT32_OVERFLOW_AND_KEEP_FINITE_ROUNDINGS',
+      timelineProbes.length === 0,
+      probeDetail(timelineProbes.length === 0, timelineProbes, 'overflowing reset and parameter times and both signs of overflowing value refused by key path, finite saturation rounding, underflow, equal rounded times and wildcard overlap accepted'),
+      'issue #1956 judges finiteness after float32 conversion and keeps the existing order rule on stated times',
+    );
+  }
 
   return { stepOptions, plantedRecord, REMAINDER_DROPPED, stepPair, ckModels, stepSpine, oneStepProbe, someComponents, stepCompare, settingValue, STEP_DTS };
 }

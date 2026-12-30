@@ -1,3 +1,7 @@
+import { MESH_KIND_NOTES, memberReportLines, SCALE_PRODUCT_NOTE, asParsed, keyTimeOf, scaleProduct } from './explain_report.ts';
+import { framesAtRefusal, WALK_STEPS_HELD, prerollRefusal, environmentRefusal, readPassThroughFlag, readSeamFlag, readAngleRangeFlag } from './render_limits.ts';
+import { overlapsRecord, PHYSICS_NONE_LINE, physicsSteppedOf, physicsLine } from './render_report.ts';
+import { cmdDelegate } from './delegate.ts';
 import { boundaryComparison } from '../boundary.ts';
 import { sampleParallax, parallaxPlate } from '../parallax_render.ts';
 import { textureScaleReading, textureScaleLines, TEXTURE_SCALE_FPS } from '../texture_scale.ts';
@@ -32,22 +36,21 @@ import type { DeformSurvey } from '../deformsurvey.ts';
 import { deformReportBlock } from '../deformreport.ts';
 import { type DiffAnimationPair, diffLines, diffSkeletons } from '../diff.ts';
 import { findingLine, ingest, type IngestFinding, IngestSpecRefused, type IngestStage } from '../ingest.ts';
-import { PARSER_DEFAULTS, parserReading } from '../keyorder.ts';
 import { MODEL_DOCUMENT_FILE, modelDocument } from '../model.ts';
 import { parseMotionSpec } from '../motion.ts';
 import { splitMesh, SplitError } from '../meshsplit.ts';
 import { parseRigSpec } from '../rig.ts';
 import { type InspectCompare, type InspectFrame, InspectError, inspectCandidate, INSPECT_DEFAULT_FPS, legendText, readBonePatterns, readShow, readTimes, readZoom } from '../inspect.ts';
 import { FOLDS_FILE, foldLine, foldsFileOf, foldsOf, foldsText, setupFaultLine } from '../folds.ts';
-import { AngleRangeError, angleRangeLine, type AngleRangeReading, angleRangesOf, type BonePair, readBonePairs } from '../anglerange.ts';
+import { AngleRangeError, angleRangeLine, type AngleRangeReading, angleRangesOf } from '../anglerange.ts';
 import { outsideLine, outsideViewport, pinnedRecord, readViewportBox, viewportOfFramesFile, ViewportError } from '../viewportpin.ts';
-import { PASS_THROUGH_FILE, passFrameLine, type PassPair, passSummaryLine, passThroughFileOf, passThroughOf, passThroughText, PassThroughError, readPassPairs } from '../passthrough.ts';
+import { PASS_THROUGH_FILE, passFrameLine, passSummaryLine, passThroughFileOf, passThroughOf, passThroughText, PassThroughError } from '../passthrough.ts';
 import { encodePng, type Plate } from '../../tools/plate.ts';
 import { LOOP_SEAM_FILE, LOOP_WRAP_FILE, loopSampleFile, loopSeamPixels, type LoopSeamBar } from '../render_loop_seam.ts';
 import { OVERLAPS_FILE, OverlapError, overlapLine, overlapPlate, overlapsFileOf, overlapsOf, overlapsPlateFile, overlapsText, plateParticipants, staticLine } from '../overlaps.ts';
 import { buildSheetSet, SHEET_MANIFEST_FILE, type SheetSetPack, SheetUsageError, sheetRigNameOf, sheetSidecarRecord, sheetSourceOf } from '../sheet.ts';
-import { readSeamPairs, SEAM_FILE, seamFileOf, seamLine, SeamError, type SeamPair, seamsOf, seamText, setupCellReader } from '../seam.ts';
-import { environmentCollisions, environmentFrame, EnvironmentError, environmentResponse, readEnvironmentSchedule, type EnvironmentStep } from '../environment.ts';
+import { SEAM_FILE, seamFileOf, seamLine, SeamError, seamsOf, seamText, setupCellReader } from '../seam.ts';
+import { EnvironmentError, environmentResponse, readEnvironmentSchedule, type EnvironmentStep } from '../environment.ts';
 import { estimatePose, poseLines, type PoseOptions } from '../pose.ts';
 import { BACKGROUND, contactSheet, type Frame, FRAMES_SIDECAR, FRAMES_SPEC, frameSetDir, FrameSetDirError, frameSetDirs, type FrameSet, type FramesSidecar, framingViewport, GEOMETRY_FILE, geometryFileOf, geometryText, loadCandidate, POSER_NAMES, type PoserName, prerollStart, prerollWarmPoints, PROTOCOL_FPS, refuseUnchosen, renderFrame, sampleAll, sampleAnimation, sampleLoopWrap, sampleSetupPose, SETUP_POSE_DIR, SHEET_FILE, SHEET_TILE, sidecarViewport, type SkeletonFacts, type SlotSubset, SlotSubsetError, throughPoser, type Viewport, viewportFor } from '../render_shared.ts';
 import { type CompileResult } from '../types.ts';
@@ -56,94 +59,13 @@ import { cmdRepack } from './repack.ts';
 import { writeWhole } from './write_whole.ts';
 import { filesWrittenUnder, frameSetDirOnRecord, readRenderInputs, realDir, RENDER_RUN_FILE, RENDER_RUN_TEMP_FILE, renderRunArgv, runStampClock, runStampPackage, spelledDir, spelledInput, writeRenderRunStamp } from './run_stamp.ts';
 import { GUIDE_FILE, GUIDE_RULE_TABLES_ELSEWHERE, guideAnswer, refusalLine } from '../guide.ts';
-import { ATLAS_ABSENT, BOOLEAN_FLAGS, COMMANDS, type CommandRun, DelegateError, modelTextBeside, resolveBuild, type BuildGate, runBuild, PACKAGE_ROOT, DEFAULT_CHAINFIT_OUT, DEFAULT_POSE_OUT, DEFAULT_SKILLS_DIR, ExplainError, GuideError, printAlphaClips, meshBudget, meshDepthNote, meshFit, meshInfluenceNote, PAGE_GRID_UNLOCATED, readAnimationFlag, readChainFitInputs, readJsonFile, readPageEdges, readPoserFlag, readSheetFormat, readSkeletonText, readVersion, requireSkillsInstall, resolveCut, resolveDrawable, runCheck, SkillsInstallError, STAGELESS_FRAMING, UsageError, writeJson, documentStageBeside } from './shared.ts';
+import { ATLAS_ABSENT, BOOLEAN_FLAGS, type CommandRun, modelTextBeside, resolveBuild, type BuildGate, runBuild, PACKAGE_ROOT, DEFAULT_CHAINFIT_OUT, DEFAULT_POSE_OUT, DEFAULT_SKILLS_DIR, ExplainError, GuideError, printAlphaClips, meshBudget, meshDepthNote, meshFit, meshInfluenceNote, PAGE_GRID_UNLOCATED, readAnimationFlag, readChainFitInputs, readJsonFile, readPageEdges, readPoserFlag, readSheetFormat, readSkeletonText, readVersion, requireSkillsInstall, resolveCut, resolveDrawable, runCheck, SkillsInstallError, STAGELESS_FRAMING, UsageError, writeJson, documentStageBeside } from './shared.ts';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
-
-const MESH_KIND_NOTES: Record<CompileResult['meshes'][number]['kind'], string> = {
-  ring: 'ring      rim ring pinned on the window edge, seam ring pinned on the mask contour, aperture moves',
-  ribbon: 'ribbon    entry row pinned, rows share their weights so the strip lengthens without widening',
-  contour: 'contour   the art\'s own silhouette, every vertex pinned to the slot bone (geometry, not a deformation)',
-  grid: 'grid      a lattice over the part window at stated column and row positions, every vertex pinned to the slot bone',
-  segments: 'segments  a lattice over the part\'s alpha, every vertex weighted by distance to the bone segments it names',
-  authored: 'authored  geometry rigc did not build; it assumes nothing about the topology',
-};
-
-/**
- * The `MEMBER` report block — a group track's per-member values, side by side
- * (issue #295).
- *
- * ## Why side by side is the whole point
- *
- * The complaint that filed #295 was not the line count. `gallery/portrait`'s
- * held yaw put six sibling bones' `translatex` in six separate tracks, and the
- * reason that is bad is that **nobody can see a wrong sign in a column that is
- * eighty lines from its neighbours.** FACE §3 makes the same argument from the
- * other side: a residual is 1–6 units where a total is 30–40, and the split is
- * *an auditing decision before it is a rigging one*. So the report's job is to
- * put the numbers in the arrangement the audit needs — one row per member, one
- * block per key — which is exactly the arrangement the emitted format cannot
- * have, because Spine keys one bone per timeline.
- *
- * ## It quotes; it does not re-derive
- *
- * The same rule as the `DEFORM` block. Every value here is the one the compiler
- * **emitted**, carried on `result.trackDerivations`, so the block and the
- * artifact cannot disagree. `derived` and `formula` are the model's own strings
- * from `src/trackgen.ts`, so the block names the closed form the spec stated
- * rather than a second reading of it.
- *
- * ## What it deliberately does not print
- *
- * **Tracks whose members all share one value** — the ordinary `groups` entry.
- * There is one number there and the timelines above already show it on every
- * member; a table of six identical rows would be a tautology, and the block
- * exists to make a *difference* visible. `look_l`/`look_r` in the worked example
- * are exactly that case and they are right to be absent from here.
- *
- * **`stagger`.** A per-member time offset is printed as it always was — on each
- * member's own timeline, where the shifted key times are. Repeating it here
- * would put one lag in two places.
- */
-function memberReportLines(result: CompileResult): string[] {
-  if (result.trackDerivations.length === 0) return [];
-  const out: string[] = [
-    '',
-    'group members  (the per-member values of one track, side by side — issue #295)',
-    '  ..    a row per member and a block per key, because a wrong sign is visible in a column of six and',
-    '  ..    invisible in six tracks. Values are the EMITTED ones, so this and the artifact cannot disagree',
-    '  ..    a group whose members all share one value is not here: there is one number and the timelines',
-    '  ..    above already carry it. `stagger` is not here either — the shifted key times are on those timelines',
-  ];
-  for (const entry of result.trackDerivations) {
-    const states =
-      entry.model === null
-        ? 'stated per member'
-        : `derive ${entry.model.kind}  ${entry.model.stated}  -> ${entry.model.projection === 'shift' ? 'the displacement' : 'the narrowing'}`;
-    out.push(
-      `  MEMBER  ${entry.animation}  ${entry.targetKind} "${entry.target}".${entry.property}  ` +
-        `t=${entry.time.toFixed(6)}  ${entry.members.length} member(s)  ${states}`,
-    );
-    if (entry.model !== null) {
-      out.push(`          ${entry.model.formula}`);
-      for (const line of entry.model.derived) out.push(`            ${line}`);
-    }
-    const width = Math.max(6, ...entry.members.map((m) => m.member.length));
-    for (let i = 0; i < entry.members.length; i++) {
-      const m = entry.members[i];
-      const value = Array.isArray(m.value) ? m.value.join(', ') : JSON.stringify(m.value);
-      // The model's own row carries the two inputs that produced the value — the
-      // coordinate it read off the rig and the depth the spec stated — because
-      // "5.513" alone is a number a reader can only take on trust, and `−62` and
-      // `150` beside it are a claim they can check.
-      const from = entry.model === null ? '' : `  <- ${entry.model.members[i].at >= 0 ? ' ' : ''}${entry.model.members[i].at} at depth ${entry.model.members[i].depth}`;
-      out.push(`            ${m.member.padEnd(width)}  ${value.padStart(12)}${from}`);
-    }
-  }
-  return out;
-}
+export { framesAtRefusal } from './render_limits.ts';
+export { overlapsRecord, PHYSICS_NONE_LINE, physicsSteppedOf, physicsLine } from './render_report.ts';
+export { spawnKeepsEmptyArguments, emptyArgumentRefusal, shellWord, delegateArguments, notInstalledRefusal, bunFloorRefusal } from './delegate.ts';
 
 /**
  * The `DEFORM` report block — what each deform key does to the geometry, per key
@@ -213,75 +135,6 @@ function deformReportLines(result: CompileResult, exempt: ReadonlySet<string>, p
     throw err;
   }
   return deformReportBlock(survey, result.deformTransforms, exempt);
-}
-
-/**
- * The header the `scale` rows carry, because the figure beside them lies without
- * it.
- *
- * ⛔ Three things it has to say, and each one is a way the number is wrong if
- * taken at face value:
- *   - it is the key's OWN factor. A nonuniform parent shears its children, so
- *     the drawn area is not this product;
- *   - a key that moved only one axis has no product to state, and gets none
- *     rather than an invented 1 on the other;
- *   - a uniform scale has a product too, and it is a zoom rather than a squash.
- */
-const SCALE_PRODUCT_NOTE =
-  '..  x·y is the key\'s own local area factor: ~1.00 is the volume kept, and it is a READING, never a rule — ' +
-  'a nonuniform parent shears this, and a uniform scale has a product without being a squash';
-
-/**
- * `x·y` for a `scale` key that states both, and nothing otherwise.
- *
- * ⭐ Why it is here at all: `explain` ALREADY prints this reading for the other
- * spelling of squash and stretch. A `transform: affine` deform key reports
- * `area x1.020800`, which is exactly its own `0.88 × 1.16` — so the author who
- * reaches for the advanced spelling is told whether the volume held and the
- * author who reaches for the cheap one is not, while `docs/MOTION.md` §7 points
- * a first candidate at the cheap one on purpose. That asymmetry is the defect;
- * this is not a new kind of number (issue #377).
- *
- * 🔒 A reading and never an assertion. `deformReportLines` states the test a
- * geometric figure has to pass to become a gate — no legitimate counter-example
- * — and this fails it in quantity: a shadow, a zoom, a cartoon squash that
- * gains mass on purpose. Volume preservation is a style commitment no spec can
- * declare, so a bar here would be one consumer's house style failing correct
- * foreign data. There is no honest SKIP either: an absent declaration is not
- * "nothing to measure", it is "no way to know what was meant".
- */
-/**
- * An emitted key as the 4.3 parser reads it: every field its kind's
- * `PARSER_DEFAULTS` row lists and the key leaves out, at the row's value, then
- * the key's own fields. The emitter leaves a field at its parser default out
- * (issue #716), so a report that reads the file needs the row to say what the
- * runtime reads there — and reads it from the one table the emitter used.
- */
-function asParsed(kind: string, key: Record<string, unknown>): Record<string, unknown> {
-  const row = PARSER_DEFAULTS[kind];
-  if (row === undefined) return key;
-  const site = { object: key, previous: () => null };
-  const filled: Record<string, unknown> = {};
-  for (const field of Object.keys(row)) {
-    const value = parserReading(row, site, field);
-    if (value !== undefined) filled[field] = value;
-  }
-  return { ...filled, ...key };
-}
-
-/** An emitted key's time as the parser reads it — `0` where the key leaves it out. */
-function keyTimeOf(kind: string, key: Record<string, unknown>): unknown {
-  return asParsed(kind, key).time;
-}
-
-function scaleProduct(timelineName: string, key: Record<string, unknown>): string {
-  if (timelineName !== 'scale') return '';
-  const x = key.x;
-  const y = key.y;
-  // Both axes, or nothing: a key that moved one axis has no area factor, and
-  // defaulting the other to 1 would invent the very number being reported.
-  if (typeof x !== 'number' || typeof y !== 'number') return '';
-  return `  x·y=${(x * y).toFixed(4)}`;
 }
 
 /**
@@ -588,164 +441,6 @@ export function readFramesAtFlag(flags: Record<string, string>): number[] | unde
     seen.add(value);
   }
   return [...seen].sort((a, b) => a - b);
-}
-
-/**
- * Out-of-range refusal for `--frames-at` across every set this invocation
- * renders (issue #1831): names the set, the offending index and that set's
- * last index, before anything is written.
- */
-export function framesAtRefusal(
-  framesAt: readonly number[],
-  fps: number,
-  sets: ReadonlyArray<{ name: string; animation: string | null; last: number }>,
-): string | null {
-  for (const set of sets) {
-    for (const index of framesAt) {
-      if (index < 0 || index > set.last) {
-        const target = set.animation === null ? `setup-pose set ${JSON.stringify(set.name)}` : `animation ${JSON.stringify(set.animation)}`;
-        return (
-          `--frames-at: frame ${index} is out of range for ${target} at ${fps} fps ` +
-          `(last index is ${set.last}, valid indices 0..${set.last} across ${set.last + 1} sampled frame(s))`
-        );
-      }
-    }
-  }
-  return null;
-}
-
-/** The most steps a walk's step list holds: the longest array the language makes (`2^32 − 1`). */
-const WALK_STEPS_HELD = 2 ** 32 - 1;
-
-/**
- * The refusal of a pre-roll this candidate, at this rate, would not walk (issue
- * #1684), each a frame set from rest printed under a flag that says it is warm,
- * or a walk that could not be taken:
- *
- * - a skeleton with no animation, whose one frame is the setup pose;
- * - a skeleton that declares no physics constraint, where nothing carries from
- *   one loop into the next;
- * - a set drawn that spans no frame at `fps`, whose loop takes no step;
- * - a walk longer than a step list holds (`WALK_STEPS_HELD`), which would
- *   otherwise die on the array's own error rather than on a name.
- *
- * `durations` are the poser's, of the sets this run draws; `physics` the
- * physics constraints the skeleton declares.
- */
-function prerollRefusal(preroll: number, fps: number, durations: ReadonlyArray<{ name: string; duration: number }>, physics: readonly string[]): string | null {
-  if (durations.length === 0) return `--preroll ${preroll}: the skeleton has no animation — its one frame is the setup pose, where nothing loops and no physics step runs`;
-  if (physics.length === 0) {
-    return `--preroll ${preroll}: the skeleton declares no physics constraint, so nothing carries from one loop into the next and the loop recorded would be the render from rest`;
-  }
-  const still = durations.find(({ duration }) => Math.round(duration * fps) === 0);
-  if (still !== undefined) {
-    return (
-      `--preroll ${preroll}: "${still.name}" lasts ${still.duration}s, which is 0 frames at ${fps} fps — a loop of it walks no step, so no pre-roll ` +
-      'moves its physics. Name another set with --animation, or raise --fps'
-    );
-  }
-  for (const { name, duration } of durations) {
-    // `prerollTimes`' own length, counted rather than built: the grid before the wrap, the step onto it, and the loop recorded.
-    const steps = prerollWarmPoints(prerollStart(duration, preroll), fps) + Math.round(duration * fps);
-    if (steps > WALK_STEPS_HELD) return `--preroll ${preroll}: "${name}" would walk ${steps} steps at ${fps} fps, more than a walk's step list holds (${WALK_STEPS_HELD})`;
-  }
-  return null;
-}
-
-/**
- * The refusals of a well-formed schedule that this candidate, at this rate,
- * would quietly not draw (issue #1416) — each one a render that would print a
- * plausible frame set showing nothing the schedule asked for:
- *
- * - a skeleton with no animation, whose one frame is the setup pose, where no
- *   physics step runs;
- * - a half the schedule changes that no physics constraint answers — none
- *   states it non-zero and no animation keys it — so every frame would draw as
- *   without the flag;
- * - two steps on one frame of the render's grid, the first never posed;
- * - a step after the last frame of every set drawn.
- *
- * `durations` are the poser's, of the sets this run draws.
- */
-function environmentRefusal(given: string, steps: readonly EnvironmentStep[], skeletonText: string, fps: number, durations: ReadonlyArray<{ name: string; duration: number }>): string | null {
-  if (durations.length === 0) return `--environment ${given}: the skeleton has no animation — its one frame is the setup pose, where no physics step runs, so no environment moves it`;
-  const response = environmentResponse(skeletonText);
-  if (response.declared.length === 0) return `--environment ${given}: the skeleton declares no physics constraint, so no environment moves anything in it`;
-  for (const half of ['wind', 'gravity'] as const) {
-    const changing = steps.map((step, i) => (step[half] === undefined ? -1 : i)).filter((i) => i >= 0);
-    if (changing.length > 0 && response[half].length === 0) {
-      return (
-        `--environment ${given}: entry ${changing[0]} changes ${half}, and no physics constraint answers it — [${response.declared.map((n) => JSON.stringify(n)).join(', ')}] each state ${half} 0 and no animation keys it — ` +
-        `so every frame would draw as it does without the schedule. A constraint's own ${half} is its response (AUTHORING §4.6)`
-      );
-    }
-  }
-  const collision = environmentCollisions(steps, fps)[0];
-  if (collision !== undefined) {
-    return (
-      `--environment ${given}: entries [${collision.entries.join(', ')}] (t ${collision.entries.map((i) => steps[i].t).join(', ')}) land on one frame at ${fps} fps — frame ${collision.frame}, ` +
-      `t=${(collision.frame / fps).toFixed(4)}s — so entry ${collision.entries[0]} would never be posed. Raise --fps, or merge them`
-    );
-  }
-  const lastFrames = durations.map(({ name, duration }) => ({ name, last: Math.round(duration * fps) }));
-  const longest = lastFrames.reduce((a, b) => (b.last > a.last ? b : a));
-  const late = steps.findIndex((step) => environmentFrame(step.t, fps) > longest.last);
-  if (late >= 0) {
-    return (
-      `--environment ${given}: entry ${late}'s t ${steps[late].t} falls after the last frame of every set drawn — the longest, "${longest.name}", ends at frame ${longest.last}, ` +
-      `t=${(longest.last / fps).toFixed(4)}s at ${fps} fps — so it would change nothing`
-    );
-  }
-  return null;
-}
-
-/**
- * `--pass-through <cloth>:<leg>[,…]` read against the skeleton's slots (issue
- * #1413, `../passthrough.ts`), or refused as a usage error before anything is
- * posed: a malformed list, an empty name, a slot the skeleton does not have, a
- * pair named twice — each by its entry. `undefined` without the flag.
- */
-function readPassThroughFlag(raw: string | undefined, facts: SkeletonFacts): PassPair[] | undefined {
-  if (raw === undefined) return undefined;
-  try {
-    return readPassPairs(raw, facts.slots.map((slot) => slot.name));
-  } catch (err) {
-    if (err instanceof PassThroughError) throw new UsageError(err.message);
-    throw err;
-  }
-}
-
-/**
- * `--seam <a>:<b>[,…]` read against the skeleton's slots (issue #1456,
- * `../seam.ts`), or refused as a usage error before anything is posed: a
- * malformed list, an empty name, a slot the skeleton does not have, a slot paired
- * with itself, a pair named twice in either order — each by its entry.
- * `undefined` without the flag.
- */
-function readSeamFlag(raw: string | undefined, facts: SkeletonFacts): SeamPair[] | undefined {
-  if (raw === undefined) return undefined;
-  try {
-    return readSeamPairs(raw, facts.slots.map((slot) => slot.name));
-  } catch (err) {
-    if (err instanceof SeamError) throw new UsageError(err.message);
-    throw err;
-  }
-}
-
-/**
- * `--angle-range`'s pairs, read against the skeleton's bones (issue #1414,
- * `../anglerange.ts`), or refused as a usage error before anything is posed: a
- * malformed list, an empty name, a bone the skeleton does not have, a bone read
- * against itself, a pair named twice — each by its entry. `undefined` without the flag.
- */
-function readAngleRangeFlag(raw: string | undefined, facts: SkeletonFacts): BonePair[] | undefined {
-  if (raw === undefined) return undefined;
-  try {
-    return readBonePairs(raw, facts.bones.map((bone) => bone.name));
-  } catch (err) {
-    if (err instanceof AngleRangeError) throw new UsageError(err.message);
-    throw err;
-  }
 }
 
 /** A box `render` was given rather than fitting one (issue #1414): the box flag's numbers, or an earlier render's grid. */
@@ -1605,43 +1300,6 @@ export function cmdRender(flags: Record<string, string>, record?: { raw: readonl
     join(outRoot, FRAMES_SIDECAR),
     ...(flags['boundary-from'] === undefined ? [] : [join(outRoot, 'boundary.json')]),
   ]);
-}
-
-/**
- * `frames.json`'s record of one set's overlap reading (issue #1480), so a reader that cannot open a plate still has
- * the figures: the file, how many pairs cover anything, how many of them are static layering, how many plates were
- * drawn, and every pair that moves with its frame count and its most pixels — the figures its line prints.
- */
-export function overlapsRecord(file: ReturnType<typeof overlapsFileOf>, plates: number): NonNullable<FrameSet['overlaps']> {
-  return {
-    file: OVERLAPS_FILE,
-    pairs: file.pairs.length,
-    static: file.pairs.filter((p) => !p.varies).length,
-    plates,
-    moving: file.pairs.filter((p) => p.varies).map((p) => ({ under: p.under, over: p.over, frames: p.frames, most: p.most })),
-  };
-}
-
-/** `render`'s line for a rig that declares no physics constraint (issue #1467): nothing was stepped because nothing could be. */
-export const PHYSICS_NONE_LINE = 'physics: none in this rig — it declares no physics constraint, so no frame steps one';
-
-/** The physics constraints any frame of a set stepped (issue #1467), by name in code-unit order. */
-export function physicsSteppedOf(frames: readonly Frame[], fps: number): { stepped: string[]; fps: number } {
-  const names = new Set<string>();
-  for (const frame of frames) for (const name of frame.physics ?? []) names.add(name);
-  return { stepped: [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), fps };
-}
-
-/**
- * `render`'s `physics:` line for one set (issue #1467): how many constraints were stepped at the set's rate, and — when
- * fewer than the rig declares — the ones that took no step, by name, with why a constraint takes none.
- */
-export function physicsLine(stepped: readonly string[], declared: readonly string[], fps: number, frames: number, physicsMode?: 'off'): string {
-  const head = `physics: ${stepped.length} constraint(s) stepped at ${fps} fps`;
-  const idle = declared.filter((name) => !stepped.includes(name));
-  if (idle.length === 0) return head;
-  const why = physicsMode === 'off' ? '--physics off suppresses every physics constraint' : frames === 1 ? 'a single pose takes no step' : 'inactive, or a mix of 0, on every frame';
-  return `${head} — ${idle.length} of the ${declared.length} declared took none: ${idle.map((n) => JSON.stringify(n)).join(', ')} (${why})`;
 }
 
 /** Warning-only reading, independent of build and of raster output. */
@@ -2966,204 +2624,6 @@ export const MODEL_AND_TEXT_GATE: BuildGate = {
   },
   look: (outDir) => `rigc: look at it: rigc render --candidate ${outDir}`,
 };
-
-/**
- * Where a delegated package's `package.json` resolves, or `null` (issue #1457).
- *
- * ⚖️ Node's `node_modules` lookup — `<dir>/node_modules/<package>` for the
- * directory and then each of its ancestors, nearest first — from two places in
- * this order, the first answer winning:
- *
- *   1. the working directory — the project `npm i -D <package>` installed it
- *      into, which is what the refusal tells a caller to run, so a project's
- *      own install is the one its command line reaches;
- *   2. this package's root — where an install of rig-c sits beside it in the
- *      same `node_modules` and the command was run from somewhere else.
- *
- * 🚨 Walked here rather than asked of the runtime's resolver: Bun's resolves a
- * package it cannot find, from a directory with no `node_modules` above it, by
- * installing it on demand into its global cache — measured, a directory with
- * none resolved `@rig-c/review` there — so "not installed" would never be
- * refused, and asking would reach the network. `NODE_PATH` and the global
- * folders are not read: what the refusal tells a caller to run never puts a
- * package there. The bin is read off the `package.json` found, not resolved.
- */
-function resolveDelegate(name: string): string | null {
-  for (const from of [process.cwd(), PACKAGE_ROOT]) {
-    for (let dir = resolve(from); ; dir = dirname(dir)) {
-      const manifest = join(dir, 'node_modules', name, 'package.json');
-      if (existsSync(manifest)) return manifest;
-      if (dirname(dir) === dir) break;
-    }
-  }
-  return null;
-}
-
-/**
- * Whether the Bun running this hands an empty argument to a process it starts
- * (issue #1465). Bun 1.2.0 (then the declared minimum) does not: `["a", "", "b"]`
- * reaches the child as `["a", "b"]`, through `spawnSync` and `Bun.spawnSync`
- * alike and whatever the child is; 1.4.2 hands it over. That is measured here
- * rather than read off a version number, by starting this Bun twice with
- * `-e` and comparing how many arguments arrived: `[pad, "x"]` and
- * `[pad, "", "x"]` differ by one exactly where the empty one survives. The pad
- * is there because 1.2.0's `-e` also swallows the first argument after the
- * script; it is the same on both runs, so the difference is the empty one's.
- */
-export function spawnKeepsEmptyArguments(): boolean {
-  const count = (args: string[]): string =>
-    spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.argv.length))', ...args], { encoding: 'utf8' }).stdout;
-  return Number(count(['pad', '', 'x'])) === Number(count(['pad', 'x'])) + 1;
-}
-
-/**
- * The refusal for a delegated command line this Bun cannot hand over whole, or
- * `null` (issue #1465): an empty argument, under a Bun that drops one, would
- * reach the package with the others and nothing would say so. `keeps` is asked
- * only when there is an empty argument, so a command line without one never
- * starts the probe.
- */
-export function emptyArgumentRefusal(pkg: string, raw: readonly string[], keeps: () => boolean, bun: string): string | null {
-  const at = raw.indexOf('');
-  if (at < 0 || keeps()) return null;
-  return (
-    `argument ${at + 1} is empty, and Bun ${bun}, the Bun running this, drops an empty argument when it starts a process — ` +
-    `${pkg} would receive the others without it, and nothing would say so. Give it a value, or run rigc under a Bun that keeps it`
-  );
-}
-
-/**
- * One argument as a POSIX shell reads it back (issue #1486): left bare when it is made only of characters no shell
- * treats specially, otherwise single-quoted with each `'` spelled `'\''`. The empty argument is `''`. Deterministic
- * — the same argument always prints the same word — so a guidance line naming the flags a caller gave is one string.
- */
-export function shellWord(arg: string): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg)) return arg;
-  return `'${arg.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * What a delegating command hands its bin, and the build directory it was pointed at (issue #1486). A delegate that
- * names a `bareTarget` subcommand treats a first argument that is none of its `subcommands` and does not start with
- * `-` (`--help`, `-h`, `--` and every flag pass through) as a target: `rigc review <dir> …` hands over
- * `open <dir> …`. Every other command line — no argument at all, an empty first argument, or a subcommand — is handed
- * over as given, and `target` is `null`.
- */
-export function delegateArguments(delegate: { subcommands?: readonly string[]; bareTarget?: string }, raw: readonly string[]): { argv: string[]; target: string | null } {
-  const first = raw[0];
-  if (delegate.bareTarget === undefined || first === undefined || first === '' || first.startsWith('-') || (delegate.subcommands ?? []).includes(first)) {
-    return { argv: [...raw], target: null };
-  }
-  return { argv: [delegate.bareTarget, ...raw], target: first };
-}
-
-/**
- * The refusal for a delegated package that does not resolve (issue #1486): `REVIEW_NOT_INSTALLED` and two guidance
- * lines — the command that installs it, and the one that runs it once without installing, carrying `argv` (what the
- * bin would have been handed, a bare target already spelled `open <dir>`) word for word. With nothing to carry, the
- * second line names the target it needs as `<output>`. Nothing reads the terminal, so it is the same on a TTY and
- * off one, and rigc runs neither line: an install and a one-off fetch both change state the caller did not ask for.
- */
-export function notInstalledRefusal(pkg: string, argv: readonly string[]): string {
-  const words = argv.length === 0 ? ['open', '<output>'] : argv.map(shellWord);
-  return (
-    `REVIEW_NOT_INSTALLED: ${pkg} is not installed beside this project or beside rig-c, and rigc does not install it — ` +
-    `install it, or run it once without installing:\n` +
-    `bun add -d ${pkg}\n` +
-    `bunx ${pkg} ${words.join(' ')}`
-  );
-}
-
-/**
- * The refusal for a delegated package whose manifest declares a Bun floor the running Bun is under, or `null`
- * (issue #1486). The floor is read off the resolved package's own `engines.bun`, never written here: a package that
- * declares none has no floor to hold. Only `>=X.Y.Z` is read; any other range shape is refused by name rather than
- * guessed at (`REVIEW_BUN_RANGE_UNREAD`). A running version with a pre-release tag is below its own release, as
- * semver orders them.
- */
-export function bunFloorRefusal(pkg: string, engines: unknown, running: string): string | null {
-  if (engines === undefined) return null;
-  const isObject = typeof engines === 'object' && engines !== null && !Array.isArray(engines);
-  const range = isObject ? (engines as Record<string, unknown>).bun : undefined;
-  if (isObject && range === undefined) return null;
-  const floor = typeof range === 'string' ? /^\s*>=\s*(\d+)\.(\d+)\.(\d+)\s*$/.exec(range) : null;
-  if (floor === null) {
-    const what = isObject ? `engines.bun ${JSON.stringify(range)}` : `engines ${JSON.stringify(engines)}`;
-    return `REVIEW_BUN_RANGE_UNREAD: ${pkg} declares ${what}, and rigc reads only ">=X.Y.Z" — it did not guess whether Bun ${running} satisfies it`;
-  }
-  const found = /^(\d+)\.(\d+)\.(\d+)(-\S*)?/.exec(running);
-  const below = ((): boolean => {
-    if (found === null) return true;
-    for (let i = 1; i <= 3; i++) {
-      const a = Number(found[i]);
-      const b = Number(floor[i]);
-      if (a !== b) return a < b;
-    }
-    return found[4] !== undefined;
-  })();
-  return below ? `REVIEW_BUN_TOO_OLD: Bun ${running}, ${pkg} needs ${range as string}` : null;
-}
-
-/**
- * A delegating command's body (`CommandDoc.delegate`, issue #1457): resolve the
- * package's bin and run it under the Bun running this — the bin is a Bun script
- * — with stdio inherited, then exit with its code, or die by its signal the way
- * `bin/rigc.cjs` does, so a caller reads what it would have read running the bin
- * itself: stdout is the bin's byte for byte, stderr the bin's plus only the
- * launcher's own refusals, the exit code the bin's.
- *
- * Issue #1486 put four things in front of the spawn, in this order, each a
- * refusal by name with exit 2 and nothing on stdout: a bare target that is not a
- * directory (`REVIEW_OUTPUT_MISSING <path>`, read before the install because a
- * guidance line pointing at nothing is no guidance); the package absent
- * (`REVIEW_NOT_INSTALLED` and two guidance lines — never an install, never a
- * `bunx`); a Bun below the package's declared floor (`REVIEW_BUN_TOO_OLD`); an
- * empty argument this Bun would drop (issue #1465). The argument list is the
- * caller's, a bare target prefixed with `open`, and nothing else: no
- * `--reference` is derived, because no build rigc writes records the clip it was
- * retargeted from.
- */
-function cmdDelegate(command: string, raw: readonly string[]): void {
-  const delegate = COMMANDS.find((c) => c.name === command)?.delegate;
-  if (delegate === undefined) throw new Error(`internal: ${command} names no delegate`);
-  const { argv, target } = delegateArguments(delegate, raw);
-  if (target !== null && !(existsSync(target) && statSync(target).isDirectory())) {
-    throw new DelegateError(
-      `REVIEW_OUTPUT_MISSING ${target}: ${existsSync(target) ? 'it is not a directory' : 'nothing is there'} — \`rigc review <dir>\` opens a build's output directory, ` +
-        `and the first argument is read as one because it is none of ${(delegate.subcommands ?? []).join(', ')} and does not start with "-" (\`rigc review -- <arg>\` hands it over as it is)`,
-      2,
-    );
-  }
-  const manifest = resolveDelegate(delegate.package);
-  if (manifest === null) throw new DelegateError(notInstalledRefusal(delegate.package, argv), 2);
-  const read = readJsonFile(manifest) as { bin?: unknown; engines?: unknown };
-  const bins = read.bin;
-  const relativeBin = typeof bins === 'object' && bins !== null ? (bins as Record<string, unknown>)[delegate.bin] : undefined;
-  const bin = typeof relativeBin === 'string' ? join(dirname(manifest), relativeBin) : null;
-  if (bin === null || !existsSync(bin)) {
-    throw new DelegateError(
-      `${delegate.package} at ${dirname(manifest)} ${bin === null ? `declares no "${delegate.bin}" bin` : `declares the "${delegate.bin}" bin ${String(relativeBin)}, which is not there`} — bun add -d ${delegate.package}`,
-      2,
-    );
-  }
-  const old = bunFloorRefusal(delegate.package, read.engines, process.versions.bun ?? 'unknown');
-  if (old !== null) throw new DelegateError(old, 2);
-  const dropped = emptyArgumentRefusal(delegate.package, argv, spawnKeepsEmptyArguments, process.versions.bun ?? 'unknown');
-  if (dropped !== null) throw new DelegateError(dropped, 2);
-  // 🔒 The `--` is Bun's, not the bin's: Bun 1.2.0 and 1.4.2 alike drop one `--` standing right after the script, so
-  // `rigc review -- <dir>` reached the bin as `<dir>` (measured, issue #1486). One given here is the one dropped, and
-  // the arguments after it arrive as they were.
-  const ran = spawnSync(process.execPath, [bin, '--', ...argv], { stdio: 'inherit' });
-  // ⚠️ The exit and the signal are read before `error`: Bun 1.2.0 (then the declared minimum) sets `error` on every
-  // child that exits non-zero, so reading it first refused review's own exit 7 as "could not run". `error` is a
-  // launch that failed only where the child left neither a status nor a signal.
-  if (typeof ran.status === 'number') process.exit(ran.status);
-  if (ran.signal !== null) {
-    process.kill(process.pid, ran.signal);
-    return;
-  }
-  throw new DelegateError(`could not run ${bin}: ${ran.error?.message ?? 'it left no exit status and no signal'}`, 1);
-}
 
 /**
  * split — one authored mesh's pieces, proposed as one mesh each (issue #1414).

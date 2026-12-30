@@ -14,7 +14,11 @@
  * anything it imports: the bodies that reach the runtime are
  * `./spine_commands.ts`'s, which only `cli.ts` imports.
  */
-import { type AtlasRegion, DEFAULT_PACK_SHAPE, DEFAULT_PADDING, DEFAULT_PAGE_EDGES, DEFAULT_PAGE_SIZE, PACK_SHAPES, packAtlas, type PackInput, packFootprints, type PackShape, PAGE_EDGES, type PageEdges, pageFootprint } from '../atlas.ts';
+import { UsageError, MissingFlagError, REPEATABLE_FLAGS, parseArgs } from './args.ts';
+import { meshDepthNote, meshInfluenceNote, meshFit, meshBudget } from './mesh_report.ts';
+import { DEFAULT_BALLOT, DEFAULT_LEDGER, DEFAULT_SKILLS_DIR, FLAG_MEANINGS, FLAG_VALUES } from './flag_help.ts';
+import { packInputs, pageRectangle, packPageFigures, packLine } from './build_pack.ts';
+import { DEFAULT_PACK_SHAPE, DEFAULT_PADDING, DEFAULT_PAGE_EDGES, DEFAULT_PAGE_SIZE, PACK_SHAPES, packAtlas, type PackShape, PAGE_EDGES, type PageEdges } from '../atlas.ts';
 import { realDir, realKeepingName, spelledDir, spelledInput, spelledKeepingName, RUN_STAMP_FILE, readRunInputs, type RunInput, runStampClock, runStampPackage, runStampPath, writeRunStamp } from './run_stamp.ts';
 import { copyAtlasPages, plannedPageCopies } from '../emit.ts';
 import {
@@ -32,40 +36,21 @@ import {
 import type { VerdictLists } from '../assertions/harness.ts';
 import type { AssertionProfile } from '../assertions/kinds.ts';
 import { BallotError, MAX_CANDIDATES, MIN_CANDIDATES } from '../ballot.ts';
-import { BONEDIST_SPEC, IDENTITY_CORRESPONDENCE } from '../correspondence.ts';
-import { ANCHOR_MAX_RESIDUAL, ANCHOR_MAX_UNEXPLAINED, ChainFitError, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN, DEFAULT_MIN_LEVER_PX, DEFAULT_MIN_VISIBLE, DEFAULT_PASSES } from '../chainfit.ts';
+import { IDENTITY_CORRESPONDENCE } from '../correspondence.ts';
+import { ChainFitError } from '../chainfit.ts';
 import { checkAgainstFrames, CheckError, type CheckOptions, CheckPlates, type CheckReport } from '../check.ts';
 import { compile, CompileError, droppedStateReason, headerBoundsOf, type CompileOptions } from '../compile.ts';
-import { depthStepLevels, type FoldLimit, type TurnCeiling } from '../depth.ts';
-import { FOLDS_FILE } from '../folds.ts';
-import { DRAWN_ALPHA, PASS_THROUGH_FILE, PASS_THROUGH_RUN } from '../passthrough.ts';
-import { SEAM_FILE } from '../seam.ts';
-import { OVERLAPS_FILE } from '../overlaps.ts';
-import { DEFAULT_SHEET_FORMAT, SHEET_FORMATS, SHEET_MANIFEST_FILE, SHEET_MANIFEST_SPEC, SHEET_PADDING, SHEET_PAGE_SIZE, type SheetFormat } from '../sheet.ts';
+import { DEFAULT_SHEET_FORMAT, SHEET_FORMATS, SHEET_PADDING, SHEET_PAGE_SIZE, type SheetFormat } from '../sheet.ts';
 import { readViewportBox, ViewportError } from '../viewportpin.ts';
 import { parseJsonWithPosition } from '../json-position.ts';
 import { RUNG_IDS } from '../ladder.ts';
 import { MODEL_DOCUMENT_FILE, MODEL_DOCUMENT_SPEC, modelDocument, spineFileSha256 } from '../model.ts';
 import { compileErrorLine, nearestNames } from '../guide.ts';
 import { PACKAGE_ROOT, readPackageMeta, readVersion } from '../package_meta.ts';
-import { DEFAULT_MAX_RESIDUAL, DEFAULT_SCALE_MAX, DEFAULT_SCALE_MIN, PoseError } from '../pose.ts';
-import {
-  CandidateAtlasError,
-  CandidatePairError,
-  GEOMETRY_FILE,
-  GeometryError,
-  POSER_NAMES,
-  PoserChoiceError,
-  frameSetDir,
-  frameSetSuffix,
-  FRAMES_SIDECAR,
-  type PoserName,
-  PROTOCOL_FPS,
-  SETUP_POSE_DIR,
-  UnframeablePoseError,
-} from '../render_shared.ts';
+import { DEFAULT_SCALE_MAX, DEFAULT_SCALE_MIN, PoseError } from '../pose.ts';
+import { CandidateAtlasError, CandidatePairError, GeometryError, POSER_NAMES, PoserChoiceError, frameSetDir, frameSetSuffix, FRAMES_SIDECAR, type PoserName, PROTOCOL_FPS, SETUP_POSE_DIR, UnframeablePoseError } from '../render_shared.ts';
 import { IngestError, type IngestStage } from '../ingest.ts';
-import { InspectError, DEFAULT_SHOW, DIM_KEEP, INSPECT_DEFAULT_FPS, ON_GRID_FRAMES, SHOW_SPELLINGS } from '../inspect.ts';
+import { InspectError, INSPECT_DEFAULT_FPS } from '../inspect.ts';
 import { NotAPngError } from '../png.ts';
 import { RepackError } from '../repack.ts';
 import { SplitError } from '../meshsplit.ts';
@@ -75,6 +60,9 @@ import { routeConsoleLogThroughWriteWhole, StdoutWriteError } from './write_whol
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
+export { UsageError, MissingFlagError, BOOLEAN_FLAGS, REPEATABLE_FLAGS, parseArgs } from './args.ts';
+export { meshDepthNote, meshInfluenceNote, PAGE_GRID_UNLOCATED, meshFit, meshBudget } from './mesh_report.ts';
+export { DEFAULT_BALLOT, DEFAULT_LEDGER, DEFAULT_SKILLS_DIR } from './flag_help.ts';
 
 /**
  * One entry of a cuts.json, every path relative to the cuts.json file.
@@ -95,18 +83,6 @@ export interface CutEntry {
 
 export type CutTable = Record<string, CutEntry>;
 
-export class UsageError extends Error {}
-
-/**
- * A usage error that is one required flag missing from a spelled-out cut —
- * printed as its one line and exit 2, without the usage block under it (issue
- * #1466). The catalogue under `--out is required` buried the only line that
- * said what to add, which is `PoseError`'s reason for printing alone. Still a
- * `UsageError`, so every reader that asks whether an invocation was refused
- * reads it as one.
- */
-export class MissingFlagError extends UsageError {}
-
 /** The `<value>` each flag of a spelled-out cut takes, for the line that names a missing one. */
 const CUT_FLAG_VALUES = { rig: '<rig.json>', motion: '<motion.json>', out: '<dir>' } as const;
 
@@ -126,96 +102,6 @@ export class ExplainError extends Error {}
 // The reader moved to `../package_meta.ts` (issue #1230), so a library module can read
 // the version without loading the CLI; every name it had here is re-exported unchanged.
 export { PACKAGE_ROOT, readPackageMeta, readVersion };
-
-// ---------------------------------------------------------------------------
-// argument parsing
-// ---------------------------------------------------------------------------
-
-/**
- * The flags that are switches rather than `--flag value` pairs.
- *
- * Listed by name rather than inferred from "the next argument looks like a
- * flag": inferring it would turn `--out --json report.json` — a real typo, a
- * missing value — into a silently accepted switch plus a stray positional.
- *
- * ⚠️ This set and `FLAG_VALUES` are two halves of one statement, and they are
- * the halves a reader and the parser read separately: a flag absent from
- * `FLAG_VALUES` is printed bare in every usage line and flag table, and a flag
- * present here is the only kind the parser will accept bare. `all-bones` was in
- * one half and not the other for two releases — documented bare in `bonedist`'s
- * usage line, in the shared flag table, and in the hint `src/bonedist.ts` prints
- * under a truncated bone table, while the parser fell through to the value
- * branch and answered the caller who followed that hint with `rigc: --all-bones
- * needs a value` (issue #328). `CLI10`/`CLI11` in `selftest.ts` now hold the two
- * halves together by reading `--help` rather than by naming a flag.
- */
-export const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(['all', 'all-frames', 'all-bones', 'help', 'copy-images', 'again', 'pack', 'copy', 'geometry', 'seam-cells', 'folds', 'extremes', 'extremes-only', 'overlaps', 'sheet', 'loop-seam', 'accept-skeleton-differences', 'keep-pages', 'dim']);
-
-/**
- * The flags a command is allowed to spell more than once.
- *
- * `vote --candidate` is, because a ballot is *by definition* several
- * candidates; `preview --candidate` is, because a pane per candidate on one
- * page is what an agent otherwise builds by hand (issue #837); and `diff --as`
- * is, because a skeleton has as many shots as it has and one pairing per flag is the only spelling that keeps each pair a pair
- * (issue #720). Everywhere else a repeat is a mistake and is refused: `check
- * --candidate a --candidate b` used to take `b` silently, which is a report
- * about a rig the caller did not think they were asking about.
- */
-export const REPEATABLE_FLAGS: Record<string, ReadonlySet<string>> = {
-  vote: new Set(['candidate']),
-  diff: new Set(['as']),
-  preview: new Set(['candidate']),
-};
-
-/**
- * `--flag value` pairs plus the leftover positionals, in order.
- *
- * `lists` carries every occurrence of every flag and `flags` carries the last
- * one, so a command that wants a repeated flag reads `lists` and the ones that
- * do not are untouched by the addition. A name check runs before reading the
- * value so a misspelt flag can be refused even when it has no value.
- */
-export function parseArgs(
-  argv: string[],
-  repeatable: ReadonlySet<string> = new Set(),
-  checkFlagName?: (name: string) => void,
-): { flags: Record<string, string>; lists: Record<string, string[]>; positional: string[] } {
-  const flags: Record<string, string> = Object.create(null);
-  const lists: Record<string, string[]> = Object.create(null);
-  const positional: string[] = [];
-  const take = (name: string, value: string): void => {
-    if (flags[name] !== undefined && !repeatable.has(name)) {
-      throw new UsageError(
-        `--${name} was given more than once (${JSON.stringify(flags[name])} then ${JSON.stringify(value)}); ` +
-          'this command takes it once',
-      );
-    }
-    flags[name] = value;
-    (lists[name] ??= []).push(value);
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg.startsWith('--')) {
-      const eq = arg.indexOf('=');
-      const name = arg.slice(2, eq === -1 ? undefined : eq);
-      checkFlagName?.(name);
-      if (eq !== -1) {
-        take(name, arg.slice(eq + 1));
-      } else if (BOOLEAN_FLAGS.has(name)) {
-        take(name, 'true');
-      } else {
-        const next = argv[i + 1];
-        if (next === undefined || next.startsWith('--')) throw new UsageError(`${arg} needs a value`);
-        take(name, next);
-        i++;
-      }
-    } else {
-      positional.push(arg);
-    }
-  }
-  return { flags, lists, positional };
-}
 
 /**
  * Read and parse a JSON file the caller named on the command line — a cuts
@@ -326,255 +212,6 @@ export function resolveCut(flags: Record<string, string>, command: 'build' | 'ex
   // line, rather than against the table's directory.
   if (flags['atlas-in'] !== undefined) opts.atlasInPath = spelledInput(flags['atlas-in'], 'file');
   return { label: flags.cut, opts };
-}
-
-/**
- * One line per mesh kind on this cut, printed above the table.
- *
- * A legend rather than a heading: the heading used to describe the ring tier
- * unconditionally, so a build whose only mesh was a ribbon or a contour got a
- * sentence about a rim ring and a seam it does not have.
- */
-/**
- * What a depth map and a soft region put on a mesh, when it named either.
- *
- * The digests are the reason this prints at all: a claim about a rig can name
- * WHICH sheet produced it, and two runs a reader believes differ can be shown to
- * have read the same pixels. The ranges and counts are what say the input
- * reached the geometry rather than merely being resolved — a `carried 0` never
- * gets here (it is refused) and a `ramped 0` is a hard-edged mask, which is
- * legal and usually not what somebody meant.
- */
-/**
- * One axis's two ceilings, as `+31.41 / -18.03`, or what is unbounded on it.
- *
- * ⚠️ `none` and a number are different claims and are printed differently. A
- * sheet with no gradient along an axis cannot fold anything on it AT ANY ANGLE,
- * which is a fact about the sheet worth reading; printing `90` for it would be
- * a limit nothing measured.
- */
-function ceilingPair(axis: { positive: FoldLimit | null; negative: FoldLimit | null }): string {
-  const one = (l: FoldLimit | null, sign: string) => (l === null ? `${sign}none` : `${sign}${l.degrees.toFixed(2)}°`);
-  return `${one(axis.positive, '+')} / ${one(axis.negative, '-')}`;
-}
-
-/**
- * The same axis's two 1st percentiles, each with its ratio to the ceiling above
- * it and the population it came out of — `+64.80° x1.003 of 5988`.
- *
- * ⭐ The ratio is the whole point and it is printed rather than judged. A
- * ceiling set by the FORM is the floor of a band: the steepest region of a
- * smooth sheet has area, so the 1st percentile sits a fraction of a percent
- * above the minimum. A ceiling set by one bad texel has 99 % of the mesh
- * surviving to the form's angle while the reported number collapses — 64.58°
- * against 6.08° for one texel of 160,000, with the percentile unmoved at 64.80°
- * in both ([#412](https://github.com/rig-c/core/issues/412),
- * `bench/studies/2026-09-05-noise` §6).
- *
- * Three spellings, three different claims, for the reason `ceilingPair` prints
- * `none` rather than 90: `+none` is a side nothing folds on at all, `+unranked
- * of 36` is a side whose population is too small for a first percentile to be
- * anything but the minimum itself, and a number is a measurement.
- *
- * ⛔ No threshold lives here. What ratio means what is in `docs/AUTHORING.md`
- * §3.4, because a number rigc printed an adjective beside would be a policy the
- * compiler invented out of a measurement — and `A39` would go on refusing at the
- * raw angle either way.
- */
-function spreadPair(axis: { positive: FoldLimit | null; negative: FoldLimit | null }): string {
-  const one = (l: FoldLimit | null, sign: string) =>
-    l === null
-      ? `${sign}none`
-      : l.p1 === null
-        ? `${sign}unranked of ${l.count}`
-        : `${sign}${l.p1.toFixed(2)}° x${(l.p1 / l.degrees).toFixed(3)} of ${l.count}`;
-  return `${one(axis.positive, '+')} / ${one(axis.negative, '-')}`;
-}
-
-/** The tightest of the four, so the line that names a triangle names the right one. */
-function tightestFold(c: TurnCeiling): { kind: string; sign: string; limit: FoldLimit } | null {
-  const all = [
-    { kind: 'yaw', sign: '+', limit: c.yaw.positive },
-    { kind: 'yaw', sign: '-', limit: c.yaw.negative },
-    { kind: 'pitch', sign: '+', limit: c.pitch.positive },
-    { kind: 'pitch', sign: '-', limit: c.pitch.negative },
-  ].filter((e): e is { kind: string; sign: string; limit: FoldLimit } => e.limit !== null);
-  if (all.length === 0) return null;
-  return all.reduce((best, e) => (e.limit.degrees < best.limit.degrees ? e : best));
-}
-
-export function meshDepthNote(m: CompileResult['meshes'][number]): string {
-  const parts: string[] = [];
-  if (m.depth) {
-    parts.push(
-      `depth "${m.depth.image}" ${m.depth.digest} near=${m.depth.near} zScale=${m.depth.zScale} ` +
-        `z=[${m.depth.range[0]}, ${m.depth.range[1]}]`,
-    );
-    // Directly under the sheet's own line, because it is the other half of
-    // "what did this mesh read": `z=[…]` says how much of the map's range
-    // reached the vertices, and this says how many of them read a texel that
-    // draws nothing (issue #449). Reported only when there is something to
-    // report, so a mesh whose every vertex sits on drawn art gains no line.
-    //
-    // ⭐ A `contour` gets the OTHER half of the sentence, because rigc built
-    // that outline and knows what it is: `buildContourMesh` returns
-    // `hullVertices: points.length` over `offsetPolygon(simplified, margin)`,
-    // so every vertex of a contour mesh is the traced silhouette pushed out by
-    // the margin — there are no interior vertices for the count to be about.
-    // Nothing is derived, inferred or thresholded to say so; it is what the
-    // generator returns, and `generatedHullAndEdges` already cross-checks that
-    // hull against the triangulation's own outline. Without it the line reads
-    // as a fault on every correct contour rig, which is a diagnostic authors
-    // learn to ignore.
-    // Withheld, and said where the count would have stood (issue #750): the
-    // part's texels could not be located on its page, so there is no count
-    // that is about this part.
-    if (m.depth.unlocated !== undefined) {
-      parts.push(`the count of vertices on undrawn texels is not measured: ${m.depth.unlocated}. ${PAGE_GRID_UNLOCATED}`);
-    } else if (m.depth.undrawn !== null && m.depth.undrawn > 0) {
-      parts.push(
-        `${m.depth.undrawn} of ${m.vertices} vertices sample a texel the part image does not draw — ` +
-          (m.kind === 'contour'
-            ? 'a contour\'s vertices are all traced outline, pushed out by the margin, so this is the topology and not the sheet'
-            : 'their z is the sheet\'s reading of somewhere the part is not'),
-      );
-    }
-    const c = m.depth.ceiling;
-    parts.push(`turn ceiling  yaw ${ceilingPair(c.yaw)}   pitch ${ceilingPair(c.pitch)}`);
-    const worst = tightestFold(c);
-    if (worst !== null) {
-      parts.push(`  1st pct     yaw ${spreadPair(c.yaw)}   pitch ${spreadPair(c.pitch)}`);
-    }
-    parts.push(
-      worst === null
-        ? `              nothing in this sheet folds: ${c.measured} triangle(s) measured, none with a depth gradient across it`
-        : `              first to fold: ${worst.kind} ${worst.sign} at ${worst.limit.degrees.toFixed(2)}°, ` +
-          `triangle ${worst.limit.triangle} [${worst.limit.ids.join(',')}], the sheet steps ` +
-          `${depthStepLevels(worst.limit.depthStep, m.depth.zScale).toFixed(2)} level(s) across it, ` +
-          // The same step over the range the mesh sampled (issue #448). A
-          // suffix and not a line of its own: it is an apposition on the step
-          // beside it, and the reading that matters is the two together — a
-          // discontinuity says "plenty of levels" and "nearly all of them" at
-          // once, and they have to be read in one breath to say the opposite.
-          `which is ${worst.limit.stepShare.toFixed(3)} of the range this mesh sampled` +
-          `${c.degenerate ? `; ${c.degenerate} triangle(s) too flat in setup to measure` : ''}`,
-    );
-  }
-  if (m.soft) {
-    parts.push(
-      `soft "${m.soft.mask}" ${m.soft.digest} -> ${m.soft.bone}, ${m.soft.carried} carried / ${m.soft.ramped} in the falloff`,
-    );
-  }
-  return parts.length === 0 ? '' : `\n        ${parts.join('\n        ')}`;
-}
-
-/**
- * The line under a `segments` mesh: how its bones share the vertices.
- *
- * ⭐ The weights are this generator's whole output, and the per-vertex numbers
- * are nowhere a reader can see them — so the three figures that say whether the
- * falloff did what was meant are printed where the mesh is: the most bones any
- * vertex binds (against `maxBones`), the mean, and how many vertices a single
- * bone owns outright. A named bone no vertex binds is said by name, because it
- * is in no weight and so in no other figure either.
- */
-export function meshInfluenceNote(m: CompileResult['meshes'][number]): string {
-  const inf = m.influence;
-  if (inf === undefined) return '';
-  const unbound = m.bones.filter((b) => !inf.bound.includes(b));
-  const single = m.vertices === 0 ? 0 : (inf.singleBone / m.vertices) * 100;
-  const joined = inf.keptCells - inf.artCells;
-  return (
-    `\n        influence  max ${inf.maxBones} bone(s) per vertex, mean ${inf.meanBones.toFixed(2)}, ` +
-    `${inf.singleBone} of ${m.vertices} vertices (${single.toFixed(2)}%) on a single bone` +
-    (unbound.length ? `; named and bound by no vertex: ${unbound.join(', ')}` : '') +
-    (inf.reach === undefined
-      ? ''
-      : `\n        reach      radius ${inf.reach.radius}px, ${inf.reach.shape}, ` +
-        `${inf.reach.across ? 'across entries' : 'nearest entry only'}, max ${inf.reach.max}: ` +
-        `${inf.reach.capped} of ${m.vertices} vertices had more links in reach than max (widest ${inf.reach.widest})`) +
-    `\n        lattice    cell ${inf.cell}px, ${inf.cols}x${inf.rows} cells, ${inf.artCells} with art, ${inf.keptCells} kept` +
-    (inf.islands > 1 || joined > 0
-      ? ` (${inf.islands} island(s) joined into one outline, ${joined} cell(s) added that hold no art)`
-      : '')
-  );
-}
-
-/**
- * Why a figure taken off a part's texels is withheld on a page whose file is
- * not the size its atlas declares — the tail of every line that withholds one
- * (issue #750). The page and its ratios come first, from `pageGridSaid`; this
- * says what that does to the reading and where the repair is named.
- */
-export const PAGE_GRID_UNLOCATED =
-  'rigc lifts a part off its page at the coordinates the atlas states, and on this file those are not where the ' +
-  "part's texels are, so a figure taken there would describe another part of the page. " +
-  '`A06_ATLAS_PAGE_SIZE_MATCHES_PNG` refuses the page by the same ratio and names the `scale:` header that states it';
-
-/**
- * What a mesh measured about its own fit against the art it names, or nothing
- * for a mesh with no art to measure against.
- *
- * Printed for authored geometry as well as for a `contour` (issue #277): the
- * figure is a measurement between the emitted triangles and the PNG, so it means
- * the same thing whoever drew the vertices, and the silence was the defect —
- * an octagon rim placed on a round part's silhouette clips its own ink outline
- * at 94.31% and used to print nothing at all.
- *
- * The hole is appended only when there is one, so the common line is unchanged.
- * It is the one figure in the report that a hole moves: `coverage` and
- * `overshoot` are both measured against the FILLED silhouette, so spanning an
- * interior hole is neither missing coverage nor reaching past anything, and an
- * unintentional hole — a gap in the art, a stroke that failed to join — bought
- * fill over transparent pixels with nothing anywhere saying so (issue #275).
- */
-export function meshFit(m: CompileResult['meshes'][number]): string {
-  // The fit is a measurement against the part's texels, and on a page whose
-  // file is not its declared size the region lift does not have them (issue
-  // #750). It printed 68.49% / 76.24px there for a mesh that measures 100.00% /
-  // 16.00px on the page it was packed from — two plausible numbers about
-  // another part of the picture. So the line says what was not measured and
-  // why, in the place the figures stood, and prints no figure.
-  if (m.fitWithheld !== undefined) return `  fit not measured: ${m.fitWithheld}. ${PAGE_GRID_UNLOCATED}`;
-  if (m.coverage === undefined) return '';
-  // A count of the plate's own cells, so on a `scale:` page it is texels and
-  // says so rather than borrowing the overshoot's unit beside it (issue #762).
-  const hole = m.holePixels ? `, enclosing ${m.holePixels}${m.pageScale === undefined ? 'px' : ' texel(s)'} of hole` : '';
-  return `  covers ${(m.coverage * 100).toFixed(2)}% of the art, reaching ${m.overshoot?.toFixed(2) ?? '?'}px past it${meshFitGrid(m)}${hole}`;
-}
-
-/**
- * The grid a fit was taken on, when it is not the drawing's own (issue #762).
- *
- * The overshoot is stated in the drawing's pixels on every route — the unit an
- * attachment's size is in — and on a page that declares a `scale:` other than
- * 1 it was measured on the page's texels and divided by that scale. So it
- * carries the coarser grid's step: on `scale: 0.5` a figure moves in steps of
- * 2.00px of the drawing, and it need not equal the figure the page it was
- * packed from reads except where the distance falls on whole texels. Said
- * beside the figure, and nothing at all on a loose part or a page at scale 1,
- * where the line is the one it always was.
- */
-function meshFitGrid(m: CompileResult['meshes'][number]): string {
-  if (m.pageScale === undefined) return '';
-  return (
-    ` (the drawing's pixels, measured on the page's texels at scale: ${m.pageScale} — a texel is ` +
-    `${(1 / m.pageScale).toFixed(2)}px of the drawing)`
-  );
-}
-
-/**
- * The triangle budget a `MESH` line is read against: the rig's, or nothing.
- *
- * 📐 It used to be the literal `80`, which was nobody's budget — the rig quoted
- * in issue #275 declared 64, `A13_MESH_BUDGET` measured against that 64
- * correctly, and the line an author actually reads printed 80. Under the default
- * `--profile spine` `A13` is `PROF`, so the printed number is the only budget
- * figure in the output and it has to be the declared one. A rig that declares
- * none says so in the same words `A13` SKIPs in, rather than being given a wall.
- */
-export function meshBudget(rig: CompileResult['rig']): string {
-  return rig.meshTriangleBudget === null ? '(no budget declared)' : `(budget ${rig.meshTriangleBudget})`;
 }
 
 /**
@@ -920,68 +557,6 @@ export const DEFAULT_POSE_OUT = 'pose.json';
 
 export const DEFAULT_CHAINFIT_OUT = 'chainfit.json';
 
-// ---------------------------------------------------------------------------
-// choosing between results — vote
-// ---------------------------------------------------------------------------
-//
-// ⭐ `preview` shows candidates and asks nothing; this shows two to four of them
-// side by side, hides where each came from, and takes an answer back. The rest of this toolchain is instruments, and it
-// should be — the vote opens only where the instruments have already run out.
-// See `src/ballot.ts` for why the ballot is ordered compile-first-vote-last,
-// why the labels are A and B, and why the record is hashes.
-//
-// Two modes on one command, because they share exactly one thing and it is the
-// contract between them: the ballot manifest. Splitting them would document
-// that format twice and let the halves drift.
-//
-//   rigc vote --candidate <a> --candidate <b> [--animation <n>] [--out ballot.html]
-//   rigc vote --record <result.json> [--ballot ballot.html] [--ledger votes.jsonl] [--again]
-
-export const DEFAULT_BALLOT = 'ballot.html';
-export const DEFAULT_LEDGER = 'votes.jsonl';
-
-// ---------------------------------------------------------------------------
-// skills install — put the shipped skills where an agent host looks (issues #831, #1672)
-// ---------------------------------------------------------------------------
-//
-// After `bun add -d @rig-c/core` (and sibling packages such as `@rig-c/parts` or
-// `@rig-c/play`) the skills sit at `node_modules/@rig-c/*/skills/`, which no
-// host reads. Codex, Gemini CLI and Antigravity all read
-// `<workspace>/.agents/skills/<name>/`, so this links every `skills/<name>/` this
-// package and every installed `@rig-c/*` or rig-c alias package ship into one
-// directory — `.agents/skills` under the working directory unless `--dir` says
-// otherwise.
-//
-// ⭐ The skills are found from `PACKAGE_ROOT/skills` and every `node_modules/@rig-c/*`
-// and rig-c alias package reachable from the working directory's and `PACKAGE_ROOT`'s
-// `node_modules` — never a loose `skills/` in the working directory itself. Two
-// paths that resolve (`realpathSync`) to the same skill folder are deduplicated;
-// two copies of the same product (`rig-c` ↔ `@rig-c/core`, `rig-<name>` ↔ `@rig-c/<name>`)
-// choose the project's `node_modules` copy over the running package and the scoped
-// package over the unscoped alias, printing which copy was chosen; two different
-// products shipping the same skill name refuse the call naming both sources and
-// write nothing.
-//
-// A RELATIVE symlink by default, so the directory survives the project being
-// moved or cloned elsewhere and an upgrade of the package is seen with no second
-// run. `--copy` writes the folder instead, for a host that does not follow a
-// linked skill folder.
-//
-// 🔒 **An entry that is already there and is not what this command would write is
-// refused by name, and then nothing at all is written.** The check runs over
-// every skill before the first write, so a refusal never leaves half an install
-// behind. The one entry that is NOT refused is the one this command would have
-// made — a link that already resolves to the same skill folder, however it is
-// spelled, or with `--copy` a folder whose files are byte for byte the package's
-// — and a run over only those says it had nothing to do. No lifecycle script
-// does this on install: a postinstall writing into a consumer's project root is
-// refused as design, and Bun does not run a dependency's lifecycle scripts
-// outside `trustedDependencies`, so half the installs would silently skip it.
-// ---------------------------------------------------------------------------
-
-/** The default `--dir`, resolved against the caller's working directory. */
-export const DEFAULT_SKILLS_DIR = '.agents/skills';
-
 export function requireSkillsInstall(positional: string[]): void {
   const [sub, ...extra] = positional;
   if (sub === undefined) {
@@ -1022,388 +597,6 @@ export class DelegateError extends Error {
 // ---------------------------------------------------------------------------
 // usage / per-command help
 // ---------------------------------------------------------------------------
-
-/**
- * One meaning per flag name, shared by every command that takes it — the
- * single place this project states what a flag means. AUTHORING.md §0 quotes
- * this table for `build`'s `--rig`/`--motion`/`--out`/`--images`/`--manifest`/
- * `--profile`; if the two ever disagree, this is the one the code runs.
- */
-const FLAG_MEANINGS: Record<string, string> = {
-  rig: 'the rig spec — skeleton structure',
-  motion: 'the motion spec — time',
-  out: 'directory for skeleton.json + skeleton.atlas (and, from build, skeleton.model.json); atlas page paths and skeleton.images are written relative to it',
-  images: "override the rig spec's own images directory (relative to your working directory)",
-  manifest: 'a cut manifest, for a rig with measured art behind it; a foreign skeleton has none',
-  'copy-images':
-    'also copy every referenced page PNG into --out and rewrite the atlas to the copies, so the directory is ' +
-    'self-contained enough to zip or commit on its own, and point skeleton.images at --out itself so the editor finds ' +
-    'the parts beside the skeleton on import (default: page paths still point at the source art)',
-  pack: 'arrange every part PNG onto shared atlas page(s) written into --out as real PNGs, instead of one page ' +
-    'per part. Lossless: every region is a byte-for-byte copy and nothing is resampled, trimmed or rotated ' +
-    '(default: one part, one page, pointing at the source art)',
-  'page-size': `largest page edge, --pack only (default ${DEFAULT_PAGE_SIZE}); pages are powers of two and the ` +
-    'one written is the smallest that holds the pack, spilling to more pages only when the set will not fit',
-  padding: `gutter each region reserves on every side, --pack only (default ${DEFAULT_PADDING}); it is filled by ` +
-    "extending the region's own edge pixels outwards, which is what stops a neighbour bleeding in",
-  'page-edges': `what a page's edges may be, --pack only (default ${DEFAULT_PAGE_EDGES}): pot is a power of two on ` +
-    'both; free tries every width from the widest part up, takes the height the placement needs and keeps ' +
-    'the least area — a smaller page, at the cost of region attachments sampling within 1 LSB of the loose ' +
-    'build rather than exactly',
-  'pack-shape': `what two packed rectangles may share, --pack only (default ${DEFAULT_PACK_SHAPE}): rect keeps every ` +
-    'region\'s cell apart; polygon packs a region that only meshes draw by its emitted hull, so a neighbour may ' +
-    'sit inside its rectangle where the hull is not, with the padding kept between footprints (so a mesh\'s ' +
-    'rectangle is its own bytes only where it can be sampled) — a region attachment stays its rectangle',
-  'atlas-in':
-    'resolve every part against the regions of this pre-packed .atlas instead of against loose PNGs — region ' +
-    'geometry (bounds/offsets/rotate) is read from the file and the atlas is re-emitted into --out, re-anchored',
-  cut: 'look up a named cut in --cuts <cuts.json>, instead of --rig/--motion/--out',
-  cuts: 'the cuts.json --cut names',
-  profile:
-    'which rulebook to check against (default: spine) — spine = valid Spine 4.3 that any runtime plays ' +
-    "correctly; rig-play = also this project's renderer/archetype policy",
-  atlas: "the candidate's atlas, when it is not beside the skeleton",
-  reference: 'the reference skeleton to pose beside the candidate — a directory or a skeleton.json path',
-  'reference-atlas': "the reference's atlas, when it is not beside the reference skeleton",
-  bones: `a bone correspondence — { "spec": "${BONEDIST_SPEC}", "bones": { "<candidate bone>": "<reference bone>" }, ` +
-    '"animations"?: { … } } — or `identity` to state that the two skeletons use the same names. An INPUT, never ' +
-    'derived: a candidate is entitled to its own vocabulary, so a mapping worked out here would be a guess reported ' +
-    'as a measurement',
-  'all-bones': 'print every bone pair, not just the worst by position',
-  geometry:
-    `also write ${GEOMETRY_FILE} into each frame directory: per frame, every bone's world transform and every ` +
-    "slot's region or mesh vertices in world units after skinning, plus each attachment's rest geometry — on the " +
-    'frames\' own grid and viewport. Not with --slot/--hide: the geometry is the whole pose whatever is drawn',
-  folds:
-    `also read which mesh triangles fold — turn over against the setup pose — and write ${FOLDS_FILE} into each frame ` +
-    'directory: per mesh, the frames with a folded triangle, the worst frame\'s count and which triangles, by index, ' +
-    'with where they are (the world box of their posed vertices) and how big (their setup-pose area, and its share of the mesh\'s). ' +
-    'One line per mesh that folds; a triangle degenerate or inverted at the setup pose is said once and never counted. ' +
-    'A reading, not a gate. Not with --slot/--hide: it reads every mesh the pose shows',
-  'pass-through':
-    `also read where a cloth slot passes through a leg slot, for each <cloth>:<leg> pair, and write ${PASS_THROUGH_FILE} into ` +
-    'each frame directory: the frames where the cloth draws over the leg and its drawn side lies inside the leg\'s drawn ' +
-    `outline by ${PASS_THROUGH_RUN} steps or more — rows read in the cloth's setup pose from its hem's corner up, the run stepped in ` +
-    'world units, one texel of the coarser drawing to a step — each with the depth and the world box. One line per pair, and one per frame that passes through. ' +
-    'The order is the declaration: the first name must draw over the second for a frame to be read. A reading, not a gate. ' +
-    'Each entry splits at the ":" where both sides are known slots (a name carrying "," cannot be addressed); an unknown slot, an ambiguous ":" split, a slot that draws on no frame, a malformed list and a pair named twice are refused by name. Not with --slot/--hide',
-  overlaps:
-    `also read which slot each frame drew over which, and write ${OVERLAPS_FILE} into each frame directory: per frame, every pair ` +
-    `of slots where the slot drawn later covers pixels the earlier one drew (drawn at ${DRAWN_ALPHA} of 255 or more, on the frames' own ` +
-    'pixels), with the pixel count and the pixel box. One OVERLAP line per pair that covers anything — the frames, and the most pixels ' +
-    'and the frame of them — and one line counting the pairs that cover the same pixels on every frame (layering the motion does not move). ' +
-    'Each frame with a moving pair also gets an outline plate, overlaps-f<NNNN>.png: every slot in a moving pair as its contour in its own ' +
-    'colour, dashed where a slot drawn later covers it, named at its top. The render reports what was drawn; who should be in front is the ' +
-    "author's, and the draw-order key in the motion spec is the remedy. A reading, not a gate. Not with --slot/--hide",
-  parallax: 'read one named slider dial through the core poser on 9 evenly spaced values: parallax.json plus setup/extreme/diff/affine-residual heat-map parallax.png; geometry only, no assertion or pass threshold. A separate dial render mode; takes no animation, fps, other diagnostics, sheet, subset, environment, preroll or viewport flags',
-  'extremes-only': 'write only extremes.json and readable extremes.png per set, with the same posed grid and bytes as --extremes; no ordinary frame PNGs, contact.png or frames.json. Implies --extremes; takes no --sheet, --sheet-format, --page-edges, --geometry, --folds, --pass-through, --seam, --seam-cells, --overlaps or --angle-range',
-  extremes: 'also write extremes.json and a native six-panel extremes.png per set: setup, geometry-pair min/max and premultiplied RGBA diffs, with a legend. Per-channel extrema are recorded separately and valid channels survive geometry/image SKIPs; channel refusals are named separately. Still geometry reports SKIP; a reading, not a gate. Attachment identity/count changes record a named SKIP without changing render exit; supports --slot/--hide on both posers',
-  'seam-cells': 'with --seam, include exact world-grid cells on gapOpen/gapCovered hits, with setupTop/setupUnder slots; absent by default',
-  seam:
-    `also read, for each <slot>:<slot> pair, where the two drawings stop meeting, and write ${SEAM_FILE} into each frame directory: ` +
-    'per pair, the frames with a gap — background inside the carried overlap hull and a local sweep of the same setup band cell through both drawings — ' +
-    'and the frames with a visible ghost after draw order — the band of one drawing showing where, from its partner\'s point of view, nothing was drawn at the setup pose — each with ' +
-    `its cell count, area and world box. Cells are one texel of the coarser drawing, drawn at ${DRAWN_ALPHA} of 255 or more. One line per pair; a pair whose ` +
-    'drawings share no cell at the setup pose is a SKIP. Raw gap measures swept support, not certified tearing. jointContact separately reports pair material connectivity: joined, separated, or unavailable with a reason; it does not infer anatomical joint intent or rule out local notches. exposureA/B count each named slot’s positive-alpha cells on otherwise empty skeleton background, even without a band or partner. A reading, not a gate: the exit status never moves. Each entry splits at the ":" where both sides are known slots (a name carrying "," cannot be addressed); an unknown slot, an ambiguous ":" split, a slot with itself, ' +
-    'a slot that draws on no frame, a malformed list and a pair named twice in either order are refused by name. Not with --slot/--hide',
-  'angle-range':
-    'also read, for each <bone>:<relative-to> pair, the range of the first bone\'s world direction against the second\'s over each set\'s ' +
-    'frames — its rotationX less the other\'s, followed from frame to frame so a sweep past ±180° reads as itself — and print one line per ' +
-    'pair per set: the lowest and the highest angle in degrees, the span, and the frame each was first reached on. Read on the frames\' own ' +
-    'grid, so a peak between two frames is not read. A reading, not a gate: nothing is written. Each entry splits at the ":" where both sides are known bones (a name carrying "," cannot be addressed); an unknown bone, an ambiguous ":" split, a bone against itself, ' +
-    'a malformed list and a pair named twice are refused by name, and so is a bone with no direction on a frame (a world matrix of zero)',
-  sheet:
-    `also pack each rendered set's frames over a transparent [0, 0, 0, 0] canvas into deterministic RGBA8 sprite sheet page(s) ` +
-    `(\`sheet.png\`, \`sheet2.png\`, …; max edge ${SHEET_PAGE_SIZE}, padding ${SHEET_PADDING} with clamped edge extrusion, trimmed to alpha > 0 ` +
-    'with a 1x1 transparent sentinel for empty frames), a shared TexturePacker-style JSON-Hash table per page (`sheet.json`, `sheet2.json`, …; ' +
-    `\`anchor\` at world (0, 0)), and \`${SHEET_MANIFEST_FILE}\` (\`${SHEET_MANIFEST_SPEC}\`) ` +
-    'in each set directory; diagnostic `f####.png` and `contact.png` stay over opaque `BACKGROUND` unchanged',
-  'sheet-format':
-    `the table format \`render --sheet\` writes beside each sheet page (default \`${DEFAULT_SHEET_FORMAT}\`, verified against pixi.js@8.22.0 and phaser@3.90.0 by tools/sheet_readers.ts; known formats: ${SHEET_FORMATS.join(', ')}). ` +
-    'Takes --sheet',
-  'viewport-from':
-    "draw on an earlier render's grid exactly — the box, the scale and the pixel size its frames.json records (the file, or the " +
-    'directory `render --out` wrote it into) — so a world point lands on the same pixel in both renders. A slot that reaches past ' +
-    'the box is named as under --viewport, and frames.json records the same under `pinned`. Not with --viewport, and not with --max: ' +
-    'the file fixes the pixel size',
-  environment:
-    'the world the rig\'s physics answers, in time: a file { "spec": "rigc-environment/1", "steps": [{ "t": <seconds>, ' +
-    '"wind"?: [x, y], "gravity"?: [x, y] }, …] }, x right and y down, each step holding from its t until the next and set ' +
-    'before the step that poses the first frame at or after it, on either poser. Before the first step the world is the ' +
-    'runtime\'s, wind [1, 0] and gravity [0, 1]. frames.json and geometry.json record it, and the framing reads it. A ' +
-    'malformed file, a half no physics constraint answers, two steps on one frame and a step after every set\'s last frame ' +
-    'are refused by name. An inspection of what the rig offers, not a scene',
-  physics: 'pose with physics on (default) or off. Off suppresses every physics constraint after timeline application on both posers. frames.json records physicsMode off and check refuses that reference',
-  'boundary-from': 'read visible whole-figure pixel-boundary displacement against an earlier render on the identical viewport and frame grid. Writes boundary.json, no threshold or pass verdict',
-  'loop-seam': 'measure the exact loop wrap and write a per-set report and wrap PNG with no pass criterion',
-  'loop-seam-bar': 'require at most this many pixels above the stated RGBA channel delta; takes --loop-seam-cap',
-  'loop-seam-cap': 'maximum whole warm-up loops to try, starting at 0; takes --loop-seam-bar',
-  preroll:
-    'walk each set this many whole loops on a looping track before the loop recorded, drawn by no frame, the physics carried ' +
-    'across every wrap as a player\'s looping track carries it — so a spring that converges is warm on the first frame. Frame i is the ' +
-    'pose at track time (n·count + i)/fps, filed under index i and time i/fps; on either poser. frames.json, geometry.json and ' +
-    'sheet-manifest.json record it, and the framing reads it. A value that is not a whole number of 1 or more, a walk past what a step ' +
-    'list holds, a skeleton with no animation or no physics constraint, a set of 0 frames, and --environment or --parallax beside it ' +
-    'are refused by name; check refuses such a frame set as a reference',
-  poser:
-    "`render`, `inspect` and `check`: which implementation poses the frames (on `check`, the candidate's) — `core` (rigc's own, reading the skeleton.model.json a " +
-    'build writes beside the pair) or `spine` (spine-core). Default: `core` when that document and the atlas sit ' +
-    "beside the skeleton and the skeleton is the one the document records (spine.sha256), `spine` otherwise and wherever the core refuses the input by name; the `poser` " +
-    'line of the render or the check report says which and why. `--poser core` on an input that cannot carry it is refused by name. ' +
-    "`explain`: which reads and poses the DEFORM block's survey — `core` (the model document the compile writes, spine-core untouched) or " +
-    '`spine` (the Spine skeleton parsed and posed by spine-core); default `core`, and `spine` where the core refuses the document, which the block names',
-  'lever-fold':
-    '`explain` only: also read, on the turn lines\' walk, the steps where a physics constraint that drives scaleX has its inertia lever ' +
-    'divide by less than this fraction (above 0, at most 1) of the divisor it takes at the setup pose — the bone\'s length times its world x-axis ' +
-    'length, less scaleLag × shown on a drive that does not rotate — and the steps where the scale factor it applies moves by more than the ' +
-    'bone\'s setup scale in one step: each line the constraint, the steps, the extreme value and its step. No default: without it the reading ' +
-    'is not taken, and says so; a value that is not such a fraction is refused by name. A reading, not a gate',
-  'texture-from':
-    "also measure this run through this atlas's texels, keeping the candidate's own geometry, and report how much " +
-    'of the MAE is texture resampling rather than the rig — pass the atlas the reference frames were rendered ' +
-    'through. ⚠️ NOT --atlas: that one names the candidate\'s own atlas and loading a foreign one there re-seats ' +
-    'every region attachment on its packing, so a rotated or trimmed pack moves the geometry too',
-  candidate: 'a compiled skeleton: a directory holding skeleton.json + skeleton.atlas, or a skeleton.json path',
-  frames: 'a rendered reference frame set (a skeleton root, or one animation directory)',
-  fps: 'frame rate, only for a frame set with no frames.json sidecar',
-  viewport: "pin the candidate's world box, y up, instead of fitting it",
-  framing: 'fit each frame set on its own (default) or once across all of them',
-  as: 'the candidate animation to play, when it is named differently from the frame set',
-  'all-frames': 'print every frame, not just the worst by MAE',
-  json: 'also write the whole report to this path',
-  frame: 'one pose frame — a picture of the pose to read the part placements out of',
-  scale: `the scale window to search, as frame pixels per part pixel (default \`${DEFAULT_SCALE_MIN},${DEFAULT_SCALE_MAX}\`)`,
-  rotation: 'the rotation window to search, in screen degrees (default `-180,180`, a full turn)',
-  'max-residual':
-    `above this residual a placement is refused by name instead of reported flat (default ${DEFAULT_MAX_RESIDUAL}); ` +
-    'it is a reporting threshold, not a pass bar',
-  anchor:
-    'a `rigc pose` report for THIS frame, whose confident placements become the anchors the chains hang off ' +
-    '(default: run that pass internally over exactly the parts the candidate draws)',
-  hinge:
-    `the window each child bone's local rotation is searched over, in Spine degrees about its setup value ` +
-    `(default \`${DEFAULT_HINGE_MIN},${DEFAULT_HINGE_MAX}\`, a full turn — one degree of freedom is cheap enough not ` +
-    'to risk a window that does not contain the truth)',
-  stretch:
-    'also search a uniform scale on every bone, over this ratio either way (e.g. 1.25). Without it the stretch ' +
-    "degree of freedom is searched only where the candidate's own animations key a `scale` timeline, because a rig " +
-    'that never scales a bone is a rig saying that bone does not stretch',
-  'min-visible':
-    `below this share of a part surviving the parts drawn over it, the placement is refused by name instead of ` +
-    `reported flat (default ${DEFAULT_MIN_VISIBLE}); the best one found is still printed, and it is a reporting ` +
-    'threshold, not a pass bar',
-  passes:
-    `how many times the occluder masks are rebuilt from the answers and the fit rerun (default ${DEFAULT_PASSES}); ` +
-    "pass 1 freezes each part's visible set where the RIG predicts it, later passes where the last one landed",
-  'anchor-residual':
-    `the residual a \`pose\` placement must be within to anchor a chain (default ${ANCHOR_MAX_RESIDUAL}, with ` +
-    `unexplained ≤ ${ANCHOR_MAX_UNEXPLAINED} and unambiguous — the 2026-09-03 measurement run's own clean-frame criterion)`,
-  'inward-lever':
-    `how far apart, in frame pixels, two anchored descendants have to sit before the rotation they determine is ` +
-    `printed (default ${DEFAULT_MIN_LEVER_PX}); below it the bone is refused \`no-bracket\` naming the measured ` +
-    'lever, because an angle read across a short lever turns a half-pixel anchor error into several degrees',
-  animation: 'which animation to show; the default is every one for `render` and the first for `preview`',
-  attachment:
-    "the placeholder the mesh is filed under in its slot, as the rig spec's skin names it. Absent, the slot's one " +
-    'authored mesh in that skin; a slot holding none or several is refused naming them',
-  skin:
-    'pose under this skin, by the name the skeleton declares. Without it NO skin is set — every slot resolves ' +
-    'through the default skin alone, so a slot whose art lives only in a named skin draws nothing. A name the ' +
-    'skeleton does not declare is refused with the ones it does. `render` records the skin in frames.json and ' +
-    '`check` reads it back, so a skin-A candidate is not scored against skin-B frames in silence',
-  slot:
-    'draw only these slots, comma-separated, in the skeleton\'s draw order, on the SAME grid as the whole rig: the ' +
-    'viewport is still fitted to every slot, so this frame overlays the full one pixel for pixel. A name the ' +
-    'skeleton does not declare is refused with every one it does; a slot whose art lives only under another skin ' +
-    'is refused naming that skin. frames.json records the subset, and `check` refuses such a set as a reference',
-  hide:
-    'draw every slot but these, comma-separated — `--slot` the other way round, on the same grid, recorded and ' +
-    'refused the same way. Not with `--slot`: the two are one statement',
-  max: 'longest side of a rendered frame, in pixels (default 256)',
-  'frames-at':
-    'rasterise and write only these 0-based frame indices on the --fps grid, comma-separated (e.g. `0,24`), under ' +
-    'their original `f####.png` names and times. The framing box is still fitted over every animation at 60 fps and ' +
-    "the pose schedule still steps every frame from 0 through the take's end (physics, constraints and sliders " +
-    "advance as in the full render), so each written PNG is byte-identical to the full render's frame at that index. " +
-    "contact.png is not written under a selection; frames.json keeps each set's full-take `sampled` and `duration`, " +
-    'sets `written` to the selected count, and lists `sets[].frames` (`[{ index, time }, …]`). Refused by name on an ' +
-    'empty list, non-integer, duplicate, an index out of range for any rendered set (naming the set, index and last ' +
-    'index), or alongside whole-set reading/sheet flags (--geometry, --folds, --extremes, --sheet, …)',
-  show:
-    `what \`inspect\` draws, comma-separated, from [${SHOW_SPELLINGS.join(', ')}] (default \`${DEFAULT_SHOW.join(',')}\`): art = the ` +
-    "build's own frame; grid = lines at whole multiples of a step in world units, labelled; density = each region and mesh " +
-    "filled by its triangles per world unit² over the figure's, on a log ramp centred on 1x that the legend states, with the " +
-    "figure's totals over every slot and each slot's row in the legend; weights:<bone> = that bone's " +
-    'weight over every region and mesh it moves, as a heat on a ramp the legend states; folds = each mesh triangle turned ' +
-    "over against the setup pose at the pose drawn, filled, and named by index in the legend (render --folds reads the same); mesh = each mesh's triangle edges; " +
-    "hull = each mesh's hull outline; declared = each invariants.axes " +
-    "line through its two bones' origins, its held bones drawn in their own colour; bones = each bone from origin to tip, " +
-    'a bone of length 0 marked as one; axes = each bone\'s world x and y axes; slots = each slot\'s place in the posed ' +
-    'draw order; names = the bones\' names, one label per pixel (bones sharing an origin pixel are "first +N"). Any other word ' +
-    'is refused naming these',
-  dim: `fade the art toward white (each channel keeps ${DIM_KEEP} of its distance from white), so what is drawn over it reads`,
-  at:
-    `the times of --animation to draw, in seconds, comma-separated — one is a picture, several a sheet of tiles on one ` +
-    `grid in the order given. Each must be a frame of the --fps grid render draws the animation on (within ` +
-    `${ON_GRID_FRAMES} of a frame), and is refused naming the frames either side otherwise; without --animation the ` +
-    'picture is the setup pose and --at is refused',
-  zoom:
-    'frame the picture to one bone (origin to tip) or one slot (its attachment\'s vertices) over every time drawn, padded ' +
-    'by <pad> world units on every side (default: a quarter of the box\'s longer side). A name that is both a bone and a ' +
-    'slot is refused until written bone:<name> or slot:<name>; a name that is neither lists both rosters. `folds` frames it to ' +
-    'every folded triangle of every mesh --overlay-slot keeps, at the times drawn — refused, naming the frames that do fold, ' +
-    'when none is folded there. Not with --viewport',
-  bone:
-    "draw only the bones these globs match (`*` any run of characters, `?` one, the whole name; comma-separated) — on `inspect`, " +
-    "for bones, axes and names; every bone stays in the legend, a left-out one saying why in `undrawn`. A pattern that matches no " +
-    'bone is refused naming the bones there are',
-  'hide-bone':
-    "draw none of the bones these globs match — `--bone` the other way round, applied after it, so `--bone 'bang_*' " +
-    "--hide-bone '*_ctl'` is the fringe chains without their control bones",
-  'overlay-slot':
-    "draw the per-slot views — mesh, hull, weights:<bone>, density and slots — only for the slots these globs match (`*` any run of " +
-    "characters, `?` one, the whole name; comma-separated); the art is every slot's still, since it is what the geometry is read " +
-    "against. Not `--slot`: that flag draws a subset of the art on `render`, by exact name. The legend's meshes[], slots[] and " +
-    "density rows list only the slots kept — the figure's density totals stay over every slot —, a slot number stays its place in " +
-    'the whole draw order, and a pattern that matches no slot is refused naming the slots there are',
-  'hide-overlay-slot':
-    "draw none of the per-slot views for the slots these globs match — `--overlay-slot` the other way round, applied after it, " +
-    "so `--overlay-slot 'hair_*' --hide-overlay-slot hair_back` is the hair but its back layer",
-  compare:
-    'a second build to draw beside --candidate, the same view at the same times on one world box and one transform — the union ' +
-    'of both framings unless --zoom or --viewport pins it — each half labelled with its build and the poser that posed it. A ' +
-    'name, animation or skin the second build lacks is refused naming it',
-  record: 'a saved vote to check against its ballot and append to the ledger, instead of writing a ballot',
-  ballot: `the ballot the --record'd vote answers (default \`${DEFAULT_BALLOT}\`); its embedded manifest is what the vote is checked against`,
-  ledger: `the append-only JSONL the vote lands in (default \`${DEFAULT_LEDGER}\`)`,
-  again: 'record a second vote on a ballot the ledger already has; without it, a repeat is refused rather than doubled',
-  all: 'guide §section only: include its subsection bodies; without it, a section with subsections prints its heading, own prose and subsection index; a leaf prints its full text either way',
-  dir:
-    `the directory to install into, resolved against your working directory (default \`${DEFAULT_SKILLS_DIR}\`, the ` +
-    'workspace directory Codex, Gemini CLI and Antigravity read skills from)',
-  copy:
-    'copy each skill folder instead of linking it, for a host that does not follow a linked skill folder. A copy ' +
-    'is not reached by an upgrade of the package, and one that is no longer the package\'s bytes is refused by name ' +
-    'on the next run — remove it and run again (default: a relative symlink, which an upgrade reaches with no ' +
-    'second run)',
-  name: "the rig spec's own name, which the motion spec's archetype must match (default: the skeleton file's basename)",
-  art: 'how the written spec reaches the art, which a skeleton does not encode: `loose` names an image per ' +
-    "attachment, measured out of the rig spec's own images directory (--images writes it; without it, `build " +
-    '--images <dir>` on every rebuild), `none` states width/height only for `build --atlas-in <pack>` to ' +
-    'resolve (default: loose)',
-  stage:
-    'the setup bounding box — `skeleton.x,y,width,height` — to ADD to a skeleton that declares none. It cannot be ' +
-    'derived: posing the rig gives the ANIMATED extent, which is a different number from the setup box, so this ' +
-    "is the caller's value, and without it the absence is carried: the spec states `\"width\": null, \"height\": " +
-    'null` and the rebuild declares no stage either. ⚠️ An editor export MAY ' +
-    'carry none; every editor export measured for this project carries one and ingest reads it straight through, ' +
-    'so the flag is for a file that really has none rather than for editor exports as a class. ⛔ Beside a ' +
-    'skeleton that already declares a box it is REFUSED rather than ignored: two sources for one value, and the ' +
-    'file is the record of what was measured',
-  'accept-skeleton-differences':
-    'write the repack even where the rebuilt skeleton.json differs from the input\'s, and print every differing path ' +
-    'with both values (default: refused naming them). It says only where the two differ, never why — a build written ' +
-    'before 2.2.0, whose header box was the stage, differs in those four fields and nowhere else. Region identity and ' +
-    'the gate hold exactly as without it; beside an input that needs none, the check line says it accepted nothing',
-  'keep-pages':
-    'write skeleton.model.json alone, for the atlas and pages as they stand: nothing is lifted or packed, the build ' +
-    'resolves every part against the input atlas (build --atlas-in) and the document states that atlas\'s pages and ' +
-    'regions field for field, its spine.sha256 the skeleton.json beside them. Written only when the rebuilt skeleton is ' +
-    'byte-identical to the input\'s and the gate is green; --out may be the build\'s own directory and must not already ' +
-    'hold skeleton.model.json (refused by name, never written over). A page or region line the document has no field ' +
-    'for is refused naming it. Takes none of the packing flags, nor --accept-skeleton-differences',
-  'stage-box':
-    'the slot whose bounding box carries the stage — what `build` writes for a rig that asks for one ' +
-    '(`skeleton.stageBox`). Its four corners are read as the rebuild\'s stage in place of the header\'s box, which ' +
-    'is the setup-pose bounding box, and the rebuilt spec asks for the same box rather than transcribing it. Only a ' +
-    'box `build` could write back is read: anything else in that slot is refused by name, and without the flag no ' +
-    'slot is read as the stage because of its name',
-  report:
-    `also write the gate's report as a JSON document (\`${BUILD_REPORT_SPEC}\`) to this file: every gate's PASS, SKIP and FAIL rows, ` +
-    'its summary figures and stats, the supplier that judged it, and every pack line\'s figures — written when the command ' +
-    'writes --out and when a gate is red, before the exit. A file already at the path is removed first, so any other ending ' +
-    '(a compile error, a repack refused) leaves none rather than an earlier run\'s. Never inside --out, refused by name. ' +
-    'The lines printed are the same with it and without it',
-  help: "show this command's flags and exit",
-};
-
-/** The `<value>` a flag takes, for its column in a command's flag table. Absent for a boolean switch. */
-const FLAG_VALUES: Record<string, string> = {
-  rig: '<path>',
-  motion: '<path>',
-  out: '<dir>',
-  images: '<dir>',
-  manifest: '<path>',
-  cut: '<name>',
-  cuts: '<path>',
-  profile: 'spine|rig-play',
-  atlas: '<path>',
-  'atlas-in': '<file.atlas>',
-  'page-size': '<px>',
-  padding: '<px>',
-  'page-edges': 'pot|free',
-  'pack-shape': 'rect|polygon',
-  'texture-from': '<path>',
-  poser: 'core|spine',
-  environment: '<schedule.json>',
-  physics: '<on|off>',
-  'boundary-from': '<dir>',
-  preroll: '<n>',
-  'loop-seam-bar': '<channel-delta,pixels>',
-  'loop-seam-cap': '<loops>',
-  'pass-through': '<cloth>:<leg>[,<cloth>:<leg>…]',
-  seam: '<slot>:<slot>[,<slot>:<slot>…]',
-  'angle-range': '<bone>:<relative-to>[,…]',
-  parallax: '<dial>',
-  'sheet-format': 'json-hash',
-  'viewport-from': '<frames.json|dir>',
-  reference: '<dir|skeleton.json>',
-  'reference-atlas': '<path>',
-  bones: `<correspondence.json|${IDENTITY_CORRESPONDENCE}>`,
-  candidate: '<dir|skeleton.json>',
-  frames: '<dir>',
-  fps: '<n>',
-  viewport: '<x,y,w,h>',
-  framing: 'per-shot|shared',
-  as: '<name>',
-  json: '<out>',
-  frame: '<path>',
-  scale: '<min,max>',
-  rotation: '<min,max>',
-  'max-residual': '<0..1>',
-  'lever-fold': '<fraction>',
-  anchor: '<pose.json>',
-  hinge: '<min,max>',
-  stretch: '<ratio>',
-  'min-visible': '<0..1>',
-  passes: '<n>',
-  'anchor-residual': '<0..1>',
-  'inward-lever': '<px>',
-  animation: '<name>',
-  attachment: '<name>',
-  skin: '<name>',
-  slot: '<name[,name…]>',
-  hide: '<name[,name…]>',
-  max: '<px>',
-  'frames-at': '<i[,j…]>',
-  show: '<view[,view…]>',
-  at: '<s[,s…]>',
-  zoom: '<name|folds>[:<pad>]',
-  bone: '<glob[,glob…]>',
-  'hide-bone': '<glob[,glob…]>',
-  'overlay-slot': '<glob[,glob…]>',
-  'hide-overlay-slot': '<glob[,glob…]>',
-  compare: '<dir|skeleton.json>',
-  record: '<result.json>',
-  ballot: '<ballot.html>',
-  ledger: '<votes.jsonl>',
-  name: '<n>',
-  art: 'loose|none',
-  stage: '<x,y,w,h>',
-  'stage-box': '<slot>',
-  dir: '<path>',
-  report: '<file>',
-};
 
 /**
  * A command whose body differs by entry (issue #1060): the body the entry that
@@ -1451,7 +644,7 @@ interface CommandDoc {
    * ⛔ The other side of the criterion, which is the one that keeps this from
    * becoming the second table it says it is not: a flag no other command takes has
    * nothing to differ FROM, so its wording belongs in `FLAG_MEANINGS` /
-   * `FLAG_VALUES` above and an entry here for it buys only a second place to look.
+   * `FLAG_VALUES` in `./flag_help.ts` and an entry here for it buys only a second place to look.
    * Both halves are read off `--help` by `CLI71` in `selftest.ts`, which is why
    * this sentence no longer counts anything: it said *"three"* where #605 counted
    * nine, and nothing had ever compared the two.
@@ -2487,66 +1680,6 @@ export function readPackShape(flags: Record<string, string>): PackShape {
 }
 
 /**
- * The parts of a compile as `packAtlas` takes them — under `polygon` each with
- * the footprint its attachments draw, read off the skeleton text the build
- * emitted (`packFootprints`); under `rect` without, which is the input every
- * pack had before #1099.
- */
-function packInputs(result: CompileResult, shape: PackShape): PackInput[] {
-  const sizes = new Map(result.images.map((img) => [img.region, { width: img.width, height: img.height }]));
-  const footprints = shape === 'polygon' ? packFootprints(result.skeletonText, (region) => sizes.get(region)) : null;
-  return result.images.map((img) => {
-    const footprint = footprints?.get(img.region) ?? undefined;
-    return {
-      region: img.region,
-      absPath: img.absPath,
-      width: img.width,
-      height: img.height,
-      ...(footprint === undefined ? {} : { footprint }),
-    };
-  });
-}
-
-/**
- * The rectangle a region occupies **on its page**, for a line that has already
- * said where the region is — and the empty string where the page rectangle is
- * the one `bounds:` already states.
- *
- * ## The fact no surface an author reads carried (issue #718)
- *
- * The atlas line beside this clause prints the DRAWING's size, because that is
- * what an attachment's width and height mean. A packer that turned the drawing a
- * quarter to fit it wrote `bounds:` in the drawing's orientation too. So an
- * author holding the pack and the build report had neither end of the rectangle
- * they have to cut out of the page to measure a part against a rendered frame —
- * and the one place rigc printed it was `A06`'s overlap text, reachable only
- * under `--profile spine-html`. The knowledge was in the tree the whole time:
- * `pageFootprint` has derived this rectangle for every reader of it since issue
- * #579, and nothing an author reads said it.
- *
- * ⚠️ **The condition is `pageFootprint`'s own answer, not a second reading of
- * `degrees`.** Re-spelling that predicate here is the exact duplication #579 was
- * filed on — four readers derived this rectangle and two derived it wrongly — so
- * the clause asks the function whether its answer differs from the `bounds:`
- * line, and prints only then.
- *
- * 🔸 A consequence worth stating rather than leaving to be discovered: a region
- * whose KEPT rectangle is square is silent here, because a quarter turn leaves
- * its footprint the same two numbers and there is nothing the pack does not
- * already say. The general rule — `bounds` is the unturned size, the footprint
- * is its transpose at `rotate: 90` and `rotate: 270`, and which way to turn the
- * rectangle to recover the drawing — belongs to an author's own reading and is
- * stated in `docs/AUTHORING.md` §0.2, which holds for every region including
- * that one.
- */
-function pageRectangle(region: AtlasRegion): string {
-  const foot = pageFootprint(region);
-  return foot.width === region.width && foot.height === region.height
-    ? ''
-    : `, occupies ${foot.width}x${foot.height}`;
-}
-
-/**
  * `build`'s invocation, read and refused before anything compiles — the cut,
  * the profile, and the flag combinations that disagree about one question —
  * for both bodies of the command (issue #1060): the one that writes the Spine
@@ -2806,29 +1939,6 @@ export function readReportFlag(flags: Record<string, string>, command: BuildRepo
   if (existsSync(path) && statSync(path).isDirectory()) throw new UsageError(`--report ${raw} is a directory; it takes the path of the file to write`);
   rmSync(path, { force: true });
   return { path, command, supplier, gates: [], pack: null };
-}
-
-/**
- * One `pack:` line's figures (issue #1213): what the line prints, as values —
- * `coveredPct` at the one decimal the line spells, so the document and the
- * line state the same number.
- */
-function packPageFigures(page: { name: string; width: number; height: number; occupancy: number }, regions: number, padding: number, pageEdges: PageEdges, packShape: PackShape): PackPageFigures {
-  return { page: page.name, width: page.width, height: page.height, regions, coveredPct: Number((page.occupancy * 100).toFixed(1)), padding, pageEdges, packShape };
-}
-
-/** The `pack:` line, spelled from its figures. */
-function packLine(f: PackPageFigures): string {
-  return (
-    `  ..    pack: ${f.page} ${f.width}x${f.height}, ` +
-    `${f.regions} region(s), ` +
-    `${f.coveredPct.toFixed(1)}% covered, padding ${f.padding}` +
-    (f.pageEdges === 'free' ? ', page edges free' : '') +
-    // Appended, never inserted: a reader that takes the line whole keeps
-    // every field it read before #1099, and the mode is named under the
-    // default too, so no reader infers it from an absent word.
-    `, shape ${f.packShape}`
-  );
 }
 
 /**

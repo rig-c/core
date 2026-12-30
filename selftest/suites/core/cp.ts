@@ -245,6 +245,20 @@ export function runCp(
       return JSON.stringify(copy);
     };
     const att = (d: Doc): Obj => d.skins[0].attachments.s.p;
+    const pathTimelines = (d: Doc) => d.animations[0].constraints.path[0].timelines;
+    const roundingEdge = 3.4028235e38;
+    const maxFloat32 = 3.4028234663852886e38;
+    try {
+      const edge = readModel(plant((d) => {
+        pathTimelines(d)[0].keys[2] = { time: roundingEdge, value: -roundingEdge };
+      }), 'the path range probe');
+      const key = edge.animations[0].constraints.path[0].position?.[2];
+      if (key?.time !== maxFloat32 || key.values[0] !== -maxFloat32 || key.stated?.time !== roundingEdge || key.stated.values[0] !== -roundingEdge) {
+        probes.push(`the path key at the rounding boundary read ${JSON.stringify(key)} — expected the finite Float32 bounds and the stated doubles`);
+      }
+    } catch (err) {
+      probes.push(`the path key rounding to the finite Float32 bounds was refused: ${(err as Error).message}`);
+    }
     const plants: Array<[string, string, string]> = [
       ['a field the writer does not write', plant((d) => (d.constraints[0].order = 1)), 'field "order" is not one this reader knows'],
       ['a slot that is not one', plant((d) => (d.constraints[0].slot = 'nowhere')), 'slot is "nowhere", not a slot of this document'],
@@ -256,9 +270,18 @@ export function runCp(
       ['a vertex count not a multiple of 3', plant((d) => Object.assign(att(d), { vertexCount: 8, vertices: { weighted: false, xy: xy.slice(0, 16) } })), 'vertexCount is 8, not a multiple of 3'],
       ['lengths of the wrong count', plant((d) => (att(d).lengths = [1, 2])), 'lengths has 2 entry(ies) where the vertices make 3'],
       ['a flag spelled as a number', plant((d) => (att(d).closed = 1)), 'closed is 1, not a boolean'],
-      ['a timeline that is not a path timeline', plant((d) => (d.animations[0].constraints.path[0].timelines[0].name = 'offset')), '"offset" is not a path timeline'],
-      ['a key field its timeline does not read', plant((d) => (d.animations[0].constraints.path[0].timelines[0].keys[0].mixX = 1)), 'field "mixX" is not one this reader knows'],
-      ['a mix curve of the wrong length', plant((d) => (d.animations[0].constraints.path[0].timelines[1].keys[0].curve = [0.6, 0, 0.8, 1])), 'not "stepped" nor 12 finite numbers'],
+      ['a timeline that is not a path timeline', plant((d) => (pathTimelines(d)[0].name = 'offset')), '"offset" is not a path timeline'],
+      ['an inherited constructor as a timeline name', plant((d) => (pathTimelines(d)[0].name = 'constructor')), 'timelines[0]: "constructor" is not a path timeline'],
+      ['an inherited prototype accessor as a timeline name', plant((d) => (pathTimelines(d)[0].name = '__proto__')), 'timelines[0]: "__proto__" is not a path timeline'],
+      ['a key field its timeline does not read', plant((d) => (pathTimelines(d)[0].keys[0].mixX = 1)), 'field "mixX" is not one this reader knows'],
+      ['a mix curve of the wrong length', plant((d) => (pathTimelines(d)[1].keys[0].curve = [0.6, 0, 0.8, 1])), 'not "stepped" nor 12 finite numbers'],
+      ['a path key time overflowing Float32', plant((d) => (pathTimelines(d)[0].keys[2].time = 1e50)), 'timelines[0].keys[2]: time 1e+50 exceeds the finite Float32 range'],
+      ['a negative path position overflowing Float32', plant((d) => (pathTimelines(d)[0].keys[0].value = -1e50)), 'timelines[0].keys[0]: value -1e+50 exceeds the finite Float32 range'],
+      ['a path spacing overflowing Float32', plant((d) => {
+        pathTimelines(d)[0] = { name: 'spacing', keys: [{ time: 0, value: 1e50 }] };
+      }), 'timelines[0].keys[0]: value 1e+50 exceeds the finite Float32 range'],
+      ['an overflowing mixX inherited by mixY', plant((d) => (pathTimelines(d)[1].keys[0].mixX = 1e50)), 'timelines[1].keys[0]: mixX 1e+50 exceeds the finite Float32 range'],
+      ['an overflowing mixY with finite mixX', plant((d) => (pathTimelines(d)[1].keys[0].mixY = 1e50)), 'timelines[1].keys[0]: mixY 1e+50 exceeds the finite Float32 range'],
     ];
     for (const [label, text, expected] of plants) {
       const refusal = coreRefusal(text);
@@ -268,7 +291,7 @@ export function runCp(
     say(
       'CP01_READ_MODEL_READS_EACH_PATH_RECORD_ATTACHMENT_AND_TIMELINE_AND_REFUSES_EACH_PLANT_BY_NAME',
       ok,
-      probeDetail(ok, probes, `a two-bone path constraint, its path and its position and mix timelines read — the mode folded, an absent mode the parser's, an absent mixY the mixX, closed and constantSpeed absent false and true, an absent key value 0 and mix 1, a key's absent mixY its mixX; ${plants.length} plants each refused naming its path`),
+      probeDetail(ok, probes, `a two-bone path constraint, its path and its position and mix timelines read — the mode folded, an absent mode the parser's, an absent mixY the mixX, closed and constantSpeed absent false and true, an absent key value 0 and mix 1, a key's absent mixY its mixX; the finite Float32 rounding boundary read and ${plants.length} plants each refused naming its path`),
       'issue #938: the core reads the path records the writer writes (`buildRigConstraint`, `buildRigPath`) and nothing else; every absent field reads what the runtime was measured to read (the `paths` and `pathAttachments` blocks of a dump of a record stating none), never a guess',
     );
   }

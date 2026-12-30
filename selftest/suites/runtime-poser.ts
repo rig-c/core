@@ -345,6 +345,101 @@ function browserPoseShapeProbes(): string[] {
   }
 }
 
+function runtimeLoadBoundaryCases(say: (name: string, probes: string[], detail: string) => void): void {
+  const bones = [{ name: 'root' }];
+  const slots = [{ name: 'panel', bone: 'root', setup: null }];
+  const atlas = { width: 10, height: 10, offsetX: 0, offsetY: 0, originalWidth: 10, originalHeight: 10 };
+  const region = { kind: 'region', width: 10, height: 10, atlas };
+  const ink = { name: 'attachment', keys: [{ time: 0, name: 'ink' }] };
+  const alpha = (value: number) => ({ name: 'alpha', keys: [{ time: 0, value }] });
+
+  const slotsFaults: string[] = [];
+  for (const slider of [false, true]) {
+    const doc = underNoSkin(readModel(probeModel({
+      bones, slots, attachments: { panel: { ink: region } },
+      constraints: slider ? [{ kind: 'slider', name: 'dial', animation: 'keyed', time: 0, mix: 0.5 }] : [],
+      animations: [
+        { name: 'keyed', slots: [
+          { name: 'panel', timelines: [ink, alpha(0.25)] },
+          { name: 'panel', timelines: [alpha(0.75)] },
+        ] },
+        { name: 'drive' },
+      ],
+    })));
+    const model = compileRuntime(doc);
+    const track = model.animation('keyed');
+    if (track.slots.length !== 1 || track.slots[0].attachments !== null) {
+      slotsFaults.push(`slider ${slider}: expected the track to compile only the last slot target's alpha`);
+    }
+    if (slider) {
+      const dial = model.constraints[0];
+      if (dial?.kind !== 'slider' || dial.animation === track || dial.animation.slots.length !== 3 ||
+          dial.animation.slots[2] !== track.slots[0] || new Set(dial.animation.slots.map(t => t.cursor)).size !== 3 ||
+          dial.animation.slots.some(t => t.cursor >= model.cursors)) {
+        slotsFaults.push('expected a distinct slider view with three distinct in-range cursors and a shared last-target curve');
+      }
+    }
+    const name = slider ? 'drive' : 'keyed';
+    const pose = new RuntimePose(model);
+    pose.setAnimation(name);
+    pose.apply(0);
+    const oracle = openTrack(doc, name, { loop: false, reset: 'animation' }).first.slots[0];
+    const shown = model.attachments[pose.shown[0]]?.name ?? null;
+    const expectedName = slider ? 'ink' : null;
+    const expectedAlpha = slider ? 0.6875 : 0.75;
+    if (shown !== expectedName || pose.light[3] !== expectedAlpha || shown !== oracle[1] || pose.light[3] !== oracle[5]) {
+      slotsFaults.push(`${name}: runtime attachment/alpha ${shown}/${pose.light[3]}, oracle ${oracle[1]}/${oracle[5]}, expected ${expectedName}/${expectedAlpha}`);
+    }
+  }
+  say('RP69_SLIDER_DUPLICATE_SLOT_TARGETS_COMPOSE_WHILE_TRACKS_KEEP_LAST', slotsFaults,
+    'issue #1956: early attachment and overlapping alpha keys compose at half mix, the track reads its last target, and the two views share the last curve within the cursor budget');
+
+  const expectRefusal = (faults: string[], text: string, expected: readonly string[]): void => {
+    try {
+      compileRuntime(underNoSkin(readModel(text)));
+      faults.push(`accepted input expected to refuse with ${expected.join(', ')}`);
+    } catch (error) {
+      if (!(error instanceof RuntimeInputError) || !expected.every(part => error.message.includes(part))) {
+        faults.push(`expected runtime refusal naming ${expected.join(', ')}, found ${String(error)}`);
+      }
+    }
+  };
+  const timelineModel = (keys: Array<{ time: number; value: number; curve?: number[] }>): string => probeModel({
+    bones, animations: [{ name: 'move', bones: [{ name: 'root', timelines: [{ name: 'translatex', keys }] }] }],
+  });
+  const numberFaults: string[] = [];
+  const finite = compileRuntime(underNoSkin(readModel(timelineModel([{ time: 0, value: 3e38 }]))));
+  if (finite.animation('move').bones[0].curve.values[0] !== Math.fround(3e38)) numberFaults.push('finite Float32 endpoint changed');
+  const boneLabel = 'animation "move" bone "root" translatex key 1';
+  expectRefusal(numberFaults, timelineModel([{ time: 0, value: 1e39 }]), [boneLabel, 'channel 1', 'Infinity', 'stated 1e+39', 'finite Float32']);
+  expectRefusal(numberFaults, timelineModel([{ time: 1e39, value: 0 }]), [boneLabel, 'time', 'Infinity', 'stated 1e+39', 'finite Float32']);
+  expectRefusal(numberFaults, timelineModel([
+    { time: 0, value: 0, curve: [0.3, 1e100, 0.7, 1e100] }, { time: 1, value: 1 },
+  ]), [boneLabel, 'Bézier sample', 'Infinity', 'finite Float32']);
+  expectRefusal(numberFaults, probeModel({
+    bones, slots, animations: [{ name: 'reorder', drawOrder: [{ time: 1e39 }] }],
+  }), ['animation "reorder" draw order key 1 time', 'Infinity', 'finite Float32']);
+  say('RP70_RUNTIME_REFUSES_NONFINITE_COMPILED_TIMELINE_NUMBERS', numberFaults,
+    'issue #1956: finite JSON overflows a key value, a numeric key time, a Bézier sample or a draw-order key time; a finite Float32 value near the boundary is retained');
+
+  const atlasFaults: string[] = [];
+  const regionModel = (rect: typeof atlas, atSetup: boolean): string => probeModel({
+    bones, slots: [{ ...slots[0], setup: atSetup ? 'ink' : null }],
+    attachments: { panel: { ink: { ...region, atlas: rect } } },
+    animations: atSetup ? [] : [{ name: 'show', slots: [{ name: 'panel', timelines: [ink] }] }],
+  });
+  const valid = compileRuntime(underNoSkin(readModel(regionModel(atlas, true)))).attachments[0];
+  if (valid.local.length !== 8 || !valid.local.every(Number.isFinite)) atlasFaults.push('valid atlas rectangle did not compile to four finite corners');
+  for (const field of ['originalWidth', 'originalHeight'] as const) {
+    for (const atSetup of [true, false]) {
+      expectRefusal(atlasFaults, regionModel({ ...atlas, [field]: 0 }, atSetup),
+        ['slot "panel" region "ink"', `atlas.${field} is 0`, 'nonzero source dimension']);
+    }
+  }
+  say('RP71_RUNTIME_REFUSES_ZERO_ATLAS_SOURCE_DIMENSIONS', atlasFaults,
+    'issue #1956: zero original width or height is refused before division for setup and animated attachments; a valid region retains four finite corners');
+}
+
 // ---------------------------------------------------------------------------
 // the runtime poser (issue #1591)
 // ---------------------------------------------------------------------------
@@ -377,6 +472,39 @@ function runRuntimePoserSuite(): number {
     if (!world.every((v, i) => Object.is(v, degenerate.world[i]))) faults.push('world changed');
     say(name, faults, `${method} refuses non-finite input before moving the rig`);
   }
+  const physicsSetup = (fps: number, mass: number) => underNoSkin(readModel(probeModel({
+    bones: [{ name: 'root' }],
+    constraints: [{ kind: 'physics', name: 'spring', bone: 'root', x: 1, fps, mass }],
+  })));
+  const okSetup = compileRuntime(physicsSetup(60, 2)).constraints[0];
+  const setupFaults: string[] = [];
+  if (okSetup?.kind !== 'physics' || okSetup.setup.step !== 1 / 60 || okSetup.setup.massInverse !== 0.5) {
+    setupFaults.push('valid setup did not retain the physics step 1/60 and inverse mass 1/2');
+  }
+  const badSetups = [
+    { fps: -60, mass: 2, field: 'step', value: -1 / 60, required: 'a finite number greater than 0' },
+    { fps: 0, mass: 2, field: 'step', value: Infinity, required: 'a finite number greater than 0' },
+    { fps: 60, mass: 0, field: 'massInverse', value: Infinity, required: 'a finite number' },
+  ] as const;
+  for (const { fps, mass, field, value, required } of badSetups) {
+    const label = `fps ${fps}, mass ${mass}`;
+    const doc = physicsSetup(fps, mass);
+    const record = doc.constraints[0]?.record;
+    if (record?.kind !== 'physics' || !Object.is(record[field], value)) {
+      setupFaults.push(`${label}: reader did not retain the ${field} ${value} used by A23`);
+      continue;
+    }
+    try {
+      compileRuntime(doc);
+      setupFaults.push(`${label}: runtime accepted ${field} ${value}`);
+    } catch (error) {
+      const expected = `physics constraint "spring": ${field} is ${value}, expected ${required}`;
+      if (!(error instanceof RuntimeInputError) || !error.message.startsWith(expected)) setupFaults.push(`${label}: ${String(error)}`);
+    }
+  }
+  say('RP68_RUNTIME_REFUSES_UNUSABLE_PHYSICS_SETUP', setupFaults,
+    'issue #1956: valid setup keeps both reciprocals, and the reader preserves the three invalid reciprocals for A23 while compileRuntime refuses each by name before stepping');
+  runtimeLoadBoundaryCases(say);
   const mixed = mixedPhysicsScene();
   say('RP59_MIXED_PHYSICS_SCENE_MATCHES_MAIN_THROUGH_STEP_AND_SEEK', mixed.probes, mixed.detail);
   const root = ROOT;

@@ -2220,22 +2220,25 @@ function packOrder(a: PackInput, b: PackInput): number {
 function extrudeCell(page: Plate, source: Plate, cellX: number, cellY: number, padding: number): void {
   const w = source.width;
   const h = source.height;
-  // Straight into the two buffers: a 1024x1024 page is a million pixels and
-  // `Plate.get` allocates a tuple per read.
+  // Copy each clamped row in one span. Only the gutters repeat edge pixels.
   const dst = page.data;
   const src = source.data;
   for (let cy = 0; cy < h + 2 * padding; cy++) {
     const sy = Math.max(0, Math.min(h - 1, cy - padding));
-    const srcRow = sy * w * 4;
-    const dstRow = (cellY + cy) * page.width * 4;
-    for (let cx = 0; cx < w + 2 * padding; cx++) {
-      const sx = Math.max(0, Math.min(w - 1, cx - padding));
-      const s = srcRow + sx * 4;
-      const d = dstRow + (cellX + cx) * 4;
-      dst[d] = src[s];
-      dst[d + 1] = src[s + 1];
-      dst[d + 2] = src[s + 2];
-      dst[d + 3] = src[s + 3];
+    const start = sy * w * 4;
+    const left = ((cellY + cy) * page.width + cellX + padding) * 4;
+    const right = left + w * 4;
+    // With an empty source the scalar reads wrote zero throughout the cell.
+    if (w === 0 || h === 0) {
+      dst.fill(0, left - padding * 4, right + padding * 4);
+      continue;
+    }
+    dst.set(src.subarray(start, start + w * 4), left);
+    for (let p = 0; p < padding; p++) {
+      for (let c = 0; c < 4; c++) {
+        dst[left - (p + 1) * 4 + c] = dst[left + c];
+        dst[right + p * 4 + c] = dst[right - 4 + c];
+      }
     }
   }
 }

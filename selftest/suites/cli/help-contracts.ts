@@ -7,7 +7,10 @@ import { raisedBy } from '../../support/plant-faults.ts';
 import { corpusExports } from '../../support/corpus-exports.ts';
 import { INGEST_CORPUS_ROOT } from '../../support/corpus-root.ts';
 
-function helpContractControls(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+function helpContractControls(
+  say: (name: string, ok: boolean, detail: string, why: string) => void,
+  reportCorpusHole: (reason: string) => void,
+): void {
   // --- CLI71-CLI73: what earns a per-command flag override ------------------
   //
   // `cli.ts` keeps one meaning per flag name and a table of per-command
@@ -431,9 +434,8 @@ function helpContractControls(say: (name: string, ok: boolean, detail: string, w
     if (stageCorpus.length === 0) {
       console.log(`  SKIP  CLI76 did not run: no editor export under ${INGEST_CORPUS_ROOT}.`);
       console.log('          run `bun run fetch-examples` and re-run this suite.');
-      console.log(
-        '          ⚠️ This is a HOLE in this run, not a pass — the sentence CLI74 holds was measured against a ' +
-          'word list and against no editor export at all.',
+      reportCorpusHole(
+        'the sentence CLI74 holds was measured against a word list and against no editor export at all.',
       );
     } else {
       const STAGE_FIELDS = ['x', 'y', 'width', 'height'] as const;

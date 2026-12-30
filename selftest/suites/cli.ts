@@ -21,13 +21,16 @@ function runCliSuite(): number {
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  const reportCorpusHole = (reason: string): void => {
+    console.log(`          ⚠️ This is a HOLE in this run, not a pass — ${reason}`);
+  };
 
   runStampControls(say);
   renderRunControls(say);
   linkedOutControls(say);
   cliFlagControls(say);
   buildControls(say);
-  helpContractControls(say);
+  helpContractControls(say, reportCorpusHole);
   explainArtControls(say);
   pageControls(say);
   skillsControls(say);

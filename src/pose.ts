@@ -1006,7 +1006,10 @@ function rotationSelfSimilarity(part: Plate, anchorX: number, anchorY: number): 
 // ---------------------------------------------------------------------------
 
 function scaleLadder(min: number, max: number): number[] {
-  if (max <= min) return [min];
+  if (!(min > 0 && max >= min && Number.isFinite(max) && Number.isFinite(max / min))) {
+    throw new PoseError(`pose scale window [${min}, ${max}]: expected 0 < min <= max with finite endpoints and a finite max/min ratio`);
+  }
+  if (max === min) return [min];
   const octaves = Math.log2(max / min);
   const steps = Math.max(1, Math.round(octaves * SCALE_STEPS_PER_OCTAVE));
   const out: number[] = [];
@@ -1034,8 +1037,12 @@ function scaleLadder(min: number, max: number): number[] {
  */
 export function rotationLadder(minDeg: number, maxDeg: number): number[] {
   const span = maxDeg - minDeg;
-  if (span <= 0) return [minDeg];
-  const steps = Math.ceil(span / COARSE_ROTATION_STEP - 1e-9);
+  if (!Number.isFinite(span) || span < 0 || span > 360) {
+    throw new PoseError(`pose rotation window [${minDeg}, ${maxDeg}]: expected finite endpoints with 0 <= max - min <= 360 degrees`);
+  }
+  if (span === 0) return [minDeg];
+  // The tolerance for exact multiples must never erase a positive interval.
+  const steps = Math.max(1, Math.ceil(span / COARSE_ROTATION_STEP - 1e-9));
   const out: number[] = [];
   for (let i = 0; i <= steps; i++) out.push(minDeg + (span * i) / steps);
   // A full turn's two endpoints are the same rotation, so it gets one of them.

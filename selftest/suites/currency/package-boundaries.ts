@@ -3,7 +3,7 @@ import { RIG_KEYS } from '../../../src/rig.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
 import { probeDetail } from '../../support/report.ts';
-import { trackedIn } from '../../support/tracked-paths.ts';
+import { trackedFiles, trackedIn } from '../../support/tracked-paths.ts';
 import { type CurrencyContext } from './context.ts';
 import { NUMBER_WORDS } from './gallery.ts';
 import { cutBracedBlocks, interfaceFieldsIn } from './spec-fields.ts';
@@ -437,8 +437,8 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
     /** The modules the interfaces and the key tables live in — where the declaration itself does not count. */
     const DECLARING = new Set(['src/rig.ts', 'src/motion.ts', 'src/types.ts', 'src/trackgen.ts', 'src/deformgen.ts']);
     const modules = ['cli.ts']
-      .concat(trackedIn(root, 'src', (f) => f.endsWith('.ts')))
-      .concat(trackedIn(root, 'tools', (f) => f.endsWith('.ts') || f.endsWith('.mjs')));
+      .concat(trackedFiles(root).filter((f) => f.startsWith('src/') && f.endsWith('.ts')).sort())
+      .concat(trackedFiles(root).filter((f) => f.startsWith('tools/') && (f.endsWith('.ts') || f.endsWith('.mjs'))).sort());
     // ⭐ The declaring modules keep their CODE and lose only their declarations,
     // rather than being excluded whole. Excluding them entirely was the first
     // shape of this and it was measurably weaker in both directions:
@@ -459,14 +459,17 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
       return texts.some((text) => token.test(text));
     };
     const reads = (key: string): boolean => readsIn(code, key);
-    // The compiler's own modules — `cli.ts` and `src/` — which is where issue
-    // #545's key lived and was read by nothing. `tools/` is left out of THIS set
-    // only: `tools/pose_oracle.ts` dumps the runtime's
-    // `PhysicsConstraintData.scaleYMode`, a real spine-core property of that
-    // name, which is not the rig-spec key #545 was about. The orphan scan above
-    // keeps its full scope, tools included, and `zzNoSuchSpecKey` below already
-    // holds that scope to not matching everything.
-    const compilerCode = code.filter((_, i) => !modules[i].startsWith('tools/'));
+    // The compiler's own spec-reading modules — `cli.ts` and `src/` outside the
+    // runtime poser (`src/core/`, `src/runtime/`), which carries its own
+    // `CorePhysicsRecord.scaleYMode` ('None' | 'Uniform' | 'Volume') just as
+    // `tools/pose_oracle.ts` dumps spine-core's `PhysicsConstraintData.scaleYMode`
+    // — neither is the rig-spec key issue #545 was about.
+    const compilerCode = code.filter(
+      (_, i) =>
+        !modules[i].startsWith('tools/') &&
+        !modules[i].startsWith('src/core/') &&
+        !modules[i].startsWith('src/runtime/'),
+    );
     const every = [...new Set([...Object.values(RIG_KEYS), ...Object.values(MOTION_KEYS)].flat())].sort();
     const orphans = every.filter((key) => !reads(key));
     // The plants, and the first of them is the defect itself: with the

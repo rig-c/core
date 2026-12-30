@@ -15,7 +15,7 @@ import {
   constraintReachLines,
   type ConstraintCensusField,
 } from '../../../tools/core_gate.ts';
-import { TRANSFORM_PROPERTIES } from '../../../src/core/constraints.ts';
+import { TRANSFORM_PROPERTIES, readConstraintTimelines } from '../../../src/core/constraints.ts';
 import { type Obj, type Keyed, type CoreContext } from './context.ts';
 import { type runClAfterCorpus } from './cl.ts';
 
@@ -219,6 +219,16 @@ export function runCc(
       if (keys.ik[0]?.keys[1].values[0] !== 1 || !keys.ik[0].keys[1].flags.bendPositive || keys.ik[0].keys[0].flags.bendPositive !== true) probes.push(`the ik keys read ${JSON.stringify(keys.ik[0]?.keys)} — an absent mix reads 1, an absent bendPositive true`);
       if (keys.transform[0]?.keys[0].values[2] !== Math.fround(0.2) || keys.transform[0].keys[0].values[0] !== 1) probes.push(`the transform key read ${JSON.stringify(keys.transform[0]?.keys)} — mixY absent reads the key's mixX, the rest 1`);
     }
+    // JSON would erase these values before the timeline reader saw them.
+    for (const value of [NaN, Infinity, -Infinity]) {
+      const problems: string[] = [];
+      const keys = [{ time: 0, mix: value, softness: value, curve: [0, 0, 1, 1, 0, 0, 1, value] }, { time: value }];
+      readConstraintTimelines({ ik: [{ name: 'k', keys }] }, 'probe', [{ kind: 'ik', name: 'k' }], problems);
+      for (const [index, field] of [[0, 'mix'], [0, 'softness'], [0, 'curve'], [1, 'time']] as const) {
+        const at = `probe.constraints.ik[0].keys[${index}]: ${field} is`;
+        if (!problems.some((line) => line.includes(at) && line.includes(String(value)))) probes.push(`${at} missing ${value}`);
+      }
+    }
     const plant = (edit: (d: { constraints: Obj[]; animations: Array<{ constraints: { ik: Obj[]; transform: Obj[] } }> }) => void): string => {
       const copy = JSON.parse(base.model) as { constraints: Obj[]; animations: Array<{ constraints: { ik: Obj[]; transform: Obj[] } }> };
       edit(copy);
@@ -238,6 +248,8 @@ export function runCc(
       ['a timeline naming no constraint of its kind', plant((d) => (d.animations[0].constraints.ik[0].name = 'tr')), '"tr" is not a ik constraint of this document'],
       ['a key field its kind does not read', plant((d) => (((d.animations[0].constraints.transform[0].keys as Obj[])[0]).mix = 1)), 'keys[0]: field "mix" is not one this reader knows'],
       ['a curve of the wrong length', plant((d) => (((d.animations[0].constraints.ik[0].keys as Obj[])[0]).curve = [0.1, 0.5, 0.2, 1])), 'not "stepped" nor 8 finite numbers'],
+      ['a time overflowing Float32', plant((d) => (((d.animations[0].constraints.ik[0].keys as Obj[])[1]).time = 1e50)), 'keys[1]: time 1e+50 exceeds the finite Float32 range'],
+      ['a mix overflowing Float32', plant((d) => (((d.animations[0].constraints.ik[0].keys as Obj[])[0]).mix = 1e50)), 'keys[0]: mix 1e+50 exceeds the finite Float32 range'],
       ['key times that do not increase', plant((d) => (((d.animations[0].constraints.ik[0].keys as Obj[])[1]).time = 0)), 'is not after the key before it'],
     ];
     for (const [label, text, expected] of plants) {
@@ -248,7 +260,7 @@ export function runCc(
     say(
       'CC01_READ_MODEL_READS_EACH_IK_AND_TRANSFORM_RECORD_AND_TIMELINE_AND_REFUSES_EACH_PLANT_BY_NAME',
       ok,
-      probeDetail(ok, probes, `a two-bone ik and a transform with their timelines read — the mode folded, an undriven mix 0, mixY over a driven x its mixX, max absent 1, an absent key mix 1 and bendPositive true, a key's absent mixY its mixX; ${plants.length} plants each refused naming its path: an unknown field, a bone that is none, an ik on the root (spine-core throws), a second bone not a child, three bones, an unknown scaleY mode, a flag as a number, an unknown source property, an unknown target field, a string mix, a timeline of the wrong kind, an unknown key field, a short curve, times not increasing`),
+      probeDetail(ok, probes, `a two-bone ik and a transform with their timelines read — the mode folded, an undriven mix 0, mixY over a driven x its mixX, max absent 1, an absent key mix 1 and bendPositive true, a key's absent mixY its mixX; ${plants.length} plants each refused naming its path: an unknown field, a bone that is none, an ik on the root (spine-core throws), a second bone not a child, three bones, an unknown scaleY mode, a flag as a number, an unknown source property, an unknown target field, a string mix, a timeline of the wrong kind, an unknown key field, a short curve, Float32 time and mix overflow, times not increasing`),
       'issue #938: the core reads the constraint records the writer writes (`buildRigConstraint`), and nothing else; the parser\'s reading of an absent field is the measured value (`src/keyorder.ts` PARSER_DEFAULTS, and the transform mixes as the header of `src/core/constraints.ts` measures them), never a guess',
     );
   }

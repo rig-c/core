@@ -87,7 +87,9 @@ export function rowFormingCalls(population: ReadonlyMap<string, string>): { faul
   for (const c of poser) callees.set(c.caller, [...(callees.get(c.caller) ?? []), { callee: c.callee, line: c.line }]);
   const defined = new Set(callees.keys());
   const entries = new Set<string>();
-  for (const path of WALK_MODULES) {
+  const walks = new Set(WALK_MODULES);
+  for (const path of population.keys()) if (path.startsWith('src/core/tracks/')) walks.add(path);
+  for (const path of walks) {
     for (const c of bareCallsIn(path, population.get(path) ?? '')) {
       if (ROW_FORMING.has(c.callee)) faults.push(`${path}:${c.line}: ${c.caller} calls ${c.callee}`);
       else if (defined.has(c.callee)) entries.add(c.callee);
@@ -108,7 +110,7 @@ export function rowFormingCalls(population: ReadonlyMap<string, string>): { faul
     }
   }
   for (const [path, text] of population) {
-    if (!path.startsWith('src/core/') || WALK_MODULES.has(path)) continue;
+    if (!path.startsWith('src/core/') || walks.has(path)) continue;
     for (const c of bareCallsIn(path, text)) if (ROW_FORMING.has(c.callee) && !(path === BONE_POSER_MODULE && reached.has(c.caller))) formed.push(`${path}:${c.line}: ${c.caller} calls ${c.callee}`);
   }
   return { faults, formed, entries: [...entries].sort() };

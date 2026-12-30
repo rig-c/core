@@ -18,7 +18,7 @@ import { type CurrencyContext } from './context.ts';
 import { entryPopulation } from './population.ts';
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import ts from 'typescript-api';
 
 // ---------------------------------------------------------------------------
@@ -340,11 +340,12 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
       const probes123 = [...live123.faults];
       // The plants, each on a copy of the population, each into the deepest closure member other than the entry.
       const member123 = live123.modules.filter((m) => m !== entry).sort((a, b) => b.split('/').length - a.split('/').length || a.localeCompare(b))[0];
+      const from = posix.dirname(member123 ?? entry);
       const plants123: Array<[string, string, string]> = [
-        ['a value import of src/model.ts', "import { spineFileSha256 as planted } from '../model.ts';", `${TYPE_EXCEPTION} is outside src/core/`],
+        ['a value import of src/model.ts', `import { spineFileSha256 as planted } from '${posix.relative(from, TYPE_EXCEPTION)}';`, `${TYPE_EXCEPTION} is outside src/core/`],
         ['a node builtin', "import { readFileSync as planted } from 'node:fs';", 'imports "node:fs" by value'],
         ['a package', "import { Skeleton as planted } from '@esotericsoftware/spine-core';", 'imports "@esotericsoftware/spine-core" by value'],
-        ['a type import of a module other than src/model.ts', "import type { CompileError as Planted } from '../errors.ts';", 'type-imports src/errors.ts'],
+        ['a type import of a module other than src/model.ts', `import type { CompileError as Planted } from '${posix.relative(from, ERROR_LEAF)}';`, 'type-imports src/errors.ts'],
       ];
       const caught123: string[] = [];
       if (member123 === undefined) probes123.push('./core reaches no module but itself, so the plants have nowhere to go');

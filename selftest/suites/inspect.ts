@@ -4,6 +4,9 @@ import {
   AXIS_PIXELS,
   DENSITY_RAMP,
   GRID_MIN_PIXELS,
+  InspectError,
+  gridStep,
+  weightsReader,
   INSPECT_COLOURS,
   type InspectLegend,
   type InspectPlant,
@@ -251,7 +254,49 @@ function runInspectSuite(): number {
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  {
+    const faults: string[] = [];
+    for (const scale of [NaN, Infinity, -Infinity, 0, -1, Number.MIN_VALUE]) {
+      try {
+        faults.push(`scale ${scale} returned ${gridStep(scale)}`);
+      } catch (err) {
+        if (!(err instanceof InspectError) || !err.message.includes(`grid scale ${scale}`)) faults.push(String(err));
+      }
+    }
+    if (gridStep(GRID_MIN_PIXELS) !== 1) faults.push('a unit grid was lost');
+    const read = (vertices: unknown[]) => weightsReader(JSON.stringify({
+      bones: [{ name: 'root' }], slots: [{ name: 's', bone: 'root' }],
+      skins: [{ name: 'default', attachments: { s: { m: { type: 'mesh', uvs: [0, 0], vertices } } } }],
+    }), undefined)('s', 'm');
+    const valid = [1, 0, 0, 0, 1];
+    if (JSON.stringify(read(valid)) !== JSON.stringify([[['root', 1]]])) faults.push('a complete influence was lost');
+    const plants: [unknown[], string][] = [
+      [[0], 'influence count 0'], [valid.slice(0, -1), 'needs 4'], [[...valid, 7], 'found 6'],
+      [[1, null, 0, 0, 1], 'bone index null'], [[1, 0, 0, 0, null], 'weight null'],
+    ];
+    for (const [vertices, why] of plants) {
+      const got = read(vertices);
+      if (typeof got !== 'string' || !got.includes('slot "s" attachment "m"') || !got.includes(why)) faults.push(`${why}: ${JSON.stringify(got)}`);
+    }
+    say('IN50_GRID_AND_WEIGHT_RUN_BOUNDARIES', faults.length === 0, faults.join('; ') || 'unit grid and complete influence retained, six scales and five malformed runs refused', 'A grid must advance and a weight run must account for every value.');
+  }
   const probe = writeInspectProbe();
+  {
+    const faults = [...probe.built];
+    if (faults.length === 0) {
+      for (const value of [NaN, Infinity, -Infinity, -1]) {
+        for (const flag of ['--at', '--fps']) {
+          try {
+            inspectBuildView(probe.outDir, inspectProbeRequest({ animation: 'wave', times: [flag === '--at' ? value : 0], fps: flag === '--fps' ? value : 12 }));
+            faults.push(`${flag} accepted ${value}`);
+          } catch (err) {
+            if (!(err instanceof InspectError) || !err.message.includes(`${flag} ${value} for "wave"`)) faults.push(String(err));
+          }
+        }
+      }
+    }
+    say('IN51_DIRECT_FRAME_INPUTS', faults.length === 0, faults.join('; ') || 'four invalid times and rates refused by name', 'Direct callers reach the frame grid without the CLI flag readers.');
+  }
   const outPng = (name: string): string => join(probe.work, `${name}.png`);
   const inspect = (args: string[]): ReturnType<typeof runCli> => runCli(['inspect', '--candidate', probe.outDir, ...args]);
   const boxFlag = ['--viewport', `${INSPECT_PROBE.box.x},${INSPECT_PROBE.box.y},${INSPECT_PROBE.box.width},${INSPECT_PROBE.box.height}`, '--max', String(INSPECT_PROBE.max)];

@@ -130,139 +130,111 @@
  * - Pose, or link the runtime. Pure: no clock, no randomness, nothing from the
  *   compiler.
  */
-import { barycentric, fanPieces, oppositeAngleSine, orient, splitPieces } from './meshreduce/triangles.ts';
 import {
-  distanceToSegment,
-  earClip,
-  findSelfIntersection,
   MeshError,
   MeshReductionError,
+  checkHullOrder,
+  distanceToSegment,
+  earClip,
   meshEdges,
   r6,
   rasteriseTriangles,
   signedArea,
   traceOutline,
-  checkHullOrder,
 } from './mesh.ts';
 import {
-  BAND_CONTACT_TOLERANCE,
-  edgeIsHeldByRegion,
+  lineDeviationRows,
   measureMeshQualityStep,
   measureMeshQualityWith,
-  validateMotionAmplitude,
-  lineDeviationRows,
   validateLines,
+  validateMotionAmplitude,
   type AcceptedOperation,
   type AttachmentRef,
-  type ArtFitBounds,
-  type CandidateReport,
-  type DeformKeyInput,
   type EffectiveSettings,
-  type KeptRefusals,
-  type KeptVertex,
   type MeasureRow,
   type MeshCounts,
   type MeshMeasureInput,
   type MeshQualityReport,
   type MeshReductionInput,
-  type MotionAmplitude,
-  type NamedLine,
-  type RefinementRegion,
   type ReductionChanges,
+  type RefinementRegion,
   type Retriangulation,
   type SourceMesh,
   type StopNotReached,
   type Termination,
 } from './meshquality.ts';
 import { artRastersOf, stepRastersOf, type ArtRasters, type StepRasters } from './meshrasters.ts';
-import { areaBand, triangleAreas } from './areaband.ts';
-import { cropToSpineY } from './transform.ts';
+import { deformName, keyedSourceVertices, layoutOf, remapDeform } from './meshreduce/deform.ts';
+import { NEW_VERTEX, degenerateInsertion, degenerateSplit } from './meshreduce/degeneracy.ts';
+import { auditEdgeSet, edgeKey, pairKey, protectionOf } from './meshreduce/edges.ts';
+import { MONOTONICITY_NOT_PROMISED, delaunayFlips } from './meshreduce/flips.ts';
+import { chordsForRun, lineRunOf, lineStructure, touchedLines } from './meshreduce/lines.ts';
+import { distanceToBoundary, inClosedPolygon, inRegionOrBand } from './meshreduce/polygon.ts';
+import { removalOf, runRemovalOf } from './meshreduce/removal.ts';
+import { effectiveOf, keptOf, reportOf } from './meshreduce/report.ts';
+import { outerSplit, splitPoint } from './meshreduce/split.ts';
 import {
-  skinningContract,
+  Stop,
+  nameOf,
+  refusalText,
+  sameRef,
+  type AttemptObserver,
+  type AttemptRecord,
+  type Canonical,
+  type DeformKeyRef,
+  type DegenerateWrite,
+  type EdgeSetAudit,
+  type FloorAudit,
+  type FloorRefusal,
+  type MeshReductionResult,
+  type PhaseEnd,
+  type Placement,
+  type Pt,
+  type ReducedMesh,
+  type ReductionPlant,
+  type Refusal,
+  type RemappedDeformKey,
+  type Run,
+  type SkinningHooks,
+  type SkinningInspection,
+  type SkinningRun,
+  type Work,
+} from './meshreduce/state.ts';
+import { amplitudeOf, artBoundAbsent, firstBlockingRow, rowName } from './meshreduce/targets.ts';
+import { barycentric, fanPieces, splitPieces } from './meshreduce/triangles.ts';
+import { edgeLoad, interpolate, sortBindings, weightJump } from './meshreduce/weights.ts';
+import {
   SkinningCarry,
-  validateReductionSkinning,
+  skinningContract,
   skinningResidual,
-  type CarryCheck,
+  validateReductionSkinning,
   type CarryPlant,
   type CarryReading,
-  type CarryTally,
   type SkinningMeasureArgs,
   type SkinningResidualInput,
 } from './meshskinning.ts';
 
-// ---------------------------------------------------------------------------
-// the result
-// ---------------------------------------------------------------------------
-
-/** A `vertices` key after the remap: the run rewritten over the result's vertex order. */
-export interface RemappedDeformKey {
-  animation: string;
-  attachment: AttachmentRef;
-  /** The key's position in its timeline's `keys`. */
-  key: number;
-  time: number;
-  /** Into the RESULT's deform array, as the compiler emits it. */
-  offset: number;
-  vertices: number[];
-  /** Source vertices whose offsets the run carried and whose vertex the reduction removed — dropped, never moved onto another vertex. */
-  droppedVertices: number[];
-}
-
-/** A `transform` key: re-evaluated over the new geometry at compile, so it has no run to rewrite. */
-export interface DeformKeyRef {
-  animation: string;
-  attachment: AttachmentRef;
-  key: number;
-  time: number;
-}
-
-/**
- * The reduced mesh: §1's `SourceMesh` in the canonical output order, plus what a
- * consumer needs to carry anything indexed by the old vertices across.
- */
-export interface ReducedMesh extends SourceMesh {
-  /** `meshEdges`' list, in the export encoding (index × 2), outline loop first. */
-  edges: number[];
-  /** Source index → result index; null where the reduction removed the vertex. */
-  indexMap: Array<number | null>;
-  /** Result indices of the vertices the refinement inserted, ascending. */
-  inserted: number[];
-  /** Every linked mesh of the source, echoed: each inherits this topology. */
-  linkedMeshes: AttachmentRef[];
-  /** P18: what happened to every deform key the input listed. */
-  deform: { remapped: RemappedDeformKey[]; reevaluated: DeformKeyRef[] };
-  counts: MeshCounts;
-}
-
-export interface MeshReductionResult {
-  /** Null when no mesh is returned: a refusal, or a budget that ran out before any candidate met the targets. */
-  mesh: ReducedMesh | null;
-  report: MeshQualityReport;
-}
-
-// ---------------------------------------------------------------------------
-// refusals and small helpers
-// ---------------------------------------------------------------------------
-
-type Pt = readonly [number, number];
-type Binding = { bone: string; weight: number };
-
-/** The predicate epsilon `segmentsMeet` and `prunePolygon` use (`src/mesh.ts`), for "on the boundary". */
-const ON_BOUNDARY = 1e-9;
-
-/** How many halvings toward a point known to lie in a region's band the split search tries before it says none was found. */
-const SPLIT_SEARCH_STEPS = 40;
-
-/** Iterations of the convex searches `offsetExit` runs along an edge: 2^-60 of an edge is below a double's resolution of it. */
-const EXIT_SEARCH_STEPS = 60;
-
-function nameOf(ref: AttachmentRef): string {
-  return `${ref.skin ?? '(no skin)'}/${ref.slot}/${ref.attachment}`;
-}
-
-function sameRef(a: AttachmentRef, b: AttachmentRef): boolean {
-  return a.skin === b.skin && a.slot === b.slot && a.attachment === b.attachment;
-}
+export type {
+  AmplitudePlant,
+  AttemptObserver,
+  AttemptRecord,
+  DeformKeyRef,
+  EdgeSetAudit,
+  FloorAudit,
+  KeptPlant,
+  LinePlant,
+  MeshReductionResult,
+  OrderPlant,
+  ReducedMesh,
+  ReductionPlant,
+  RefinementPlant,
+  RemappedDeformKey,
+  ReplayPlant,
+  RetriangulationPlant,
+  SkinningHooks,
+  SkinningInspection,
+  SkinningVetoPlant,
+} from './meshreduce/state.ts';
 
 function refuse(code: string, message: string): never {
   throw new MeshReductionError(code, message);
@@ -280,17 +252,6 @@ function isRef(value: unknown): value is AttachmentRef {
   return isObject(value) && typeof value.slot === 'string' && value.slot !== '' && typeof value.attachment === 'string' && value.attachment !== '' && (value.skin === null || typeof value.skin === 'string');
 }
 
-/** A refusal the operation reports rather than throws: the input is well formed and the request cannot be met. */
-class Stop extends Error {
-  constructor(
-    readonly reason: 'invalid-input' | 'unsupported-topology',
-    readonly code: string,
-    readonly detail: string,
-  ) {
-    super(`${code}: ${detail}`);
-  }
-}
-
 // ---------------------------------------------------------------------------
 // validation — what is refused by a throw, before anything is measured
 // ---------------------------------------------------------------------------
@@ -304,19 +265,6 @@ function checkFit(who: string, field: string, fit: unknown): void {
     const v = fit[k];
     if (v !== null && (!isFiniteNumber(v) || v < 0)) refuse('REDUCE_INPUT_MISSING', `${who}: ${field}.${k} is ${JSON.stringify(v)}; required a finite number of px, 0 or more, or null (declared absent: measured, reported undeclared)`);
   }
-}
-
-/**
- * Whether `fit` declares the bound of an art row absent (issue #1254): the
- * 8-connected `MQ_OVERSHOOT` under `maxOvershoot: null`, `MQ_UNDERCUT` under
- * `maxUndercut: null`. Such a row is `undeclared` when measured and is never
- * required — not for admission, not for a step, not when it could not be
- * measured. Every other row answers false.
- */
-function artBoundAbsent(fit: ArtFitBounds, row: MeasureRow): boolean {
-  if (row.code === 'MQ_OVERSHOOT') return fit.maxOvershoot === null;
-  if (row.code === 'MQ_UNDERCUT') return fit.maxUndercut === null;
-  return false;
 }
 
 /**
@@ -452,126 +400,6 @@ function validateReduction(input: MeshReductionInput, plant: ReductionPlant | nu
   });
 }
 
-function edgeKey(a: number, b: number): string {
-  return a < b ? `${a},${b}` : `${b},${a}`;
-}
-
-/**
- * Issue #1307: an undirected edge as one number, `min * n + max`, for ids below `n` — the key every edge set on the
- * removal and boundary-run paths is held in, where `edgeKey` built a string per edge. Exact below 2^53, so for any
- * `n` up to 94,906,265.
- */
-function pairKey(a: number, b: number, n: number): number {
-  return a < b ? a * n + b : b * n + a;
-}
-
-/**
- * Issue #1307: the edges `fresh`'s triangles hold that no triangle of `old` holds, each once, in the order `fresh`
- * holds them (triangle by triangle, corner k to k + 1) — the order condition (b) reads them in and names the first
- * over `weightJump`. Keyed by number over ids below `n`, and only the keys `fresh` holds are looked for in `old`.
- * `addedEdgesByString` is the construction it replaced, kept as the one it is held equal to.
- */
-function addedEdges(old: ReadonlyArray<readonly number[]>, fresh: ReadonlyArray<readonly number[]>, n: number): Array<[number, number]> {
-  const wanted = new Set<number>();
-  for (const t of fresh) for (let k = 0; k < 3; k++) wanted.add(pairKey(t[k], t[(k + 1) % 3], n));
-  const held = new Set<number>();
-  for (const t of old) {
-    for (let k = 0; k < 3; k++) {
-      const key = pairKey(t[k], t[(k + 1) % 3], n);
-      if (wanted.has(key)) held.add(key);
-    }
-  }
-  const added: Array<[number, number]> = [];
-  const seen = new Set<number>();
-  for (const t of fresh) {
-    for (let k = 0; k < 3; k++) {
-      const key = pairKey(t[k], t[(k + 1) % 3], n);
-      if (held.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      added.push([t[k], t[(k + 1) % 3]]);
-    }
-  }
-  return added;
-}
-
-/** The string-keyed construction `addedEdges` replaced (issue #1307), run only by the edge-set audit. */
-function addedEdgesByString(old: ReadonlyArray<readonly number[]>, fresh: ReadonlyArray<readonly number[]>): Array<[number, number]> {
-  const had = new Set<string>();
-  for (const t of old) for (let k = 0; k < 3; k++) had.add(edgeKey(t[k], t[(k + 1) % 3]));
-  const added: Array<[number, number]> = [];
-  const seen = new Set<string>();
-  for (const t of fresh) {
-    for (let k = 0; k < 3; k++) {
-      const key = edgeKey(t[k], t[(k + 1) % 3]);
-      if (had.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      added.push([t[k], t[(k + 1) % 3]]);
-    }
-  }
-  return added;
-}
-
-/**
- * Issue #1307's audit, for the `mesh-compare` suite's control: every edge set the removal and boundary-run paths
- * build is built a second time the string-keyed way it was before the issue and compared — the added edges as a list
- * (membership and order, the order condition (b) reads), the triangulation's edge set the protected edges are looked
- * up in as a set (its order is never read). A difference is recorded, not thrown, so the control reads every one.
- * `plant` is the fault applied to the numeric construction before the comparison: one edge dropped from each list
- * and each set, or each added list of two or more reversed. With the audit and no plant, the call's result is the
- * call's without it.
- */
-export interface EdgeSetAudit {
-  plant?: 'drop-one' | 'reorder';
-  /** Added-edge lists compared, and the edges in them. */
-  addedLists: number;
-  addedEdges: number;
-  /** Lists among them whose order a difference could move — two edges or more. */
-  orderedLists: number;
-  /** Triangulation edge sets compared (one per operation reaching the protected-edge check), and the edges in them. */
-  edgeSets: number;
-  edgeSetEdges: number;
-  /** Each difference found, named; the first few in full. */
-  differences: string[];
-}
-
-/** One added-edge list read, through the audit when there is one: the plant applied, then the string construction compared. */
-function auditedAdded(audit: EdgeSetAudit | null, where: string, added: Array<[number, number]>, byString: () => Array<[number, number]>): Array<[number, number]> {
-  if (audit === null) return added;
-  let read = added;
-  if (audit.plant === 'drop-one' && read.length > 0) read = read.slice(0, -1);
-  if (audit.plant === 'reorder' && read.length > 1) read = [...read].reverse();
-  const want = byString();
-  audit.addedLists++;
-  audit.addedEdges += want.length;
-  if (want.length > 1) audit.orderedLists++;
-  if (JSON.stringify(read) !== JSON.stringify(want)) audit.differences.push(`${where}: added edges ${JSON.stringify(read)} against the string construction's ${JSON.stringify(want)}`);
-  return read;
-}
-
-// ---------------------------------------------------------------------------
-// the working mesh — vertices by stable id: source index, then insertion order
-// ---------------------------------------------------------------------------
-
-interface Work {
-  /** Number of source vertices: ids below it are source indices, ids from it are insertions in order. */
-  nSource: number;
-  pos: Pt[];
-  uv: Array<[number, number]>;
-  weights: Binding[][] | null;
-  alive: boolean[];
-  triangles: Array<[number, number, number]>;
-  /** For an inserted id, the source triangle its UV and weights were interpolated in. */
-  sourceTriangle: Map<number, number>;
-}
-
-interface Canonical {
-  mesh: SourceMesh;
-  /** Result index → working id. */
-  order: number[];
-  /** Working id → result index. */
-  indexOf: Map<number, number>;
-}
-
 /**
  * §1's canonical order, read off a working mesh — or a `MeshError` naming why
  * its triangles are not one closed outline.
@@ -639,201 +467,6 @@ function turnedFromSmallest(work: Work, loop: readonly number[], sourceTurn: num
   return turn !== sourceTurn ? [walk[0], ...walk.slice(1).reverse()] : walk;
 }
 
-/** Strongest first, ties by the bone's place in `boneOrder` — the values themselves untouched. */
-function sortBindings(list: readonly Binding[], boneRank: Map<string, number>): Binding[] {
-  return list.map((b) => ({ bone: b.bone, weight: b.weight })).sort((p, q) => q.weight - p.weight || (boneRank.get(p.bone) ?? 0) - (boneRank.get(q.bone) ?? 0));
-}
-
-// ---------------------------------------------------------------------------
-// plane geometry the steps need (the rows' own geometry stays in meshquality.ts)
-// ---------------------------------------------------------------------------
-
-function inClosedPolygon(p: Pt, poly: readonly Pt[]): boolean {
-  const n = poly.length;
-  for (let i = 0; i < n; i++) if (distanceToSegment(p, poly[i], poly[(i + 1) % n]) <= ON_BOUNDARY) return true;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function distanceToBoundary(p: Pt, poly: readonly Pt[]): number {
-  let d = Infinity;
-  for (let i = 0; i < poly.length; i++) d = Math.min(d, distanceToSegment(p, poly[i], poly[(i + 1) % poly.length]));
-  return d;
-}
-
-/** Is `p` in the closed region or within its band — the set P16's checkable form confines an insertion to? */
-function inRegionOrBand(p: Pt, region: RefinementRegion): boolean {
-  return inClosedPolygon(p, region.polygon) || (region.transition > 0 && distanceToBoundary(p, region.polygon) <= region.transition);
-}
-
-// ---------------------------------------------------------------------------
-// what an inserted vertex carries — §6: interpolate, then prune
-// ---------------------------------------------------------------------------
-
-interface Tally {
-  sharesDroppedOnGrid: number;
-  sharesPruned: number;
-}
-
-interface Interpolated {
-  uv: [number, number];
-  weights: Binding[] | null;
-  sourceTriangle: number;
-}
-
-/**
- * UV and weights of a point by barycentric interpolation in the source triangle
- * containing it — the first by triangle index whose smallest coordinate is the
- * largest, so a point on a shared edge takes the lower-numbered triangle (the
- * two agree there) and a point rounded a hair outside onto the grid still finds
- * the triangle it belongs to.
- */
-function interpolate(p: Pt, input: MeshReductionInput, boneRank: Map<string, number>, tally: Tally, who: string): Interpolated {
-  const src = input.source;
-  let best = -1;
-  let bestMin = -Infinity;
-  let bestL: [number, number, number] = [0, 0, 0];
-  for (let t = 0; t * 3 + 2 < src.triangles.length; t++) {
-    const [a, b, c] = [src.triangles[t * 3], src.triangles[t * 3 + 1], src.triangles[t * 3 + 2]];
-    const l = barycentric(p, src.points[a], src.points[b], src.points[c]);
-    if (l === null) continue;
-    const m = Math.min(...l);
-    if (m > bestMin + 1e-12) {
-      best = t;
-      bestMin = m;
-      bestL = l;
-    }
-  }
-  const clamped = bestL.map((v) => Math.max(0, v));
-  const sum = clamped[0] + clamped[1] + clamped[2];
-  const lam = clamped.map((v) => v / sum);
-  const corners = [src.triangles[best * 3], src.triangles[best * 3 + 1], src.triangles[best * 3 + 2]];
-  const uv: [number, number] = [0, 1].map((k) => r6(corners.reduce((s, v, i) => s + lam[i] * src.uvs[v * 2 + k], 0))) as [number, number];
-  if (src.weights === null) return { uv, weights: null, sourceTriangle: best };
-  const shares = new Map<string, number>();
-  corners.forEach((v, i) => {
-    for (const bnd of src.weights![v]) shares.set(bnd.bone, (shares.get(bnd.bone) ?? 0) + lam[i] * bnd.weight);
-  });
-  const where = `${who}: the vertex inserted at (${p[0]}, ${p[1]}) in source triangle ${best} (vertices ${corners.join(', ')})`;
-  return { uv, weights: prune(shares, input, boneRank, tally, where), sourceTriangle: best };
-}
-
-/**
- * `InfluenceLimits` applied to one interpolated weight vector (§6, P19): the
- * protected influences kept first, then the strongest others up to
- * `maxInfluences`; shares under `minWeight` dropped; a positive share that is 0
- * on the 6-decimal weight grid dropped and counted rather than written as a 0
- * binding (`minWeight: 0` drops only those); the rest closed at `1 − others`,
- * the `segmentShares` rule. Every bone it returns is one the source triangle
- * carried — interpolation cannot name another.
- */
-function prune(shares: Map<string, number>, input: MeshReductionInput, boneRank: Map<string, number>, tally: Tally, where: string): Binding[] {
-  const limits = input.influences!;
-  const guarded = new Set(input.protect.influences);
-  const rank = (bone: string): number => boneRank.get(bone) ?? 0;
-  let entries = [...shares.entries()].filter(([, s]) => s > 0).map(([bone, share]) => ({ bone, share }));
-  entries.sort((p, q) => q.share - p.share || rank(p.bone) - rank(q.bone));
-  const kept = entries.filter((e) => guarded.has(e.bone));
-  if (kept.length > limits.maxInfluences) {
-    throw new Stop(
-      'invalid-input',
-      'REDUCE_PROTECTED_INFLUENCES_OVER_CAP',
-      `${where} carries ${kept.length} protected influence(s) (${kept.map((e) => e.bone).join(', ')}); required at most influences.maxInfluences = ${limits.maxInfluences} — a protected influence is never pruned silently`,
-    );
-  }
-  for (const e of entries) {
-    if (guarded.has(e.bone)) continue;
-    if (kept.length < limits.maxInfluences) kept.push(e);
-    else tally.sharesPruned++;
-  }
-  entries = kept.sort((p, q) => q.share - p.share || rank(p.bone) - rank(q.bone));
-  const normalise = (): void => {
-    const total = entries.reduce((s, e) => s + e.share, 0);
-    for (const e of entries) e.share /= total;
-  };
-  normalise();
-  if (limits.minWeight > 0) {
-    const before = entries.length;
-    entries = entries.filter((e) => guarded.has(e.bone) || e.share >= limits.minWeight);
-    tally.sharesPruned += before - entries.length;
-    normalise();
-  }
-  for (;;) {
-    const zero = entries.find((e) => r6(e.share) === 0);
-    if (zero === undefined) break;
-    if (guarded.has(zero.bone)) {
-      throw new Stop(
-        'invalid-input',
-        'REDUCE_PROTECTED_INFLUENCE_BELOW_GRID',
-        `${where} gives the protected influence "${zero.bone}" a share of ${zero.share}, which is 0 on the 6-decimal weight grid; required a share that can be written as a positive binding — a protected influence is never dropped silently`,
-      );
-    }
-    entries = entries.filter((e) => e !== zero);
-    tally.sharesDroppedOnGrid++;
-    normalise();
-  }
-  for (;;) {
-    const out: Binding[] = [];
-    let others = 0;
-    entries.forEach((e, k) => {
-      const w = k === entries.length - 1 ? r6(1 - others) : r6(e.share);
-      others += w;
-      out.push({ bone: e.bone, weight: w });
-    });
-    const last = out[out.length - 1];
-    if (last.weight > 0) return out;
-    // The closing share fell to 0 or below on the grid: it is a share the grid cannot hold.
-    const lastEntry = entries[entries.length - 1];
-    if (guarded.has(lastEntry.bone)) {
-      throw new Stop(
-        'invalid-input',
-        'REDUCE_PROTECTED_INFLUENCE_BELOW_GRID',
-        `${where} closes the protected influence "${lastEntry.bone}" at ${last.weight} on the 6-decimal weight grid; required a positive binding`,
-      );
-    }
-    entries = entries.slice(0, -1);
-    tally.sharesDroppedOnGrid++;
-    normalise();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// the deform keys (P18)
-// ---------------------------------------------------------------------------
-
-/** Deform-array start of each vertex and its width: two per vertex unweighted, two per influence weighted. */
-function layoutOf(weights: readonly Binding[][] | null, count: number): { start: number[]; width: number[] } {
-  const start: number[] = [];
-  const width: number[] = [];
-  let at = 0;
-  for (let v = 0; v < count; v++) {
-    const w = weights === null ? 2 : 2 * weights[v].length;
-    start.push(at);
-    width.push(w);
-    at += w;
-  }
-  return { start, width };
-}
-
-/** The source vertices a `vertices` run writes into. */
-function verticesUnder(key: Extract<DeformKeyInput, { kind: 'vertices' }>, layout: { start: number[]; width: number[] }): number[] {
-  const out: number[] = [];
-  const end = key.offset + key.vertices.length;
-  layout.start.forEach((s, v) => {
-    if (s < end && s + layout.width[v] > key.offset) out.push(v);
-  });
-  return out;
-}
-
-function deformName(animation: string, ref: AttachmentRef, key: number, time: number): string {
-  return `animation "${animation}", slot "${ref.slot}", attachment "${ref.attachment}"${ref.skin === null ? '' : ` (skin "${ref.skin}")`}, key ${key} (t ${time})`;
-}
-
 /** Refused before any work (P18): a deform timeline keyed on a linked mesh, whose own keys this remap does not carry; and a run past the source's array (A35). */
 function checkDeformBeforeWork(input: MeshReductionInput): void {
   const layout = layoutOf(input.source.weights, input.source.points.length);
@@ -856,181 +489,6 @@ function checkDeformBeforeWork(input: MeshReductionInput): void {
       }
     });
   }
-}
-
-/** The vertices runs on the source that cover a source vertex — what an insertion beside it would sit under. */
-function keyedSourceVertices(input: MeshReductionInput): Map<number, { animation: string; ref: AttachmentRef; key: number; time: number }> {
-  const layout = layoutOf(input.source.weights, input.source.points.length);
-  const out = new Map<number, { animation: string; ref: AttachmentRef; key: number; time: number }>();
-  for (const tl of input.deform) {
-    tl.keys.forEach((key, k) => {
-      if (key.kind !== 'vertices') return;
-      for (const v of verticesUnder(key, layout)) if (!out.has(v)) out.set(v, { animation: tl.animation, ref: tl.attachment, key: k, time: key.time });
-    });
-  }
-  return out;
-}
-
-/**
- * Every deform key carried onto the result's vertex order. A `vertices` run is
- * rewritten entry by entry onto the vertex and influence it addressed; entries
- * of a removed vertex are dropped and reported; the gaps a reorder opens are
- * zero, which is what the format reads outside a run anyway. Refused by name: a
- * weighted keyed vertex whose binding list is not the same list in the same
- * order in the result — its pairs would land on other influences.
- */
-function remapDeform(input: MeshReductionInput, result: SourceMesh, indexMap: Array<number | null>): { remapped: RemappedDeformKey[]; reevaluated: DeformKeyRef[] } {
-  const before = layoutOf(input.source.weights, input.source.points.length);
-  const after = layoutOf(result.weights, result.points.length);
-  const remapped: RemappedDeformKey[] = [];
-  const reevaluated: DeformKeyRef[] = [];
-  for (const tl of input.deform) {
-    tl.keys.forEach((key, k) => {
-      if (key.kind === 'transform') {
-        reevaluated.push({ animation: tl.animation, attachment: tl.attachment, key: k, time: key.time });
-        return;
-      }
-      if (key.kind !== 'vertices') return;
-      const placed = new Map<number, number>();
-      const dropped = new Set<number>();
-      key.vertices.forEach((value, j) => {
-        const at = key.offset + j;
-        let v = 0;
-        while (v + 1 < before.start.length && before.start[v + 1] <= at) v++;
-        const within = at - before.start[v];
-        const r = indexMap[v];
-        if (r === null) {
-          dropped.add(v);
-          return;
-        }
-        if (input.source.weights !== null) {
-          const was = input.source.weights[v].map((b) => b.bone).join(',');
-          const now = result.weights![r].map((b) => b.bone).join(',');
-          if (was !== now) {
-            throw new Stop(
-              'unsupported-topology',
-              'REDUCE_DEFORM_INDEXED',
-              `attachment ${nameOf(input.attachment)}: ${deformName(tl.animation, tl.attachment, k, key.time)} keys source vertex ${v}, weighted [${was}], which the result binds [${now}]; required the same influences in the same order, so each pair of the run still lands on its influence — a weighted keyed mesh whose influence layout changes is not remapped`,
-            );
-          }
-        }
-        placed.set(after.start[r] + within, value);
-      });
-      const positions = [...placed.keys()].sort((a, b) => a - b);
-      const offset = positions.length === 0 ? 0 : positions[0];
-      const vertices: number[] = [];
-      if (positions.length > 0) for (let at = offset; at <= positions[positions.length - 1]; at++) vertices.push(placed.get(at) ?? 0);
-      remapped.push({ animation: tl.animation, attachment: tl.attachment, key: k, time: key.time, offset, vertices, droppedVertices: [...dropped].sort((a, b) => a - b) });
-    });
-  }
-  return { remapped, reevaluated };
-}
-
-// ---------------------------------------------------------------------------
-// the composed operation's shared state
-// ---------------------------------------------------------------------------
-
-interface Run {
-  input: MeshReductionInput;
-  who: string;
-  work: Work;
-  boneRank: Map<string, number>;
-  sourceTurn: number;
-  sourceHull: Array<[number, number]>;
-  /** Steps tried so far, refinement insertions and removal attempts alike. */
-  steps: number;
-  /** Issue #1268, per operation since #1279: every insertion made, removal taken and boundary run taken, in order. */
-  acceptedAt: AcceptedOperation[];
-  /** The fault planted for a control, or null. */
-  plant: ReductionPlant | null;
-  /** What a control reads of every removal-phase attempt, or null. */
-  observe: AttemptObserver | null;
-  tally: Tally;
-  keyed: Map<number, { animation: string; ref: AttachmentRef; key: number; time: number }>;
-  protectedVertices: Set<number>;
-  protectedEdges: Array<[number, number]>;
-  /** The source's edges, `pairKey` over `work.nSource` (issue #1307). */
-  sourceEdges: Set<number>;
-  /** Issue #1307's audit of the edge sets, or null. */
-  edgeAudit: EdgeSetAudit | null;
-  /** Issue #1309's audit of the early deviation floor against the late one, or null. */
-  floorAudit: FloorAudit | null;
-  /** The current outline's canonical walk, for the working triangles it was read off (issue #1309); null until read. */
-  walk: { triangles: Array<[number, number, number]>; walk: number[] } | null;
-  /** The art's rasters, taken once for the call and read by every measurement in it (issue #1240). */
-  rasters: ArtRasters;
-  /** The step state each removal and insertion is measured through, carried from the last measurement (issue #1246); null measures every step in full. */
-  stepRasters: StepRasters | null;
-  /** Issue #1295: the residual every step is held to, or null when the call did not declare a bound for it. */
-  skinning: SkinningRun | null;
-  /** Issue #1295: the controls' faults and inspector, or null. */
-  hooks: SkinningHooks | null;
-  /** Issue #1326: the declared lines, or null when the input left `lines` out. */
-  lines: LineRun | null;
-  /** Issue #1374: the refusals of the current pass's single removals, and the last pass's once it took nothing — null when the input left `explainKept` out. */
-  kept: KeptLog | null;
-}
-
-/**
- * Issue #1374: what `explainKept` reads. `attempts` is the current pass's single removals refused, by source vertex,
- * as tried — a floor's refusal still a thunk, read only if the pass takes nothing; `final` is that pass's, read in
- * the state it was tried in, once a pass ends having taken nothing.
- */
-interface KeptLog {
-  attempts: Map<number, Refusal>;
-  final: { pass: number; refusals: Map<number, string> } | null;
-}
-
-/** Issue #1326: the input's lines as the steps read them. */
-interface LineRun {
-  lines: NamedLine[];
-  /** Source vertex → the indices of the lines that list it, ascending. */
-  of: Map<number, number[]>;
-  /** Per line, source vertex → its position in the line's list. */
-  at: Array<Map<number, number>>;
-}
-
-/**
- * Issue #1295: the residual a reduction's steps are vetoed by — the bound, the measurement input the result's own row
- * is read with, and either the carried state (`SkinningCarry`), a reading the admission could not measure (every step
- * is then blocked by it), or neither, under the full-recompute control, which measures each candidate whole.
- */
-interface SkinningRun {
-  bound: number;
-  input: SkinningResidualInput;
-  carry: SkinningCarry | null;
-  unmeasured: CarryReading | null;
-  args: Omit<SkinningMeasureArgs, 'candidate'>;
-}
-
-/**
- * Issue #1295's faults, for the `mesh-compare` suite's controls: the carried state's own (`CarryPlant`); the residual
- * measured whole on every trial — not a fault, the path the carried state is held equal to and the cost is measured
- * against; the post-pass taken without the residual's recheck; `effective` echoing `targets.skinning: null` for a
- * call that left it out; and a residual refusal read as the end of the search rather than one refusal among others.
- */
-export type SkinningVetoPlant = CarryPlant | 'full-recompute' | 'post-pass-unchecked' | 'echo-when-unset' | 'veto-ends-search';
-
-/** One decision the residual took part in, as a control reads it (issue #1295). */
-export interface SkinningInspection {
-  phase: 'insertion' | 'removal' | 'boundary-run' | 'line-run' | 'delaunay';
-  /** `candidatesTried` when it was decided. */
-  step: number;
-  /** Whether the working mesh now holds the trial (an insertion always does). */
-  accepted: boolean;
-  /** The residual's reading of the trial. */
-  reading: CarryReading;
-  /** The carried state's work so far; null under the full-recompute control. */
-  tally: CarryTally | null;
-  memoryBytes: () => number;
-  /** The carried state as it now stands held to the full recompute over the working mesh as it now stands; null under the full-recompute control. */
-  check: () => CarryCheck | null;
-}
-
-/** What a control hands `reduceMeshWith` for issue #1295: a fault, and a callback after every decision the residual took part in. */
-export interface SkinningHooks {
-  plant?: SkinningVetoPlant;
-  inspect?: (inspection: SkinningInspection) => void;
 }
 
 /**
@@ -1126,166 +584,9 @@ function followSkinning(run: Run, phase: SkinningInspection['phase']): void {
   settleSkinning(run, true, phase, run.skinning.carry.trial(run.work.triangles));
 }
 
-/**
- * Issue #1287: what one measurement of a reduction is handed as `motionAmplitude` — the input's, on the result's own
- * measurement (`final`) only. The admission, every refinement and removal step and the post-pass are measured without
- * it: no row it adds is read by a step (both are `undeclared`, so `firstBlockingRow` never names one) and no report
- * carries those measurements' rows, so carrying it there would buy nothing and cost Δ's own silhouette search at every
- * step (docs/MESH_REDUCTION.md §8, *Stage B — the amplitude on a reduction*, measured). A field left out is passed as
- * left out and `null` as `null`, so the rows' reasons say which.
- */
-function amplitudeOf(input: MeshReductionInput, plant: ReductionPlant | null, final: boolean): { motionAmplitude?: MotionAmplitude | null } {
-  const amplitude = input.motionAmplitude;
-  if (!final && plant !== 'amplitude-every-measurement' && plant !== 'amplitude-gates-steps') return {};
-  if (plant === 'amplitude-not-carried') return {};
-  if (plant === 'amplitude-invented' && (amplitude === undefined || amplitude === null)) {
-    const bones = [...new Set((input.source.weights ?? []).flatMap((v) => v.map((b) => b.bone)))].sort();
-    const pairs: Array<{ bones: [string, string]; theta: number }> = [];
-    for (let i = 0; i < bones.length; i++) for (let j = i + 1; j < bones.length; j++) pairs.push({ bones: [bones[i], bones[j]], theta: 1 });
-    return { motionAmplitude: { tracks: [{ track: 'invented', pairs, epsilon: 1 }], gradation: 0 } };
-  }
-  if (plant === 'null-read-as-left-out' && amplitude === null) return {};
-  return amplitude === undefined ? {} : { motionAmplitude: amplitude };
-}
-
-/** The order constraints are named in when several fail on one step: structure, then shape, then art, then density. */
-const BLOCKING_ORDER = ['MQ_ORIENTATION', 'MQ_DEGENERATE', 'MQ_BOUNDARY_DEVIATION', 'MQ_LINE_DEVIATION', 'MQ_COVERAGE', 'MQ_OVERSHOOT', 'MQ_UNDERCUT', 'MQ_MIN_ANGLE', 'MQ_MAX_EDGE', 'MQ_TRANSITION'];
-
-function rowName(row: MeasureRow): string {
-  const region = row.object.region !== null ? `[${row.object.region}]` : row.object.line === undefined ? '' : `[line ${row.object.line}]`;
-  if (row.state === 'fail') return `${row.code}${region}: ${row.value} against ${row.bound!.op} ${row.bound!.value}`;
-  return `${row.code}${region}: ${row.state} — ${row.reason ?? ''}`;
-}
-
-/**
- * The first required row that is not `pass`, in `BLOCKING_ORDER`, or null when
- * every one passes. A row is required exactly when its bound is declared — an
- * art bound declared `null` is not (`artBoundAbsent`, issue #1254); the
- * overshoot row gated is the 8-connected one (P12).
- */
-function firstBlockingRow(report: MeshQualityReport, artFit: ArtFitBounds, lineRows: readonly MeasureRow[] = []): MeasureRow | null {
-  // Issue #1326: a step's line rows are read beside the measurement's (`lineRowsOf`), never by it — the rows of the lines
-  // the step touches; every other line's row is unchanged and passed when its last step was taken.
-  const measured = report.candidates[0]?.geometry?.rows ?? [];
-  const rows = lineRows.length === 0 ? measured : [...measured, ...lineRows];
-  const required = (r: MeasureRow): boolean => {
-    if (artBoundAbsent(artFit, r)) return false;
-    if (r.code === 'MQ_OVERSHOOT') return r.art?.connectivity === 8;
-    if (r.code === 'MQ_MIN_ANGLE') return r.bound !== null;
-    if (r.code === 'MQ_HOLES' || r.code === 'MQ_ISLANDS' || r.code === 'MQ_TRACE_DEVIATION' || r.code === 'MQ_FILL_DISTANCE') return false;
-    return true;
-  };
-  for (const code of BLOCKING_ORDER) {
-    const hit = rows.find((r) => r.code === code && required(r) && r.state !== 'pass');
-    if (hit !== undefined) return hit;
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// refinement (§5)
-// ---------------------------------------------------------------------------
-
-/** Where to split edge a–b for `region`: its midpoint when that is in the region or its band, else the point inside them nearest the midpoint. */
-function splitPoint(a: Pt, b: Pt, region: RefinementRegion): Pt | null {
-  const at = (t: number): Pt => [r6(a[0] + (b[0] - a[0]) * t), r6(a[1] + (b[1] - a[1]) * t)];
-  const usable = (q: Pt): boolean => inRegionOrBand(q, region) && !(q[0] === a[0] && q[1] === a[1]) && !(q[0] === b[0] && q[1] === b[1]);
-  if (usable(at(0.5))) return at(0.5);
-  // The parameters where the inside of the region or its band can begin or end: crossings of the
-  // polygon's edges and the feet of its vertices; the inside point nearest the midpoint is among them.
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const len2 = dx * dx + dy * dy;
-  const ts = new Set<number>();
-  const poly = region.polygon;
-  for (let i = 0; i < poly.length; i++) {
-    const c = poly[i];
-    const d = poly[(i + 1) % poly.length];
-    ts.add(Math.max(0, Math.min(1, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / len2)));
-    const ex = d[0] - c[0];
-    const ey = d[1] - c[1];
-    const den = dx * ey - dy * ex;
-    if (Math.abs(den) > 1e-12) {
-      const t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / den;
-      const u = ((c[0] - a[0]) * dy - (c[1] - a[1]) * dx) / den;
-      if (t >= 0 && t <= 1 && u >= -1e-9 && u <= 1 + 1e-9) ts.add(t);
-    }
-  }
-  const candidates = [...ts].filter((t) => t > 0 && t < 1 && usable(at(t))).sort((p, q) => Math.abs(p - 0.5) - Math.abs(q - 0.5) || p - q);
-  if (candidates.length > 0) return at(candidates[0]);
-  // A point of the edge in the band only at an endpoint: halve towards it from the midpoint.
-  for (const end of [0, 1]) {
-    if (!inRegionOrBand(end === 0 ? a : b, region)) continue;
-    let t = 0.5;
-    for (let i = 0; i < SPLIT_SEARCH_STEPS; i++) {
-      t = (t + end) / 2;
-      if (usable(at(t))) return at(t);
-    }
-  }
-  return null;
-}
-
-/**
- * The parameter, from `inner` (0) to `outer` (1), of the point of the edge
- * nearest `outer` that lies within `level` of `region`'s polygon — where the
- * edge last leaves that offset of the polygon on its way to `outer` — or null
- * when no point of it comes that near. `outer` lies further than `level`, so
- * walking back from it the offset is first met where some polygon side is
- * exactly `level` away: the largest such parameter over the sides. Each side's
- * distance is convex along the edge, so its minimum is found by golden section
- * and the last parameter within `level` by bisection from there towards `outer`.
- */
-function offsetExit(inner: Pt, outer: Pt, poly: readonly Pt[], level: number): number | null {
-  const at = (t: number): Pt => [inner[0] + (outer[0] - inner[0]) * t, inner[1] + (outer[1] - inner[1]) * t];
-  const g = (Math.sqrt(5) - 1) / 2;
-  let best: number | null = null;
-  for (let i = 0; i < poly.length; i++) {
-    const c = poly[i];
-    const e = poly[(i + 1) % poly.length];
-    const f = (t: number): number => distanceToSegment(at(t), c, e);
-    let lo = 0;
-    let hi = 1;
-    for (let k = 0; k < EXIT_SEARCH_STEPS; k++) {
-      const p = hi - g * (hi - lo);
-      const q = lo + g * (hi - lo);
-      if (f(p) <= f(q)) hi = q;
-      else lo = p;
-    }
-    let inside = (lo + hi) / 2;
-    if (f(inside) > level) continue;
-    let outside = 1;
-    for (let k = 0; k < EXIT_SEARCH_STEPS; k++) {
-      const mid = (inside + outside) / 2;
-      if (f(mid) <= level) inside = mid;
-      else outside = mid;
-    }
-    if (best === null || inside > best) best = inside;
-  }
-  return best;
-}
-
-/**
- * [agreed, rig-parts#126] A split of `inner`–`outer` where it leaves
- * `region`'s band, so that the piece to `outer` only touches the band's outer
- * boundary and is exempt by `edgeIsHeldByRegion` — the one definition the
- * measurement reads. The split is put half of `BAND_CONTACT_TOLERANCE` inside
- * the outer boundary, then on the `r6` grid, so it lies inside the band (P16's
- * checkable form) and within the tolerance of its edge. Null when there is no
- * band, no point of the edge comes that near the polygon, or the point found
- * is an end or fails either condition — each re-checked rather than assumed.
- */
-function outerSplit(inner: Pt, outer: Pt, region: RefinementRegion): Pt | null {
-  if (!(region.transition > 0)) return null;
-  const t = offsetExit(inner, outer, region.polygon, region.transition - BAND_CONTACT_TOLERANCE / 2);
-  if (t === null) return null;
-  const q: Pt = [r6(inner[0] + (outer[0] - inner[0]) * t), r6(inner[1] + (outer[1] - inner[1]) * t)];
-  if ((q[0] === inner[0] && q[1] === inner[1]) || (q[0] === outer[0] && q[1] === outer[1])) return null;
-  return inRegionOrBand(q, region) && !edgeIsHeldByRegion(q, outer, region) ? q : null;
-}
-
 /** Add a vertex at `p` with what interpolation gives it, refusing it under a deform run (P18). */
 function addVertex(run: Run, p: Pt): number {
-  const got = interpolate(p, run.input, run.boneRank, run.tally, run.who);
+  const got = interpolate(r6, p, run.input, run.boneRank, run.tally, run.who);
   const src = run.input.source;
   for (let k = 0; k < 3; k++) {
     const corner = src.triangles[got.sourceTriangle * 3 + k];
@@ -1319,9 +620,6 @@ function splitEdge(run: Run, a: number, b: number, p: Pt): void {
   run.work.triangles = next;
 }
 
-/** Where `insertPoint` puts `p`: on an edge of the working triangle that holds it, inside that triangle, or nowhere. */
-type Placement = { kind: 'edge'; a: number; b: number } | { kind: 'inside'; tri: [number, number, number] } | null;
-
 function placementOf(run: Run, p: Pt): Placement {
   const { work } = run;
   for (const tri of work.triangles) {
@@ -1343,53 +641,6 @@ function insertPoint(run: Run, p: Pt, at: Exclude<Placement, null>): void {
   }
   const m = addVertex(run, p);
   work.triangles = work.triangles.flatMap((t): Array<[number, number, number]> => (t === at.tri ? fanPieces(at.tri, m) : [t]));
-}
-
-/** The vertex id the degenerate check reads for the vertex an insertion would add, before it exists. */
-const NEW_VERTEX = -1;
-
-/** A triangle an insertion would write that `MQ_DEGENERATE` reads as degenerate (issue #1311). */
-interface DegenerateWrite {
-  /** Working ids, `NEW_VERTEX` for the inserted one, in the triangle's own winding. */
-  corners: [number, number, number];
-  /** The smallest magnitude of its area over the three corners it can be read from, px². */
-  area: number;
-  /** `areaBand` of the mesh the insertion would leave, px². */
-  band: number;
-}
-
-/**
- * Issue #1311: the first triangle an insertion of `p` would write whose area `MQ_DEGENERATE` reads as degenerate, or
- * null. Read as the row reads it, over the mesh the insertion would leave: every point in the art frame's world (y up,
- * `cropToSpineY` on the frame's height), every triangle's area by `triangleAreas`, and the band by `areaBand` over all of
- * them — the larger of 1e-6 of the largest triangle and the float32 noise bound of the coordinates. The row reads a
- * triangle from its smallest canonical index, which is not known before the mesh is canonicalised, so a fresh triangle
- * is read from each of its three corners and the smallest magnitude is the one compared: a triangle that any reading
- * puts within the band is refused. `fresh` uses `NEW_VERTEX` for the inserted vertex; `replaced` are the triangles it
- * takes the place of.
- */
-function degenerateInsertion(run: Run, p: Pt, replaced: ReadonlySet<readonly number[]>, fresh: ReadonlyArray<[number, number, number]>): DegenerateWrite | null {
-  const { work } = run;
-  const height = run.input.art.frame.height;
-  const slot = new Map<number, number>();
-  const world: number[] = [];
-  for (let id = 0; id < work.pos.length; id++) {
-    if (!work.alive[id]) continue;
-    slot.set(id, world.length / 2);
-    world.push(work.pos[id][0], cropToSpineY(work.pos[id][1], height));
-  }
-  slot.set(NEW_VERTEX, world.length / 2);
-  world.push(p[0], cropToSpineY(p[1], height));
-  const flat: number[] = [];
-  for (const tri of work.triangles) if (!replaced.has(tri)) for (const id of tri) flat.push(slot.get(id)!);
-  for (const tri of fresh) for (const id of tri) flat.push(slot.get(id)!);
-  const band = areaBand(triangleAreas(world, flat), world) * (run.plant === 'degenerate-band-widened' ? 1000 : 1);
-  for (const tri of fresh) {
-    const [i, j, k] = tri.map((id) => slot.get(id)!);
-    const area = Math.min(...triangleAreas(world, [i, j, k, j, k, i, k, i, j]).map(Math.abs));
-    if (area <= band) return { corners: tri, area, band };
-  }
-  return null;
 }
 
 /**
@@ -1416,32 +667,6 @@ function degenerateStop(run: Run, canon: Canonical, target: MeasureRow, region: 
   };
 }
 
-/** The triangles a split of a–b replaces, and what it writes in their place with `NEW_VERTEX` inserted. */
-function splitPlan(run: Run, a: number, b: number): { replaced: Set<readonly number[]>; fresh: Array<[number, number, number]> } {
-  const replaced = new Set<readonly number[]>();
-  const fresh: Array<[number, number, number]> = [];
-  for (const tri of run.work.triangles) {
-    const pieces = splitPieces(tri, a, b, NEW_VERTEX);
-    if (pieces === null) continue;
-    replaced.add(tri);
-    fresh.push(...pieces);
-  }
-  return { replaced, fresh };
-}
-
-/** Issue #1311: what a split of a–b at `p` would write that the row refuses, or null — always null under the control's plant. */
-function degenerateSplit(run: Run, a: number, b: number, p: Pt): DegenerateWrite | null {
-  if (run.plant === 'refinement-writes-degenerate') return null;
-  const { replaced, fresh } = splitPlan(run, a, b);
-  return degenerateInsertion(run, p, replaced, fresh);
-}
-
-type PhaseEnd =
-  | { kind: 'done' }
-  | { kind: 'budget' }
-  | { kind: 'stuck'; constraint: string }
-  | { kind: 'replayed' };
-
 /**
  * Record an accepted step (issue #1268) and say whether the call's `stopAfterAccepted` is now reached — checked
  * straight after the step, before the budget is read again, so the replay stops in exactly the state the
@@ -1458,103 +683,6 @@ function accept(run: Run, kind: AcceptedOperation['kind'], sourceVertices: numbe
   const at = run.plant === 'stop-one-early' ? stop - 1 : run.plant === 'stop-one-late' ? stop + 1 : stop;
   return run.acceptedAt.length >= at;
 }
-
-/**
- * A fault planted on purpose in the replay, for the mesh-quality suite's controls (issue #1268): the stop taken
- * one accepted step before or after the one asked for. `reduceMesh` plants none.
- */
-export type ReplayPlant = 'stop-one-early' | 'stop-one-late';
-
-/**
- * Every fault a control plants in a reduction (`reduceMeshWith`'s `plant`); `reduceMesh` plants none. Beside the
- * replay's two (issue #1268), issue #1279's: boundary runs tried by a call that did not opt in; a run recorded as one
- * `removal` entry per vertex (the shape before #1279); a run taken without its rows measured; every candidate
- * measured, with no deviation floor (the path the floor is held equal to); and the floor read half a pixel short
- * of the bound, so it refuses steps the rows would take.
- */
-export type ReductionPlant =
-  | ReplayPlant
-  | 'runs-without-opt-in'
-  | 'run-split-per-vertex'
-  | 'run-skips-rows'
-  | 'measure-every-candidate'
-  | 'floor-half-a-pixel-short'
-  | RetriangulationPlant
-  | OrderPlant
-  | AmplitudePlant
-  | RefinementPlant
-  | LinePlant
-  | KeptPlant;
-
-/**
- * Issue #1374's fault, for the `mesh-quality` suite's control: each kept vertex named by the refusal of the next
- * vertex refused in the last pass (the first's for the last) — a reason that did not refuse it.
- */
-export type KeptPlant = 'kept-reason-shifted';
-
-/**
- * Issue #1326's faults in the line mechanism, for the `mesh-quality` suite's controls: the line rows read by no step
- * (neither before the structure nor beside the measurement); the hole a line vertex leaves ear-clipped whole rather
- * than along the line's chord, so only the edge check after it can refuse an unjoined chain; that check skipped as
- * well; the post-pass flipping line edges; a vertex two lines list left removable; the line-run sweep counting a
- * step at every start, whether or not it tries a run there; and the rows read before the structure half a pixel
- * short of each line's bound, so they refuse steps the rows would take.
- */
-export type LinePlant = 'line-rows-unread' | 'line-chord-unconstrained' | 'line-join-unchecked' | 'line-flips-unguarded' | 'line-crossings-unkept' | 'line-sweep-counts-steps' | 'line-early-short';
-
-/**
- * Issue #1311's faults in the refinement: the insertion its rule chose written without asking whether it writes a
- * triangle `MQ_DEGENERATE` refuses — the refinement as it was before the check; and the check reading the row's band
- * a thousand times as wide, so it refuses insertions the row would pass.
- */
-export type RefinementPlant = 'refinement-writes-degenerate' | 'degenerate-band-widened';
-
-/**
- * Issue #1283's faults in the triangulation post-pass: the pass run on a call that did not opt in; the pass skipped
- * when a replay stops the run, so a replay is not the budget cut at the same step; the flip
- * criterion inverted, so the pass flips edges that are locally Delaunay — the flips a declared row can refuse — with
- * its result measured as the pass's is, or taken without the measurement; and the pass flipping edges a region holds.
- */
-export type RetriangulationPlant = 'flips-without-opt-in' | 'flips-not-on-replay' | 'flips-against-delaunay' | 'flips-against-delaunay-unmeasured' | 'flips-ignore-regions';
-
-/** Issue #1283's faults in the removal order: the load order used by a call that did not opt in, and the loads ranked descending. */
-export type OrderPlant = 'order-without-opt-in' | 'order-descending';
-
-/**
- * Issue #1287's faults in carrying `motionAmplitude`: the amplitude not handed to the result's measurement; an
- * amplitude invented (every pair of the source's bones at θ 1, ε 1, gradation 0) when the field is left out or
- * `null`; `null` passed to the measurement as the field left out; the field not validated by the reduction; a
- * measured allocation row read as blocking a step; and `effective` echoing `null` for a field left out. And one path
- * that is not a fault, held equal to the call: the amplitude handed to every measurement of the call — the admission,
- * each step, the post-pass — which is what the decision to carry it on the result's measurement only is measured
- * against.
- */
-export type AmplitudePlant =
-  | 'amplitude-not-carried'
-  | 'amplitude-invented'
-  | 'null-read-as-left-out'
-  | 'amplitude-unvalidated'
-  | 'amplitude-gates-steps'
-  | 'echo-when-unset'
-  | 'amplitude-every-measurement';
-
-/** One removal-phase attempt as a control reads it (issue #1279): what was tried, and what refused it or null when taken. */
-export interface AttemptRecord {
-  step: number;
-  kind: 'removal' | 'boundary-run' | 'line-run';
-  sourceVertices: number[];
-  /** Null when taken; else reads the name of what refused it — measuring the attempt in full when the floor decided it. Read it only inside the observer, while the working mesh is the one the attempt was tried on. */
-  refusedBy: (() => string) | null;
-  /** Whether the deviation floor refused it without a measurement. */
-  decidedByFloor: boolean;
-  /** The removal pass it was tried in, 1-based (issue #1283). */
-  pass: number;
-  /** A single removal under `removalOrder: 'deformation-load'`: the load it was ranked by (Infinity when the removal cannot be made); else null (issue #1283). */
-  predictedLoad: number | null;
-}
-
-/** Called once per removal-phase attempt, after it. */
-export type AttemptObserver = (attempt: AttemptRecord) => void;
 
 /**
  * Refine the working mesh until every region's `MQ_MAX_EDGE` and
@@ -1602,7 +730,7 @@ function refineRegions(run: Run): PhaseEnd {
     let exited = false;
     for (const [inner, outer] of [[b, a], [a, b]] as const) {
       if (inRegionOrBand(run.work.pos[outer], region)) continue;
-      const q = outerSplit(run.work.pos[inner], run.work.pos[outer], region);
+      const q = outerSplit(r6, run.work.pos[inner], run.work.pos[outer], region);
       if (q === null) continue;
       const found = degenerateSplit(run, a, b, q);
       if (found !== null) return degenerateStop(run, canon, target, region, `splitting edge ${ra}–${rb} where it leaves region "${region.name}"'s band`, q, found);
@@ -1634,7 +762,7 @@ function refineRegions(run: Run): PhaseEnd {
         };
       }
     }
-    const p = splitPoint(run.work.pos[a], run.work.pos[b], region);
+    const p = splitPoint(r6, run.work.pos[a], run.work.pos[b], region);
     if (p === null) return { kind: 'stuck', constraint: `${rowName(target)} (the refinement found no point of edge ${ra}–${rb} strictly between its ends inside region "${region.name}" or its band)` };
     const found = degenerateSplit(run, a, b, p);
     if (found !== null) return degenerateStop(run, canon, target, region, `splitting edge ${ra}–${rb} inside region "${region.name}" or its band`, p, found);
@@ -1644,153 +772,13 @@ function refineRegions(run: Run): PhaseEnd {
   }
 }
 
-// ---------------------------------------------------------------------------
-// reduction (§1, §6)
-// ---------------------------------------------------------------------------
-
-/**
- * One removal tried: the working triangles after it and the edges it added — read through `added()`, built only when
- * read (issue #1307) — or the structural reason it cannot be made.
- */
-type Removal = { triangles: Array<[number, number, number]>; added: () => Array<[number, number]> } | { blocked: string };
-
-/**
- * One removal made on `work`'s triangles: the triangles after it — every triangle not touching `v` as it was, the
- * same tuple, then the hole's new ones, `fresh` — or the structural reason it cannot be made.
- */
-function removalStep(work: Work, v: number, chords: readonly Chord[] = []): { triangles: Array<[number, number, number]>; fresh: Array<[number, number, number]> } | { blocked: string } {
-  const star = work.triangles.filter((t) => t.includes(v));
-  const next = new Map<number, number>();
-  const incoming = new Set<number>();
-  for (const t of star) {
-    const k = t.indexOf(v);
-    const a = t[(k + 1) % 3];
-    const b = t[(k + 2) % 3];
-    if (next.has(a) || incoming.has(b)) return { blocked: `retriangulation: vertex ${v}'s triangles do not form one fan` };
-    next.set(a, b);
-    incoming.add(b);
+function clipHole(polygon: Array<[number, number]>): number[] | string {
+  try {
+    return earClip(polygon);
+  } catch (err) {
+    if (!(err instanceof MeshError)) throw err;
+    return err.message;
   }
-  const heads = [...next.keys()].filter((a) => !incoming.has(a));
-  const boundary = heads.length === 1;
-  if (heads.length > 1) return { blocked: `retriangulation: vertex ${v}'s triangles do not form one fan` };
-  let at = boundary ? heads[0] : Math.min(...next.keys());
-  const ring = [at];
-  for (;;) {
-    const to = next.get(at);
-    if (to === undefined || to === ring[0]) break;
-    ring.push(to);
-    at = to;
-    if (ring.length > next.size + 1) return { blocked: `retriangulation: vertex ${v}'s link does not close` };
-  }
-  if (ring.length !== (boundary ? next.size + 1 : next.size)) return { blocked: `retriangulation: vertex ${v}'s triangles do not form one fan` };
-  const rest = work.triangles.filter((t) => !t.includes(v));
-  const fresh: Array<[number, number, number]> = [];
-  if (ring.length >= 3 && chords.length > 0) {
-    const poly = ring.map((id): [number, number] => [work.pos[id][0], work.pos[id][1]]);
-    if (findSelfIntersection(poly) !== null) return { blocked: `retriangulation: the hole vertex ${v} leaves is not a strictly simple polygon` };
-    const pieces = chordPieces(work, v, ring, poly, chords);
-    if ('blocked' in pieces) return pieces;
-    for (const piece of pieces.pieces) {
-      const pp = piece.map((id): [number, number] => [work.pos[id][0], work.pos[id][1]]);
-      let tris: number[];
-      try {
-        tris = earClip(pp);
-      } catch (err) {
-        if (!(err instanceof MeshError)) throw err;
-        return { blocked: `retriangulation: the hole vertex ${v} leaves does not ear-clip on the side of a line's chord (${err.message})` };
-      }
-      for (let i = 0; i < tris.length; i += 3) fresh.push([piece[tris[i]], piece[tris[i + 1]], piece[tris[i + 2]]]);
-    }
-  } else if (ring.length >= 3) {
-    const poly = ring.map((id): [number, number] => [work.pos[id][0], work.pos[id][1]]);
-    if (findSelfIntersection(poly) !== null) return { blocked: `retriangulation: the hole vertex ${v} leaves is not a strictly simple polygon` };
-    let tris: number[];
-    try {
-      tris = earClip(poly);
-    } catch (err) {
-      if (!(err instanceof MeshError)) throw err;
-      return { blocked: `retriangulation: the hole vertex ${v} leaves does not ear-clip (${err.message})` };
-    }
-    for (let i = 0; i < tris.length; i += 3) fresh.push([ring[tris[i]], ring[tris[i + 1]], ring[tris[i + 2]]]);
-  } else if (!boundary) {
-    return { blocked: `retriangulation: vertex ${v} has fewer than three neighbours` };
-  }
-  return { triangles: [...rest, ...fresh], fresh };
-}
-
-/**
- * Issue #1326: a line's chord through a removed vertex — its kept neighbours along the line, `a` before and `c` after
- * in listed order, which the hole the vertex leaves has to join by an edge.
- */
-interface Chord {
-  a: number;
-  c: number;
-  line: string;
-}
-
-/** Issue #1326: the chords a removal of `v` must keep, the vertices in `gone` already removed by the same operation; null when no line is declared. */
-type ChordsFor = ((v: number, gone: ReadonlySet<number>) => Chord[]) | null;
-
-/**
- * Issue #1326: the hole `v` leaves cut along each chord in turn, so that each chord is a side of a piece and the pieces'
- * ear-clipped triangles hold it as an edge — or the line refusal naming the chord when it is not a diagonal of the
- * hole: its ends are not in one piece, or a piece it makes is not strictly simple or does not turn as the hole turns
- * (the chord leaves the hole, or runs through a vertex of it). A chord that is already a side is left as it is.
- */
-function chordPieces(work: Work, v: number, ring: readonly number[], poly: ReadonlyArray<readonly [number, number]>, chords: readonly Chord[]): { pieces: number[][] } | { blocked: string } {
-  const turn = Math.sign(signedArea(poly.map((q): [number, number] => [q[0], q[1]])));
-  const unjoinable = (ch: Chord): { blocked: string } => ({
-    blocked: `line "${ch.line}" (a): the kept line vertices ${ch.a}–${ch.c} on either side of vertex ${v} cannot be joined — the chord is not a diagonal of the hole ${v} leaves`,
-  });
-  const pieces: number[][] = [[...ring]];
-  for (const ch of chords) {
-    const k = pieces.findIndex((pc) => pc.includes(ch.a) && pc.includes(ch.c));
-    if (k === -1) return unjoinable(ch);
-    const pc = pieces[k];
-    const ia = pc.indexOf(ch.a);
-    const ic = pc.indexOf(ch.c);
-    const lo = Math.min(ia, ic);
-    const hi = Math.max(ia, ic);
-    if (hi - lo === 1 || (lo === 0 && hi === pc.length - 1)) continue;
-    const one = pc.slice(lo, hi + 1);
-    const two = [...pc.slice(hi), ...pc.slice(0, lo + 1)];
-    for (const piece of [one, two]) {
-      const pp = piece.map((id): [number, number] => [work.pos[id][0], work.pos[id][1]]);
-      if (Math.sign(signedArea(pp)) !== turn || findSelfIntersection(pp) !== null) return unjoinable(ch);
-    }
-    pieces.splice(k, 1, one, two);
-  }
-  return { pieces };
-}
-
-/** `removalStep` with the edges it adds: those of the hole's new triangles no triangle before it holds, in their order. */
-function removalOf(work: Work, v: number, audit: EdgeSetAudit | null = null, chordsFor: ChordsFor = null): Removal {
-  const step = removalStep(work, v, chordsFor === null ? [] : chordsFor(v, new Set()));
-  if ('blocked' in step) return step;
-  const old = work.triangles;
-  const n = work.alive.length;
-  return { triangles: step.triangles, added: () => auditedAdded(audit, `removing ${v}`, addedEdges(old, step.fresh, n), () => addedEdgesByString(old, step.fresh)) };
-}
-
-/** L1 difference of two weight vectors over the bones they name. */
-function weightJump(work: Work, a: number, b: number): number {
-  if (work.weights === null) return 0;
-  const shares = new Map<string, number>();
-  for (const bnd of work.weights[a]) shares.set(bnd.bone, (shares.get(bnd.bone) ?? 0) + bnd.weight);
-  for (const bnd of work.weights[b]) shares.set(bnd.bone, (shares.get(bnd.bone) ?? 0) - bnd.weight);
-  let sum = 0;
-  for (const v of shares.values()) sum += Math.abs(v);
-  return sum;
-}
-
-/**
- * Issue #1283, §8's deformation load of one edge: its length in px times half the L1 difference of its ends' weight
- * vectors (Δshare, the share of the field that changes along it). 0 on an unweighted mesh.
- */
-function edgeLoad(work: Work, a: number, b: number): number {
-  const dx = work.pos[a][0] - work.pos[b][0];
-  const dy = work.pos[a][1] - work.pos[b][1];
-  return Math.sqrt(dx * dx + dy * dy) * (weightJump(work, a, b) / 2);
 }
 
 /**
@@ -1806,7 +794,7 @@ function loadOrder(run: Run): { order: number[]; load: Map<number, number> } {
   const order: number[] = [];
   for (let v = 0; v < work.nSource; v++) {
     if (!work.alive[v] || run.protectedVertices.has(v)) continue;
-    const step = removalOf(work, v, run.edgeAudit, chordsForRun(run, [v]));
+    const step = removalOf(clipHole, work, v, run.edgeAudit, chordsForRun(run, [v]));
     let most = 0;
     if ('blocked' in step) most = Infinity;
     else for (const [a, b] of step.added()) most = Math.max(most, edgeLoad(work, a, b));
@@ -1821,61 +809,6 @@ function loadOrder(run: Run): { order: number[]; load: Map<number, number> } {
     return p - q;
   });
   return { order, load };
-}
-
-/**
- * Several boundary vertices removed one after another as one operation (issue #1279): the working triangles after
- * the last and the edges they hold that the triangles before the first did not, in the order they appear — or the
- * structural reason one of the removals cannot be made. The outline loses the run and gains the chord from the
- * vertex before it to the vertex after it; nothing is measured in between.
- */
-function runRemovalOf(work: Work, vertices: readonly number[], audit: EdgeSetAudit | null = null, chordsFor: ChordsFor = null): Removal {
-  const was = work.triangles;
-  // Issue #1307: each removal's own added edges are never read here, so none is built; what the run adds is read off
-  // the triangles its removals made. A triangle of `after` that no removal made is the same tuple as one of `was`
-  // (`removalStep` keeps every untouched triangle as it was), so every edge it holds is old and it adds nothing.
-  const made = new Set<readonly number[]>();
-  let after: Array<[number, number, number]>;
-  const gone = new Set<number>();
-  try {
-    for (const v of vertices) {
-      const step = removalStep(work, v, chordsFor === null ? [] : chordsFor(v, gone));
-      gone.add(v);
-      if ('blocked' in step) return step;
-      for (const t of step.fresh) made.add(t);
-      work.triangles = step.triangles;
-    }
-    after = work.triangles;
-  } finally {
-    work.triangles = was;
-  }
-  const n = work.alive.length;
-  const label = `removing ${vertices.join(', ')} as one boundary run`;
-  return { triangles: after, added: () => auditedAdded(audit, label, addedEdges(was, after.filter((t) => made.has(t)), n), () => addedEdgesByString(was, after)) };
-}
-
-/**
- * Why an attempt was refused: the constraint's name, or — when the deviation floor refused it without a
- * measurement — a thunk that measures the attempt in full and returns the name the measurement gives, so whatever
- * reads it reads what an unfloored run would have written.
- */
-type Refusal = string | FloorRefusal;
-
-/**
- * A refusal the deviation floor decided (issue #1279), read since issue #1309 before any structure is built for the
- * attempt. Reading it names the attempt as the full path does — its structural reason when the structure refuses
- * it, else the rows' — in the state it was tried in. `decidedByFloor` is what the observer reads: whether the path
- * before #1309, which read the floor after every structural check, would have been decided by it — so an attempt
- * the structure refuses reads false, as it did. It is computed only when an observer or the floor audit is attached;
- * with neither it reads true and nothing reads it.
- */
-interface FloorRefusal {
-  (): string;
-  decidedByFloor: boolean;
-}
-
-function refusalText(refusal: Refusal): string {
-  return typeof refusal === 'string' ? refusal : refusal();
 }
 
 /**
@@ -2069,53 +1002,6 @@ function floorOver(run: Run, poly: readonly Pt[], vertices: readonly number[]): 
 const FLOOR_MARGIN = 1e-5;
 
 /**
- * Issue #1307's audit of the triangulation's edge set (`EdgeSetAudit`): the plant applied to `edges` in place — so
- * the decision reads the planted set — then the set held to the string-keyed one, member for member.
- */
-function auditEdgeSet(audit: EdgeSetAudit, edges: Set<number>, triangles: ReadonlyArray<readonly number[]>, n: number, vertices: readonly number[]): void {
-  if (audit.plant === 'drop-one') {
-    const first = edges.values().next();
-    if (first.done !== true) edges.delete(first.value);
-  }
-  const want = new Set<string>();
-  for (const t of triangles) for (let k = 0; k < 3; k++) want.add(edgeKey(t[k], t[(k + 1) % 3]));
-  audit.edgeSets++;
-  audit.edgeSetEdges += want.size;
-  const missing = [...want].filter((key) => {
-    const [a, b] = key.split(',').map(Number);
-    return !edges.has(pairKey(a, b, n));
-  });
-  if (missing.length > 0 || edges.size !== want.size) {
-    audit.differences.push(`removing ${vertices.join(', ')}: the triangulation's edge set holds ${edges.size} edge(s) against the string construction's ${want.size}${missing.length > 0 ? `, missing ${missing.slice(0, 3).join(' ')}` : ''}`);
-  }
-}
-
-/**
- * Issue #1309's audit, for the `mesh-compare` suite's control and the population run: on every attempt the floor is
- * read on, the path before the issue is run beside the early floor — every structural check, then the floor read off
- * the canonical candidate, decided at `FLOOR_MARGIN` — and compared. Where the structure passes, the two floors are
- * held equal bit for bit and their decisions equal; where the early floor refuses and the structure would have refused
- * first, the name a reader of the refusal is shown is held to the structure's, and the observer's `decidedByFloor` to
- * false. A difference is recorded, not thrown. `plant` is the fault applied to the early refusal: its name read off
- * the floor (`MQ_BOUNDARY_DEVIATION`), never reaching the structural check that would have refused first. With the
- * audit and no plant, the call's result is the call's without it.
- */
-export interface FloorAudit {
-  plant?: 'refusal-named-by-the-floor';
-  /** Attempts the floor was read on. */
-  attempts: number;
-  /** Among them, those whose structure passes — where the early floor and the late one are compared. */
-  compared: number;
-  /** Among those, the ones whose predicted outline `canonicalise` walks the other way from the current walk. */
-  turned: number;
-  /** Attempts the early floor refused, and among them those whose structure refuses them first. */
-  refused: number;
-  refusedStructurally: number;
-  /** Each difference found, named. */
-  differences: string[];
-}
-
-/**
  * The structure of one operation, as every attempt builds it: the removal or run made (or its structural reason),
  * condition (b) over the edges it adds, the working mesh set to it, the protected edges looked up, and the canonical
  * candidate. Null-free: either the reason the structure refuses the operation — the working mesh as it was — or the
@@ -2131,7 +1017,7 @@ function structureOf(run: Run, vertices: readonly number[]): string | { canon: C
     if (structural !== null) return structural;
   }
   const chordsFor = touched.length === 0 ? null : chordsForRun(run, vertices);
-  const step = vertices.length === 1 ? removalOf(work, vertices[0], run.edgeAudit, chordsFor) : runRemovalOf(work, vertices, run.edgeAudit, chordsFor);
+  const step = vertices.length === 1 ? removalOf(clipHole, work, vertices[0], run.edgeAudit, chordsFor) : runRemovalOf(clipHole, work, vertices, run.edgeAudit, chordsFor);
   if ('blocked' in step) return step.blocked;
   const jump = input.protect.weightJump;
   if (jump !== null) {
@@ -2321,132 +1207,6 @@ function tryOperation(run: Run, vertices: readonly number[], full: boolean, kind
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// the triangulation post-pass (issue #1283)
-// ---------------------------------------------------------------------------
-
-/**
- * How far past π the two angles opposite an edge have to sum before the edge is flipped, read as the sine of their
- * sum: the flip is made when that sine is below `-FLIP_MARGIN`. The flip turns the sum into 2π minus it, so its sine
- * changes sign and the new edge is never flipped back in the same or a later sweep; cocircular quads (sine within the
- * margin) are left as they are.
- */
-const FLIP_MARGIN = 1e-9;
-
-/** The sentence every report of a call with `retriangulate` carries (§8 Q4, [agreed, rig-parts#126]). */
-const MONOTONICITY_NOT_PROMISED =
-  'not promised: the pass re-triangulates whatever mesh the removals leave, so along acceptedAt a step whose result passes a comparison may be followed by one that fails and then by one that passes again; a bisection over acceptedAt finds a passing step, not necessarily the last (§8 Q4, agreed on rig-parts#126)';
-
-type FlipResult = { triangles: Array<[number, number, number]>; flips: number; sweeps: number } | { bound: string; flips: number; sweeps: number };
-
-/**
- * Lawson's edge flips over the working mesh's interior edges, toward the Delaunay triangulation of the same vertices
- * constrained by what the mesh must keep. A sweep visits every interior edge (two triangles) in ascending (smaller id,
- * larger id), skipping an edge whose triangles a flip of this sweep already replaced, and flips it when:
- *
- * - the quad its two triangles form is strictly convex, so both new triangles keep the winding;
- * - the angles opposite it sum past π by `FLIP_MARGIN` (`oppositeAngleSine`) — the Delaunay criterion;
- * - it is not a protected edge (`protect.edges`, and every source edge over `protect.weightJump`);
- * - no declared region holds it, and none would hold the new edge (`edgeIsHeldByRegion`), so every region row reads
- *   the same edges and lengths after the pass as before it;
- * - the new edge is a source edge, or its ends' weight vectors are within `protect.weightJump` (condition (b), as a
- *   removal's new edges are held).
- *
- * The outline is never touched (an outline edge has one triangle) and no vertex is added, moved or removed. Sweeps
- * continue until one flips nothing. **Bounded work:** every flip made is one the criterion allows, which lowers the
- * triangulation's lifting onto the paraboloid strictly, so an edge flipped away never comes back and a pass makes at
- * most n(n − 1)/2 flips over n vertices; a sweep that continues has flipped at least one, so there are at most one more
- * sweeps than flips, and each visits at most 3n interior edges. The bound is also held by count: reaching it ends the
- * pass with the bound named rather than the triangles, which the criterion makes unreachable.
- */
-function delaunayFlips(run: Run, plant: ReductionPlant | null): FlipResult {
-  const { work, input } = run;
-  const P = work.pos;
-  const tris = work.triangles.map((t): [number, number, number] => [t[0], t[1], t[2]]);
-  const alive = work.alive.reduce((n, a) => n + (a ? 1 : 0), 0);
-  const maxFlips = (alive * (alive - 1)) / 2;
-  const guarded = new Set(run.protectedEdges.map(([a, b]) => edgeKey(a, b)));
-  // Issue #1326: every edge between consecutive kept line vertices is held as a protected edge is — the pass flips none.
-  if (run.lines !== null && plant !== 'line-flips-unguarded') {
-    for (const line of run.lines.lines) {
-      const chain = line.vertices.filter((v) => work.alive[v]);
-      const pairs = line.closed ? chain.length : chain.length - 1;
-      for (let k = 0; k < pairs; k++) guarded.add(edgeKey(chain[k], chain[(k + 1) % chain.length]));
-    }
-  }
-  const jump = input.protect.weightJump;
-  const regions = plant === 'flips-ignore-regions' ? [] : input.targets.regions;
-  const heldCache = new Map<string, boolean>();
-  const held = (a: number, b: number): boolean => {
-    if (regions.length === 0) return false;
-    const key = edgeKey(a, b);
-    let hit = heldCache.get(key);
-    if (hit === undefined) {
-      hit = regions.some((r) => edgeIsHeldByRegion(P[a], P[b], r));
-      heldCache.set(key, hit);
-    }
-    return hit;
-  };
-  const against = plant === 'flips-against-delaunay' || plant === 'flips-against-delaunay-unmeasured';
-  let flips = 0;
-  let sweeps = 0;
-  for (;;) {
-    sweeps++;
-    const sides = new Map<string, number[]>();
-    tris.forEach((t, i) => {
-      for (let k = 0; k < 3; k++) {
-        const key = edgeKey(t[k], t[(k + 1) % 3]);
-        const list = sides.get(key);
-        if (list === undefined) sides.set(key, [i]);
-        else list.push(i);
-      }
-    });
-    const interior: Array<[number, number]> = [];
-    for (const [key, list] of sides) {
-      if (list.length !== 2) continue;
-      const [a, b] = key.split(',').map(Number);
-      interior.push([a, b]);
-    }
-    interior.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-    const replaced = new Set<number>();
-    let flipped = 0;
-    for (const [u, w] of interior) {
-      const [i, j] = sides.get(edgeKey(u, w))!;
-      if (replaced.has(i) || replaced.has(j)) continue;
-      if (guarded.has(edgeKey(u, w))) continue;
-      // Rotate so the edge is t1's a → b in its own winding; t2 then holds b → a.
-      const t1 = tris[i];
-      const k1 = t1.findIndex((x, k) => (x === u && t1[(k + 1) % 3] === w) || (x === w && t1[(k + 1) % 3] === u));
-      const a = t1[k1];
-      const b = t1[(k1 + 1) % 3];
-      const c = t1[(k1 + 2) % 3];
-      const t2 = tris[j];
-      const k2 = t2.findIndex((x, k) => x === b && t2[(k + 1) % 3] === a);
-      if (k2 === -1) continue;
-      const d = t2[(k2 + 2) % 3];
-      if (c === d) continue;
-      const turn = Math.sign(orient(P[a], P[b], P[c]));
-      const o1 = orient(P[a], P[d], P[c]);
-      const o2 = orient(P[d], P[b], P[c]);
-      if (Math.sign(o1) !== turn || Math.sign(o2) !== turn || Math.abs(o1) < 1e-9 || Math.abs(o2) < 1e-9) continue;
-      const sine = oppositeAngleSine(P[a], P[b], P[c], P[d]);
-      if (against ? !(sine > FLIP_MARGIN) : !(sine < -FLIP_MARGIN)) continue;
-      if (held(a, b) || held(c, d)) continue;
-      if (jump !== null && !(c < work.nSource && d < work.nSource && run.sourceEdges.has(pairKey(c, d, work.nSource))) && weightJump(work, c, d) > jump) continue;
-      if (flips >= maxFlips) return { bound: `the flip bound n(n - 1)/2 = ${maxFlips} over ${alive} vertices was reached`, flips, sweeps };
-      tris[i] = [a, d, c];
-      tris[j] = [d, b, c];
-      replaced.add(i);
-      replaced.add(j);
-      flips++;
-      flipped++;
-    }
-    // The inverted criterion is a plant: one sweep, since flipping a Delaunay edge makes a non-Delaunay one it would
-    // flip straight back.
-    if (flipped === 0 || against) return { triangles: tris, flips, sweeps };
-  }
-}
-
 /**
  * Issue #1283: the post-pass on the working mesh the reduction ended on, taken whole or refused whole — the working
  * triangles are the pass's only when every required row passes on its result (the measurement reads the canonical
@@ -2578,7 +1338,6 @@ function reduceValidated(
 ): MeshReductionResult {
   const who = `attachment ${nameOf(input.attachment)}`;
   const src = input.source;
-  const sourceHull: Array<[number, number]> = src.points.slice(0, Math.max(0, src.hull)).map(([x, y]): [number, number] => [x, y]);
 
   // The source, measured against its own admissibility bounds (correction 3) — this is also what refuses a
   // malformed art, mesh, region list or sample floor, by measureMeshQuality's own codes. Through the step
@@ -2599,6 +1358,8 @@ function reduceValidated(
     ...amplitudeOf(input, plant, false),
   };
   const admit = steps === null ? measureMeshQualityWith(admitInput, rasters) : measureMeshQualityStep(admitInput, steps);
+  // Admission validates every point before the hull copy destructures it.
+  const sourceHull: Array<[number, number]> = src.points.slice(0, Math.max(0, src.hull)).map(([x, y]): [number, number] => [x, y]);
   const effective = effectiveOf(input, admit.effective, sourceHull, plant, hooks);
   const sourceCounts = admit.sourceCounts;
   const noMesh = (termination: Termination): MeshReductionResult => ({
@@ -2810,31 +1571,6 @@ function checkIslands(input: MeshReductionInput, who: string, rasters: ArtRaster
   }
 }
 
-/** The vertices no step may remove and the source edges every result must keep (§6, conditions (a) and (b)). */
-function protectionOf(input: MeshReductionInput, work: Work, sourceEdges: Set<string>): { protectedVertices: Set<number>; protectedEdges: Array<[number, number]> } {
-  const p = input.protect;
-  const vertices = new Set<number>(p.vertices);
-  if (p.hull) for (let v = 0; v < input.source.hull; v++) vertices.add(v);
-  const edges: Array<[number, number]> = p.edges.map(([a, b]): [number, number] => [a, b]);
-  if (p.weightJump !== null) {
-    for (const key of [...sourceEdges].sort()) {
-      const [a, b] = key.split(',').map(Number);
-      if (weightJump(work, a, b) > p.weightJump) edges.push([a, b]);
-    }
-  }
-  for (const [a, b] of edges) {
-    vertices.add(a);
-    vertices.add(b);
-  }
-  for (const name of p.regionBoundaries) {
-    const region = input.targets.regions.find((r) => r.name === name)!;
-    input.source.points.forEach((pt, v) => {
-      if (distanceToBoundary(pt, region.polygon) <= ON_BOUNDARY) vertices.add(v);
-    });
-  }
-  return { protectedVertices: vertices, protectedEdges: edges };
-}
-
 /** The result, canonical, with its deform keys carried and its own measurement as the report's one candidate. */
 function finish(run: Run, effective: EffectiveSettings, sourceCounts: MeshCounts | null, termination: Termination): MeshReductionResult {
   const { input, work } = run;
@@ -2880,151 +1616,6 @@ function finish(run: Run, effective: EffectiveSettings, sourceCounts: MeshCounts
 }
 
 /**
- * A refusal's reason (issue #1374, `KeptRefusals`): a row's code, or the structural condition the refusal opens with.
- * Every refusal a step writes opens with one of them; one that does not is a defect here, thrown rather than named.
- */
-function refusalReason(text: string): string {
-  const code = /^MQ_[A-Z0-9_]+/.exec(text);
-  if (code !== null) return code[0];
-  if (text.startsWith('line "')) return 'line';
-  for (const condition of ['retriangulation', 'outline', 'protect (a)', 'weightJump (b)']) if (text.startsWith(`${condition}:`)) return condition;
-  throw new Error(`issue #1374: a refusal opens with no reason KeptRefusals names: "${text.slice(0, 120)}"`);
-}
-
-/**
- * Issue #1374: `ReductionChanges.kept` — every kept source vertex with its reason: `protected`, else its refusal in the
- * last pass when one took nothing, else the termination that ended the run without one.
- */
-function keptOf(run: Run, termination: Termination): KeptRefusals {
-  const { work } = run;
-  const hull = run.input.source.hull;
-  const final = run.kept!.final;
-  const unreached = final !== null ? null : termination.reason === 'budget-exhausted' || termination.reason === 'replayed-to-accepted-step' ? termination.reason : 'no-removal-pass';
-  let refusals = final?.refusals ?? null;
-  if (refusals !== null && run.plant === 'kept-reason-shifted') {
-    const order = [...refusals.keys()].sort((a, b) => a - b);
-    refusals = new Map(order.map((v, i) => [v, refusals!.get(order[(i + 1) % order.length])!]));
-  }
-  const vertices: KeptVertex[] = [];
-  for (let v = 0; v < work.nSource; v++) {
-    if (!work.alive[v]) continue;
-    const boundary = v < hull;
-    if (run.protectedVertices.has(v)) {
-      vertices.push({ vertex: v, boundary, reason: 'protected', refusal: null });
-      continue;
-    }
-    if (refusals === null) {
-      vertices.push({ vertex: v, boundary, reason: unreached!, refusal: null });
-      continue;
-    }
-    const refusal = refusals.get(v);
-    if (refusal === undefined) throw new Error(`issue #1374: source vertex ${v} is kept and not protected, yet removal pass ${final!.pass}, which took nothing, did not refuse it`);
-    vertices.push({ vertex: v, boundary, reason: refusalReason(refusal), refusal });
-  }
-  const rows = new Map<string, { boundary: number; interior: number }>();
-  for (const k of vertices) {
-    const row = rows.get(k.reason) ?? { boundary: 0, interior: 0 };
-    if (k.boundary) row.boundary++;
-    else row.interior++;
-    rows.set(k.reason, row);
-  }
-  return {
-    pass: final === null ? null : final.pass,
-    rows: [...rows.keys()].sort().map((reason) => ({ reason, ...rows.get(reason)! })),
-    ...(run.input.explainKept === 'by-vertex' ? { vertices } : {}),
-  };
-}
-
-function reportOf(effective: EffectiveSettings, sourceCounts: MeshCounts | null, candidate: CandidateReport, termination: Termination): MeshQualityReport {
-  return {
-    spec: 'mesh-quality-report/1',
-    operation: 'reduce',
-    effective,
-    poser: null,
-    motionRequired: false,
-    sourceCounts,
-    reference: null,
-    candidates: [candidate],
-    termination,
-  };
-}
-
-/** Correction 1: the reduction's inputs echoed with their structure — the measurement's echo, with what a reduction adds. */
-function effectiveOf(input: MeshReductionInput, measured: EffectiveSettings, sourceHull: Array<[number, number]>, plant: ReductionPlant | null, hooks: SkinningHooks | null = null): EffectiveSettings {
-  const amplitude = plant === 'echo-when-unset' && input.motionAmplitude === undefined ? null : input.motionAmplitude;
-  const fit = (f: ArtFitBounds): ArtFitBounds => ({ minCoverage: f.minCoverage, maxOvershoot: f.maxOvershoot, maxUndercut: f.maxUndercut });
-  return {
-    ...measured,
-    sourceBounds: fit(input.sourceBounds),
-    targets: hooks?.plant === 'echo-when-unset' && input.targets.skinning === undefined ? { ...input.targets, skinning: null } : input.targets,
-    referenceHull: sourceHull,
-    budget: { maxCandidates: input.budget.maxCandidates },
-    ...(input.stopAfterAccepted === undefined ? {} : { stopAfterAccepted: input.stopAfterAccepted }),
-    ...(input.boundaryRuns === undefined ? {} : { boundaryRuns: { maxVertices: input.boundaryRuns.maxVertices } }),
-    ...(amplitude === undefined ? {} : { motionAmplitude: amplitude }),
-    ...(input.retriangulate === undefined ? {} : { retriangulate: input.retriangulate }),
-    ...(input.removalOrder === undefined ? {} : { removalOrder: input.removalOrder }),
-    ...(input.lines === undefined ? {} : { lines: input.lines }),
-    ...(input.explainKept === undefined ? {} : { explainKept: input.explainKept }),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// named lines (issue #1326, docs/MESH_REDUCTION.md §11)
-// ---------------------------------------------------------------------------
-
-/**
- * The input's lines as the steps read them, or null when `lines` was left out. An open line's two ends and every
- * vertex two lines list — a crossing or the end of a shared run — are added to the protected vertices: an end has one
- * neighbour on the line, so no chord can stand for it, and removing a shared vertex would make two chains disagree
- * about where they meet. Every other line vertex stays a candidate, held by the steps to its line.
- */
-function lineRunOf(run: Run): LineRun | null {
-  const declared = run.input.lines;
-  if (declared === undefined) return null;
-  const of = new Map<number, number[]>();
-  const at = declared.map((line, li) => {
-    const here = new Map<number, number>();
-    line.vertices.forEach((v, k) => {
-      here.set(v, k);
-      const list = of.get(v);
-      if (list === undefined) of.set(v, [li]);
-      else list.push(li);
-    });
-    return here;
-  });
-  for (const line of declared) {
-    if (!line.closed) {
-      run.protectedVertices.add(line.vertices[0]);
-      run.protectedVertices.add(line.vertices[line.vertices.length - 1]);
-    }
-  }
-  if (run.plant !== 'line-crossings-unkept') for (const [v, list] of of) if (list.length > 1) run.protectedVertices.add(v);
-  return { lines: declared, of, at };
-}
-
-/** The lines an operation removing `vertices` touches — those listing any of them — ascending, which is declared order. */
-function touchedLines(run: Run, vertices: readonly number[]): number[] {
-  const out = new Set<number>();
-  for (const v of vertices) for (const li of run.lines!.of.get(v) ?? []) out.add(li);
-  return [...out].sort((a, b) => a - b);
-}
-
-/** What a line asks before its row: a closed line keeps three vertices and an open one its ends. Null when the operation leaves both. */
-function lineStructure(run: Run, vertices: readonly number[], touched: readonly number[]): string | null {
-  const { work } = run;
-  for (const li of touched) {
-    const line = run.lines!.lines[li];
-    const kept = line.vertices.filter((v) => work.alive[v] && !vertices.includes(v)).length;
-    if (line.closed && kept < 3) return `line "${line.name}": removing ${vertices.join(', ')} would leave ${kept} of its vertices kept; required at least 3 on a closed line`;
-    if (!line.closed && (vertices.includes(line.vertices[0]) || vertices.includes(line.vertices[line.vertices.length - 1]))) {
-      return `line "${line.name}": removing ${vertices.join(', ')} would remove an end of the open line; required both ends kept`;
-    }
-  }
-  return null;
-}
-
-/**
  * The rows of the touched lines on the chain the operation leaves — the measurement's own rows (`lineDeviationRows`),
  * over the source's points by source index: a line vertex is kept when it is alive and not removed by the operation.
  */
@@ -3037,48 +1628,4 @@ function lineRowsOf(run: Run, vertices: readonly number[], touched: readonly num
     run.input.source.points,
     (v) => (work.alive[v] && !gone.has(v) ? v : null),
   );
-}
-
-/**
- * The chords a removal must keep (`ChordsFor`), or null when no declared line is touched or a plant takes the chords
- * away: for each line listing `v`, its kept neighbours before and after `v` in listed order (wrapping on a closed
- * line), skipping what the operation has already removed. A side with no kept neighbour — an open line's end — has
- * no chord.
- */
-function chordsForRun(run: Run, vertices: readonly number[]): ChordsFor {
-  if (run.lines === null || run.plant === 'line-chord-unconstrained' || run.plant === 'line-join-unchecked') return null;
-  if (!vertices.some((v) => run.lines!.of.has(v))) return null;
-  const { work } = run;
-  const lines = run.lines;
-  return (v, gone) => {
-    const out: Chord[] = [];
-    for (const li of lines.of.get(v) ?? []) {
-      const line = lines.lines[li];
-      const list = line.vertices;
-      const k = lines.at[li].get(v)!;
-      const keptAt = (i: number): boolean => work.alive[list[i]] && !gone.has(list[i]) && list[i] !== v;
-      let a = -1;
-      let c = -1;
-      for (let step = 1; step < list.length; step++) {
-        const i = k - step;
-        if (i < 0 && !line.closed) break;
-        const j = (i + list.length) % list.length;
-        if (keptAt(j)) {
-          a = list[j];
-          break;
-        }
-      }
-      for (let step = 1; step < list.length; step++) {
-        const i = k + step;
-        if (i >= list.length && !line.closed) break;
-        const j = i % list.length;
-        if (keptAt(j)) {
-          c = list[j];
-          break;
-        }
-      }
-      if (a !== -1 && c !== -1 && a !== c) out.push({ a, c, line: line.name });
-    }
-    return out;
-  };
 }

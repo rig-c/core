@@ -3,6 +3,7 @@ import { buildChainFitFixture } from './chainfit/fixture.ts';
 import { runOutward } from './chainfit/outward.ts';
 import { runInward } from './chainfit/inward.ts';
 import { runRelocation } from './chainfit/relocation.ts';
+import { runBoundaries } from './chainfit/boundaries.ts';
 import { runHinge } from './chainfit/hinge.ts';
 
 /**
@@ -26,6 +27,7 @@ function runChainFitSuite(): number {
   runInward(fixture, posed, say);
   runRelocation(say);
   runHinge(fixture, posed, say);
+  runBoundaries(fixture, say);
 
   return bad;
 }

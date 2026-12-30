@@ -23,7 +23,7 @@ import { compareDumps, coreDump, dumpSkeleton, loadOracleData, uvSourceOf, type 
 import { STEPPED_OPTIONS, rawOptions } from './options.ts';
 import { type SteppedRow } from './schema.ts';
 import { steppedCensusOf } from './constraint-census.ts';
-import { only } from './blocks.ts';
+import { compareSelected } from '../pose_oracle/compare.ts';
 
 /**
  * The stepped run of one build (issue #956): both dumps again under
@@ -49,7 +49,7 @@ export function steppedRun(skeletonText: string, atlasText: string, skeletonPath
       skipped.push(`${block}: ${why}`);
       continue;
     }
-    const alone = compareDumps(spine, only(core, block), tol);
+    const alone = compareSelected(spine, core, tol, block);
     if (!alone.identical) return { verdict: 'DIFF', why: `${block}: ${alone.first}`, dt, boneSamples, steps, census };
     boneSamples += alone.boneSamples;
   }

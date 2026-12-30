@@ -1,33 +1,10 @@
-import { compareDumps, ORACLE_BLOCKS, type OracleBlock, type OracleDocument } from '../pose_oracle.ts';
+import { compareSelected } from '../pose_oracle/compare.ts';
+import type { OracleDocument } from '../pose_oracle.ts';
 import { UV_TOL } from './options.ts';
 import { type SteppedRow, GATE_BLOCKS, type GateBlock, type AnimationVerdict, type BlockVerdict, type SkinRun } from './schema.ts';
 
 /** An animation's verdicts before any block is judged: every block SKIP. */
 const unjudged = (name: string): AnimationVerdict => ({ name, bones: 'SKIP', slots: 'SKIP', drawOrder: 'SKIP', attachments: 'SKIP', clips: 'SKIP', clipped: 'SKIP', uvs: 'SKIP', events: 'SKIP', why: null });
-
-/** The core's document with every posed block but `keep` left out — so a `compare` judges that block alone. */
-export function only(core: OracleDocument, keep: GateBlock): OracleDocument {
-  const drop = GATE_BLOCKS.filter((b) => b !== keep);
-  const absent = [...(core.absent ?? [])];
-  const setup = { ...core.setup };
-  let animations = core.animations;
-  for (const block of drop) {
-    if (block === 'setup.bones') setup.bones = null;
-    else if (block === 'setup.slots') setup.slots = null;
-    else if (block === 'setup.drawOrder') setup.drawOrder = null;
-    else if (block === 'setup.attachments') setup.attachments = null;
-    else if (block === 'setup.clips') setup.clips = null;
-    else if (block === 'setup.clipped') setup.clipped = null;
-    else if (block === 'setup.uvs') setup.uvs = null;
-    else {
-      const field = block.slice('animations.'.length);
-      animations = (animations ?? []).map((a) => ({ ...a, samples: a.samples.map((x) => ({ ...x, [field]: null })) }));
-    }
-    if (!absent.some((x) => x[0] === block)) absent.push([block, 'left out by core_gate to judge another block alone']);
-  }
-  absent.sort((x, y) => ORACLE_BLOCKS.indexOf(x[0] as OracleBlock) - ORACLE_BLOCKS.indexOf(y[0] as OracleBlock));
-  return { ...core, absent, setup, animations };
-}
 
 /** Each posed block of one pair of dumps judged alone — the core's side with every other posed block left out — and each animation's verdict on each sample block. */
 export function judgeBlocks(spine: OracleDocument, core: OracleDocument, tol: { xy: number; m: number }): { blocks: Record<GateBlock, { verdict: BlockVerdict; why: string | null; worst?: number }>; animations: Map<string, AnimationVerdict> } {
@@ -40,7 +17,7 @@ export function judgeBlocks(spine: OracleDocument, core: OracleDocument, tol: { 
       continue;
     }
     // The page UVs are judged at tolerance 0 on the grid (issue #967): a UV off by one grid step is a different texel on a page of 10⁶ or more.
-    const alone = compareDumps(spine, only(core, block), block.endsWith('.uvs') ? UV_TOL : tol);
+    const alone = compareSelected(spine, core, block.endsWith('.uvs') ? UV_TOL : tol, block);
     const worst = Math.max(alone.worstXy, alone.worstM, alone.worstVertex);
     blocks[block] = alone.identical ? { verdict: 'IDENTICAL', why: null, worst } : { verdict: 'DIFF', why: alone.first, worst };
     if (block.startsWith('animations.')) {

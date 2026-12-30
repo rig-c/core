@@ -53,6 +53,12 @@ function paramDiffs(metric: Metric, kind: string, key: string, a: Record<string,
 
 /** Compare two `pose-oracle/4` documents — see tools/pose_oracle.ts. */
 export function compareDumps(a: OracleDocument, b: OracleDocument, tol: OracleTolerance): OracleComparison {
+  return compareSelected(a, b, tol);
+}
+
+/** The gate isolates a pose block while retaining the bone matrices that determine
+ * which geometry is comparable. Document metadata and sample times still apply. */
+export function compareSelected(a: OracleDocument, b: OracleDocument, tol: OracleTolerance, selected?: OracleBlock): OracleComparison {
   if (a.spec !== b.spec) throw new OracleInputError(`the two documents are ${a.spec} (A) and ${b.spec} (B): a --raw dump compares only with a --raw dump`);
   const raw = a.spec === ORACLE_RAW_SPEC;
   if (raw && (tol.xy !== 0 || tol.m !== 0)) throw new OracleInputError(`two --raw documents compare at tolerance 0 in ulps; --tol-xy ${tol.xy} / --tol-m ${tol.m} would widen it`);
@@ -73,7 +79,9 @@ export function compareDumps(a: OracleDocument, b: OracleDocument, tol: OracleTo
       throw new OracleInputError(`${block} is absent from both documents (A posed by ${a.dumper}, B by ${b.dumper}), so there is nothing to compare it with`);
     }
     if (!na && !nb) {
-      carried.add(block);
+      if (selected === undefined || block === selected || !(block.startsWith('setup.') || block.startsWith('animations.'))) {
+        carried.add(block);
+      }
       continue;
     }
     const side = na ? a : b;

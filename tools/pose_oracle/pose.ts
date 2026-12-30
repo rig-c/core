@@ -57,8 +57,13 @@ export function comparePose(
   const b = { bones: take('bones', pb.bones), slots: take('slots', pb.slots), drawOrder: take('drawOrder', pb.drawOrder), attachments: take('attachments', pb.attachments), clips: take('clips', pb.clips), clipped: take('clipped', pb.clipped), uvs: take('uvs', pb.uvs) };
   row.samples++;
   const bBones = new Map(b.bones.map((x) => [x[0], x]));
-  const excluded = illConditioned(a.bones, bBones);
-  row.excluded += excluded.size;
+  // Selecting geometry alone still needs both poses to identify collapsed
+  // bones. Count excluded bone samples only when judging the bones themselves.
+  const geometryOnly = !carry.has('bones') && (carry.has('attachments') || carry.has('clips') || carry.has('clipped'));
+  const excluded = geometryOnly && pa.bones !== null && pb.bones !== null
+    ? illConditioned(pa.bones, new Map(pb.bones.map((x) => [x[0], x])))
+    : illConditioned(a.bones, bBones);
+  if (carry.has('bones')) row.excluded += excluded.size;
   for (const bone of a.bones) {
     const other = bBones.get(bone[0]);
     if (other === undefined) {

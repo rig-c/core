@@ -140,3 +140,21 @@ test('the isolated zero-tolerance UV verdict survives a whole-document grid matc
   expect(gateVerdict([row]).ok).toBe(false);
   expect(gateVerdict([{ ...row, blocks: judgeBlocks(a, a, tol).blocks }]).ok).toBe(true);
 });
+
+test('isolating geometry keeps the determinant exclusion on either side and still detects a posed vertex', () => {
+  const a = pose();
+  const bone = a.setup.bones![0];
+  bone[3] = bone[6] = 1;
+  bone[4] = bone[5] = 0;
+  a.slots = [['slot', bone[0]]];
+  a.setup.attachments = [['slot', 'region', 'region', [0, 0]]];
+  const b = structuredClone(a);
+  b.setup.attachments![0][3][0] = 1;
+  const tol = { xy: 0, m: 0 };
+  expect(judgeBlocks(a, b, tol).blocks['setup.attachments'].verdict).toBe('DIFF');
+  b.setup.bones![0][3] = 0;
+  for (const [left, right] of [[a, b], [b, a]]) {
+    expect(compareDumps(left, right, tol).identical).toBe(true);
+    expect(judgeBlocks(left, right, tol).blocks['setup.attachments'].verdict).toBe('IDENTICAL');
+  }
+});

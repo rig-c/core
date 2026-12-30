@@ -1979,6 +1979,7 @@ export function runCoTracks(
         };
         expect('an unknown animation', refusal(() => fresh().setAnimation(0, '__nope', { loop: true, mixDuration: 0 })), 'animation "__nope" is not one of this document\'s');
         expect('a queued unknown animation', refusal(() => fresh().addAnimation(1, '__nope', { loop: true, mixDuration: 0, delay: 0 })), 'animation "__nope" is not one of this document\'s');
+        expect('a track outside the array', refusal(() => fresh().current(2 ** 32 - 1)), 'current names track 4294967295, above the last array index 4294967294');
         expect('a negative track', refusal(() => fresh().setAnimation(-1, name, { loop: true, mixDuration: 0 })), 'names track -1, not a whole number at or above 0');
         expect('a fractional track', refusal(() => fresh().setEmptyAnimation(1.5, 0)), 'names track 1.5, not a whole number at or above 0');
         expect('a non-finite mix', refusal(() => fresh().setAnimation(0, name, { loop: true, mixDuration: Number.POSITIVE_INFINITY })), 'mixDuration is Infinity, not a finite time at or above 0');
@@ -2029,7 +2030,7 @@ export function runCoTracks(
             [cover.emptied, 1, `${cover.emptied} step(s) emptying a track`],
             [tally.carriedRed, tally.walks, `${tally.carriedRed} of ${tally.walks} walk(s) red with the write carried (no reset)`],
             ...PLANTS.map(([label], k): [number, number, string] => [plantRed[k], 1, `${plantRed[k]} walk(s) red with ${label}`]),
-            [tally.refusals, 16, `${tally.refusals} of 16 refusal(s) by name`],
+            [tally.refusals, 17, `${tally.refusals} of 17 refusal(s) by name`],
           ],
           'so the live tracks were not held where they decide',
         ),

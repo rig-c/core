@@ -31,6 +31,7 @@ import {
   EXTENT_SPREAD_REACH,
   framesToList,
   OVERDRAW_RATIO,
+  sheetGeometry,
   SUBPIXEL_CLAMP,
   type AnimationCheck,
   type ChainCheck,
@@ -1303,6 +1304,40 @@ function runCheckSuite(): number | null {
     console.log(
       `  FAIL  C15_A_SHEET_THAT_IS_NOT_A_GRID_OF_THESE_FRAMES_IS_REFUSED: sheet ` +
         `${JSON.stringify(strayAnim?.sheet ?? null)}, notes ${JSON.stringify(strayAnim?.notes ?? [])}`,
+    );
+  }
+
+  // A fractional count can round up to the very same grid, then divide an
+  // integer number of tile measurements by a fractional denominator.
+  {
+    const file = join(sheetFrames, FRAMES_SIDECAR);
+    const original = readFileSync(file, 'utf8');
+    const sidecar = JSON.parse(original) as FramesSidecar;
+    const sampled = sidecar.sets[0].sampled - 0.5;
+    sidecar.sets[0].sampled = sampled;
+    let shot: AnimationCheck | undefined;
+    try {
+      writeFileSync(file, JSON.stringify(sidecar));
+      shot = comparedSets(checkAgainstFrames({ ...faithful, framesDir: sheetFrames }))[0];
+    } finally {
+      writeFileSync(file, original);
+    }
+    const named = shot?.notes.find((note) =>
+      note.includes(SHEET_FILE) && note.includes(`sampled=${sampled}`) && note.includes('positive safe integers'),
+    );
+    const square = new Plate(8 + 2 * SHEET_GAP, 8 + 2 * SHEET_GAP);
+    const pair = new Plate(square.width, 2 * (8 + SHEET_GAP) + SHEET_GAP);
+    const invalid = [NaN, Infinity, -Infinity, -0, 8.5].filter((size) =>
+      sheetGeometry(square, 1, size, 8) !== null || sheetGeometry(square, 1, 8, size) !== null,
+    );
+    bad += reportCase(
+      'C46_SHEET_GRID_REQUIRES_WHOLE_COUNTS_AND_PIXEL_DIMENSIONS',
+      shot?.sheet === null && shot.compared === 2 && named !== undefined &&
+        invalid.length === 0 && sheetGeometry(square, 1, 8, 8)?.tileScale === 1 &&
+        sheetGeometry(pair, 1.5, 8, 8) === null && sheetGeometry(pair, 2, 8, 8)?.rows === 2,
+      `stills ${shot?.compared}, sheet tiles ${shot?.sheet?.tiles ?? 'none'}, accepted invalid sizes [${invalid.join(', ')}], ` +
+        (named ?? `missing refusal for sampled=${sampled}`),
+      'a non-finite scale or a fractional divisor makes the sheet figure meaningless',
     );
   }
 

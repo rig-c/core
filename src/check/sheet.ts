@@ -6,6 +6,11 @@ import { textWidth, GLYPH_H } from '../../tools/font5x7.ts';
 // the contact sheet — see `SheetCheck`
 // ---------------------------------------------------------------------------
 
+/** Counts and pixel dimensions are discrete. NaN bypasses both aspect comparisons. */
+export function validGridSize(tiles: number, pixelWidth: number, pixelHeight: number): boolean {
+  return [tiles, pixelWidth, pixelHeight].every((value) => Number.isSafeInteger(value) && value > 0);
+}
+
 /** A sheet's grid, in the terms the tiles are cut out with. */
 interface SheetGeometry {
   columns: number;
@@ -37,7 +42,7 @@ export function sheetGeometry(
   pixelWidth: number,
   pixelHeight: number,
 ): SheetGeometry | null {
-  if (tiles <= 0 || pixelWidth <= 0 || pixelHeight <= 0) return null;
+  if (!validGridSize(tiles, pixelWidth, pixelHeight)) return null;
   const candidates = [SHEET_COLUMNS, ...Array.from({ length: Math.min(tiles, 64) }, (_, i) => i + 1)];
   const slack = 1 / Math.max(pixelWidth, pixelHeight);
   let best: { geometry: SheetGeometry; error: number } | null = null;

@@ -138,7 +138,7 @@ import {
 import { chainsOf, type BoneChain } from './chains.ts';
 import { type ChainTally, checkOneFrame, chainChecks } from './check/measurement.ts';
 import { frameChange } from './check/change.ts';
-import { sheetGeometry, labelBox } from './check/sheet.ts';
+import { sheetGeometry, labelBox, validGridSize } from './check/sheet.ts';
 
 export {
   componentField,
@@ -1507,6 +1507,15 @@ function checkAgainstSheet(
   const file = join(root, set.dir, SHEET_FILE);
   if (!existsSync(file)) return { sheet: null, notes: [] };
   const onDisk = framesOnDisk(root, set.dir).length;
+  if (!validGridSize(set.sampled, viewport.width, viewport.height)) {
+    return {
+      sheet: null,
+      notes: [
+        `${file} cannot be compared: found sampled=${set.sampled}, frame ${viewport.width}x${viewport.height} px. ` +
+          'The tile count and both frame dimensions must be positive safe integers. Re-render the reference set.',
+      ],
+    };
+  }
   // Every sampled frame already has a file of its own: the sheet is the same
   // pictures again, smaller, and measuring them twice would just report the
   // resampling.

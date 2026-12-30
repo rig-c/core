@@ -5,7 +5,7 @@ import { ROOT } from '../../support/root.ts';
 import { validate } from '../../support/supplier-journal.ts';
 import { compile } from '../../../src/compile.ts';
 import { modelDocument } from '../../../src/model.ts';
-import { parseRigSpec } from '../../../src/rig.ts';
+import { CompileError, parseRigSpec, RIG_SPEC_VERSION } from '../../../src/rig.ts';
 import { type CompileResult } from '../../../src/types.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { relative } from 'node:path';
@@ -15,6 +15,44 @@ export function checkDeclarations(
   { sourceText, rigPath, opts, pristine }: RigContext,
 ): number {
   let bad = 0;
+  // Exercise the public parser directly. A later compiler refusal cannot protect
+  // a caller walking the parent chain of a parsed rig.
+  {
+    const root = { name: 'base' };
+    const rig = { spec: RIG_SPEC_VERSION, name: 'probe', bones: [root], slots: [] };
+    const cases = [
+      ['RF145_SELF_PARENT', { bones: [{ ...root, parent: 'base' }] }, 'CE_RIG_BONE_PARENT_ORDER', 'bone "base" names parent "base"'],
+      ['RF146_ROOT_INHERIT', { bones: [{ ...root, inherit: 'NOSCALE' }] }, 'CE_RIG_BONE_INHERIT_MODE', 'bone "base" has inherit "NOSCALE"'],
+      ['RF147_ROOT_SOURCE', { bones: [{ ...root, x: 0, from: { anchor: 'a' } }] }, 'CE_RIG_BONE_POSITION_CONFLICT', 'bone "base" declares both a literal x/y and from.anchor'],
+      ['RF148_EMPTY_EVENT_AUDIO', { events: { cue: { audio: '', volume: 0.5 } } }, 'CE_RIG_EVENT_AUDIO_REQUIRED', 'event "cue" has audio ""'],
+      ['RF149_EMPTY_AUDIO_BEFORE_OVERRIDES', { events: { cue: { audio: '' } } }, 'CE_RIG_EVENT_AUDIO_REQUIRED', 'event "cue" has audio ""'],
+    ] as const;
+    for (const [id, edit, code, detail] of cases) {
+      let failure: unknown;
+      try {
+        parseRigSpec({ ...rig, ...edit }, 'probe');
+      } catch (err) {
+        failure = err;
+      }
+      bad += reportCase(
+        id,
+        failure instanceof CompileError && failure.code === code && failure.message.includes(detail),
+        failure === undefined ? 'accepted the malformed rig' : String(failure),
+        'issue #1915: the rig parser must refuse the declaration before any motion or pose is read',
+      );
+    }
+    const valid = parseRigSpec({
+      ...rig, bones: [{ ...root, inherit: 'NoScale' }, { name: 'child', parent: 'base' }],
+      events: { cue: { audio: 'cue.ogg', volume: 0.5 }, silent: {} },
+    }, 'probe');
+    bad += reportCase(
+      'RF150_ROOT_AND_EVENT_CONTROL',
+      valid.bones[1].parent === 'base' && valid.events?.cue.volume === 0.5,
+      'a prior parent, first-letter mode folding and an audio default',
+      'the same declarations with a resolvable parent, mode and audio path must still parse',
+    );
+  }
+
   // --- the other side of RF142/RF143 (issue #1205) -----------------------------
   //
   // The two ik shapes the solver applies as drawn, on the chain those two broke:

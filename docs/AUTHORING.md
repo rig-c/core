@@ -2345,7 +2345,9 @@ is repository material and not in the published package.
 
 `parent` is resolved **by name against bones already declared**, exactly as the
 parser does. A forward reference is not a rigc restriction: in the loaded skeleton
-it would simply be a second root.
+it would simply be a second root. A bone cannot name itself as its parent
+(`CE_RIG_BONE_PARENT_ORDER`). A root omits the parent and still has to satisfy
+the same `inherit` and `from` rules as its children.
 
 | Field | Spine meaning | Default |
 | --- | --- | --- |
@@ -4566,7 +4568,9 @@ is not an array. Every field is optional and each is the payload a firing
 - **An empty object is the normal case, not a stub.** Most events carry no payload:
   the name *is* the signal, and the declaration exists so the firings in §4.8 have
   something to resolve against. Write `{}` and move on.
-- ⚠️ `volume` and `balance` are read **only when `audio` is set**. Without an
+- ⚠️ `volume` and `balance` are read **only when `audio` is set**. Supply a
+  non-empty path or omit `audio`. An empty string would also silence overrides
+  on later event keys, so the declaration itself is refused. Without an
   audio path the parser drops them without a word, so rigc refuses that pairing
   rather than emitting two numbers no runtime will read.
 - An event that nothing fires is legitimate: a skeleton may declare the vocabulary
@@ -7872,7 +7876,7 @@ retain the minimal inputs and report that code rather than inventing author data
 | <a id="CE_RIG_EVENT_NUMBER_FINITE"></a>`CE_RIG_EVENT_NUMBER_FINITE` | “&lt;where&gt;: event "&lt;name&gt;" has &lt;field&gt; &lt;JSON.stringify(v)&gt;, which is not a finite number”<br>Also: “invariants.axes[&lt;value&gt;]” | Use finite numeric event defaults for the printed field. |
 | <a id="CE_RIG_EVENT_INT_WHOLE"></a>`CE_RIG_EVENT_INT_WHOLE` | “&lt;where&gt;: event "&lt;name&gt;" has int &lt;JSON.stringify(def.int)&gt;; the payload is an integer” | Use a whole number for the event int payload default. |
 | <a id="CE_RIG_EVENT_STRING_TYPE"></a>`CE_RIG_EVENT_STRING_TYPE` | “&lt;where&gt;: event "&lt;name&gt;" has &lt;field&gt; &lt;JSON.stringify(def[field])&gt;, which is not a string”<br>Also: “invariants.axes[&lt;value&gt;]” | Use a string for the printed event payload field. |
-| <a id="CE_RIG_EVENT_AUDIO_REQUIRED"></a>`CE_RIG_EVENT_AUDIO_REQUIRED` | “&lt;where&gt;: event "&lt;name&gt;" declares &lt;field&gt; but no "audio"; the parser reads &lt;field&gt; only when an audio path is set, so it would be dropped in silence”<br>Also: “invariants.axes[&lt;value&gt;]” | State the event audio path before audio-only fields, or remove those fields. |
+| <a id="CE_RIG_EVENT_AUDIO_REQUIRED"></a>`CE_RIG_EVENT_AUDIO_REQUIRED` | “&lt;where&gt;: event "&lt;name&gt;" declares &lt;field&gt; but no "audio"; the parser reads &lt;field&gt; only when an audio path is set, so it would be dropped in silence”<br>“&lt;where&gt;: event "&lt;name&gt;" has audio ""; give a non-empty audio path or omit "audio"” | State the event audio path before audio-only fields, or remove those fields. |
 
 
 #### 5.1.13 Stop declarations

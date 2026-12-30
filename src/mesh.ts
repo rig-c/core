@@ -44,6 +44,16 @@
  */
 import type { ModelBinding, ModelVertices } from './model.ts';
 import { hypot2 } from './numeric.ts';
+import { artOf, fillEnclosed, labelIslands, type AlphaMask } from './mesh/mask.ts';
+import {
+  contourOvershootBound, findSelfIntersection, isStarShaped, offsetPolygon, prunePolygon,
+  signedArea, simplifyClosedPolygon, windCounterClockwiseInSpineWorld,
+} from './mesh/polygon.ts';
+import { rasteriseTriangles, squaredDistanceToSet } from './mesh/raster.ts';
+
+export * from './mesh/mask.ts';
+export * from './mesh/polygon.ts';
+export * from './mesh/raster.ts';
 
 // The mesh-quality measurement and its report (issue #1224) live in their own
 // module and reach a dependant through this file, which is what
@@ -215,61 +225,6 @@ export function sideWeight(signedDistance: number, ramp: [number, number]): numb
   if (!(d1 > d0)) throw new MeshError(`bias ramp must increase, got [${d0}, ${d1}]`);
   const t = Math.max(0, Math.min(1, (signedDistance - d0) / (d1 - d0)));
   return r6(3 * t * t - 2 * t * t * t);
-}
-
-/** Signed area of a polygon in the given (y-down) coordinates. */
-export function signedArea(poly: Array<[number, number]>): number {
-  let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const [x0, y0] = poly[i];
-    const [x1, y1] = poly[(i + 1) % poly.length];
-    a += x0 * y1 - x1 * y0;
-  }
-  return a / 2;
-}
-
-/**
- * Turn a triangle list built ALONG `poly` — every triple carrying the
- * polygon's own winding, as an ear-clip of it or a ring strip around it does —
- * counter-clockwise in Spine world, the winding `MeshGeometry.triangles`
- * promises. `poly` is in part-local pixels, y down.
- *
- * Counter-clockwise in Spine world (y up) is a NEGATIVE shoelace area in y-down
- * pixels: the flip changes the sign of the area and not the direction the loop
- * turns as drawn. So a polygon whose y-down area is positive — clockwise on
- * screen, and therefore clockwise in Spine world — has each triangle's last two
- * corners swapped, the way `buildSegmentsLattice` does per triangle; one with a
- * negative area is already right and is returned as it came. The triangle SET
- * is unchanged either way: only the order of two indices inside a triple moves.
- *
- * The decision is the polygon's, not each triangle's, so a near-collinear ear
- * whose own sign is rounding noise is turned with its neighbours rather than
- * read on its own (issue #1236 — `contour` and `ring` emitted every triangle
- * clockwise in Spine world before this existed, under comments that derived the
- * opposite from the y flip).
- */
-export function windCounterClockwiseInSpineWorld(poly: Array<[number, number]>, triangles: readonly number[]): number[] {
-  const out = triangles.slice();
-  if (signedArea(poly) <= 0) return out;
-  for (let t = 0; t + 2 < out.length; t += 3) [out[t + 1], out[t + 2]] = [out[t + 2], out[t + 1]];
-  return out;
-}
-
-/**
- * Is every hull edge visible from `center`? If not, scaling the polygon toward
- * the centre can fold the inner ring through the rim and the triangles cross —
- * a mesh that loads with no error and renders as folded meat. Better to refuse.
- */
-export function isStarShaped(poly: Array<[number, number]>, center: [number, number]): boolean {
-  const area = signedArea(poly);
-  const [cx, cy] = center;
-  for (let i = 0; i < poly.length; i++) {
-    const [x0, y0] = poly[i];
-    const [x1, y1] = poly[(i + 1) % poly.length];
-    const cross = (x1 - x0) * (cy - y0) - (y1 - y0) * (cx - x0);
-    if (cross * area <= 0) return false;
-  }
-  return true;
 }
 
 /**
@@ -571,7 +526,6 @@ export function buildRibbonMesh(input: RibbonSpecInput): MeshGeometry {
 // for. A mesh that clips the art is the one failure mode that cannot be seen in
 // the numbers of a skeleton file, so it is not left to a reader to notice.
 
-/** One part's alpha channel, as the tracer wants it. */
 /**
  * Build the lattice: perimeter first in walk order, then the interior.
  *
@@ -648,13 +602,6 @@ export function buildGridMesh(input: GridSpecInput): MeshGeometry {
   return { kind: 'grid', points, uvs, triangles, weights, hullVertices };
 }
 
-export interface AlphaMask {
-  width: number;
-  height: number;
-  /** One byte per pixel, row major, y down. `width * height` long. */
-  alpha: Uint8Array;
-}
-
 export interface ContourSpecInput {
   mask: AlphaMask;
   /** Alpha at or above this counts as art. 1 means "any pixel that is not fully transparent". */
@@ -708,37 +655,6 @@ export interface ContourReport {
  */
 export const CONTOUR_MIN_COVERAGE = 0.995;
 
-/**
- * How far a mitred corner may travel, as a multiple of `margin`.
- *
- * A sharp spike's angle bisector runs away to infinity — `margin / sin(θ/2)` —
- * and an unlimited miter turns a 5-degree point into a vertex hundreds of pixels
- * off the art. Clamping the travel gives that corner a slightly cut tip instead,
- * which the coverage measurement then either accepts or refuses.
- */
-export const CONTOUR_MITER_LIMIT = 4;
-
-/**
- * The furthest a contour mesh CAN reach past the filled silhouette, in pixels,
- * derived rather than chosen.
- *
- * Three terms, and each one is a step of the build: the offset moves a vertex at
- * most `margin * CONTOUR_MITER_LIMIT` (the miter clamp is what makes that a
- * bound at all), simplification can bow an edge `tolerance` outward, and a pixel
- * whose CENTRE lands inside a triangle can sit up to one pixel from the shape's
- * true edge. So a build that exceeds this is not an author's margin being
- * generous — it is this file's arithmetic being wrong, and `buildContourMesh`
- * refuses it in those words.
- *
- * ⭐ It is a ceiling, not a forecast. The number a given part actually measures
- * is in its `ContourReport.overshoot`, which is where to read "how closely does
- * this mesh hug this art": the selftest's blob measures 3.16px against a ceiling
- * of 10.50px at the same settings.
- */
-export function contourOvershootBound(margin: number, tolerance: number): number {
-  return margin * CONTOUR_MITER_LIMIT + tolerance + 1;
-}
-
 /** Cracks run clockwise on screen (y down): +x, +y, -x, -y. */
 const CRACK_DIRS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -746,217 +662,6 @@ const CRACK_DIRS: ReadonlyArray<readonly [number, number]> = [
   [-1, 0],
   [0, -1],
 ];
-
-/** Perpendicular distance from `p` to the segment `a`-`b`, clamped to its ends. */
-export function distanceToSegment(
-  p: readonly [number, number],
-  a: readonly [number, number],
-  b: readonly [number, number],
-): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const len = dx * dx + dy * dy;
-  if (len === 0) return hypot2(p[0] - a[0], p[1] - a[1]);
-  let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len;
-  t = Math.max(0, Math.min(1, t));
-  return hypot2(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t));
-}
-
-/**
- * Douglas-Peucker over one open polyline, returning the indices it keeps.
- *
- * Iterative rather than recursive: a 4000-vertex staircase (a 1000x1000 part
- * traced on the corner lattice) recurses deeper than is comfortable, and the
- * stack version is the same algorithm with the frames written down.
- */
-function simplifyRun(points: Array<[number, number]>, from: number, to: number, tolerance: number): number[] {
-  const keep = new Uint8Array(to - from + 1);
-  keep[0] = 1;
-  keep[to - from] = 1;
-  const stack: Array<[number, number]> = [[from, to]];
-  while (stack.length) {
-    const [lo, hi] = stack.pop()!;
-    if (hi <= lo + 1) continue;
-    let worst = -1;
-    let worstAt = -1;
-    for (let i = lo + 1; i < hi; i++) {
-      const d = distanceToSegment(points[i], points[lo], points[hi]);
-      if (d > worst) {
-        worst = d;
-        worstAt = i;
-      }
-    }
-    if (worst <= tolerance || worstAt < 0) continue;
-    keep[worstAt - from] = 1;
-    stack.push([lo, worstAt], [worstAt, hi]);
-  }
-  const out: number[] = [];
-  for (let i = 0; i < keep.length; i++) if (keep[i]) out.push(from + i);
-  return out;
-}
-
-/**
- * Douglas-Peucker over a CLOSED ring.
- *
- * The algorithm is defined for a polyline with two fixed ends, and a ring has
- * none — so the ring is cut at its first vertex and at the vertex furthest from
- * it, and the two arcs are simplified independently. Cutting at the diameter
- * rather than at an arbitrary second point is what keeps the two arcs from being
- * a long one and a stub, whose simplification would then be lopsided.
- */
-export function simplifyClosedPolygon(poly: Array<[number, number]>, tolerance: number): Array<[number, number]> {
-  const n = poly.length;
-  if (n < 4 || !(tolerance > 0)) return poly.slice();
-  let far = 1;
-  let farD = -1;
-  for (let i = 1; i < n; i++) {
-    const d = hypot2(poly[i][0] - poly[0][0], poly[i][1] - poly[0][1]);
-    if (d > farD) {
-      farD = d;
-      far = i;
-    }
-  }
-  const rotated = [...poly.slice(0), poly[0]]; // one open run 0..far, one far..n
-  const first = simplifyRun(rotated, 0, far, tolerance);
-  const second = simplifyRun(rotated, far, n, tolerance);
-  const out: Array<[number, number]> = [];
-  for (const i of first) out.push(poly[i]);
-  for (const i of second.slice(1, second.length - 1)) out.push(poly[i % n]);
-  return out;
-}
-
-/**
- * Push a simple polygon out along its own vertex bisectors.
- *
- * ⭐ The traced outline runs on the corner lattice, so it already encloses every
- * art pixel WHOLE and a margin of 0 clips nothing. What the margin is actually
- * for is the simplification: Douglas-Peucker moves a vertex up to `tolerance` in
- * either direction, and the inward half of that is a bite out of the art. So the
- * useful setting is `margin >= tolerance`, and the coverage measurement is what
- * says whether a given pair got there.
- *
- * `poly` must be clockwise on screen (positive `signedArea` in y-down pixels),
- * which is what the tracer produces; outward is then to the left of travel.
- */
-export function offsetPolygon(poly: Array<[number, number]>, margin: number): Array<[number, number]> {
-  const n = poly.length;
-  if (margin === 0) return poly.map(([x, y]) => [x, y] as [number, number]);
-  const out: Array<[number, number]> = [];
-  for (let i = 0; i < n; i++) {
-    const prev = poly[(i + n - 1) % n];
-    const here = poly[i];
-    const next = poly[(i + 1) % n];
-    const e1 = unit(here[0] - prev[0], here[1] - prev[1]);
-    const e2 = unit(next[0] - here[0], next[1] - here[1]);
-    // Outward normal of an edge running (dx, dy) on a clockwise screen polygon.
-    const n1: [number, number] = [e1[1], -e1[0]];
-    const n2: [number, number] = [e2[1], -e2[0]];
-    let bx = n1[0] + n2[0];
-    let by = n1[1] + n2[1];
-    let len = hypot2(bx, by);
-    if (len < 1e-9) {
-      // A 180-degree turn: the two edges double back, so there is no bisector.
-      // The incoming edge's own normal is the only direction that is outward for
-      // both, and a spike this thin is a candidate for the coverage refusal.
-      bx = n1[0];
-      by = n1[1];
-      len = 1;
-    }
-    bx /= len;
-    by /= len;
-    const project = Math.max(bx * n1[0] + by * n1[1], 1 / CONTOUR_MITER_LIMIT);
-    out.push([here[0] + (bx * margin) / project, here[1] + (by * margin) / project]);
-  }
-  return out;
-}
-
-function unit(dx: number, dy: number): [number, number] {
-  const len = hypot2(dx, dy);
-  return len < 1e-12 ? [0, 0] : [dx / len, dy / len];
-}
-
-/** Drop repeated and exactly collinear vertices, so no ear can have zero area. */
-export function prunePolygon(poly: Array<[number, number]>): Array<[number, number]> {
-  const dedup: Array<[number, number]> = [];
-  for (const p of poly) {
-    const last = dedup[dedup.length - 1];
-    if (last && Math.abs(last[0] - p[0]) < 1e-9 && Math.abs(last[1] - p[1]) < 1e-9) continue;
-    dedup.push([p[0], p[1]]);
-  }
-  while (dedup.length > 1) {
-    const a = dedup[0];
-    const b = dedup[dedup.length - 1];
-    if (Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9) dedup.pop();
-    else break;
-  }
-  // Collinear runs, repeatedly: removing one vertex can make its neighbours
-  // collinear in turn, and a single pass would leave those behind.
-  let changed = true;
-  while (changed && dedup.length > 3) {
-    changed = false;
-    for (let i = 0; i < dedup.length; i++) {
-      const p = dedup[(i + dedup.length - 1) % dedup.length];
-      const h = dedup[i];
-      const q = dedup[(i + 1) % dedup.length];
-      const cross = (h[0] - p[0]) * (q[1] - h[1]) - (h[1] - p[1]) * (q[0] - h[0]);
-      if (Math.abs(cross) < 1e-9) {
-        dedup.splice(i, 1);
-        changed = true;
-        break;
-      }
-    }
-  }
-  return dedup;
-}
-
-/** Do two segments share a point? Touching counts — an ear needs strict simplicity. */
-export function segmentsMeet(
-  a: readonly [number, number],
-  b: readonly [number, number],
-  c: readonly [number, number],
-  d: readonly [number, number],
-): boolean {
-  const o = (p: readonly [number, number], q: readonly [number, number], r: readonly [number, number]): number => {
-    const v = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-    return Math.abs(v) < 1e-9 ? 0 : Math.sign(v);
-  };
-  const onSegment = (p: readonly [number, number], q: readonly [number, number], r: readonly [number, number]): boolean =>
-    o(p, q, r) === 0 &&
-    Math.min(p[0], q[0]) - 1e-9 <= r[0] &&
-    r[0] <= Math.max(p[0], q[0]) + 1e-9 &&
-    Math.min(p[1], q[1]) - 1e-9 <= r[1] &&
-    r[1] <= Math.max(p[1], q[1]) + 1e-9;
-  const o1 = o(a, b, c);
-  const o2 = o(a, b, d);
-  const o3 = o(c, d, a);
-  const o4 = o(c, d, b);
-  // An epsilon-zero orientation is not a strict side of a line. In that case
-  // only the endpoint tests below can establish contact (including the bounds).
-  if (o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0 && o1 !== o2 && o3 !== o4) return true;
-  return onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b);
-}
-
-/**
- * The first pair of non-adjacent edges that meet, or null when the polygon is
- * strictly simple.
- *
- * "Meet" includes touching at a point, and that strictness is load-bearing: the
- * two-ears theorem holds for a strictly simple polygon, so an ear-clipper that
- * runs on one cannot stall. Accepting a polygon that touches itself would trade a
- * named refusal for a build that either stalls or emits a fan of slivers.
- */
-export function findSelfIntersection(poly: Array<[number, number]>): [number, number] | null {
-  const n = poly.length;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i];
-    const b = poly[(i + 1) % n];
-    for (let j = i + 1; j < n; j++) {
-      if (j === i || (j + 1) % n === i || (i + 1) % n === j) continue;
-      if (segmentsMeet(a, b, poly[j], poly[(j + 1) % n])) return [i, j];
-    }
-  }
-  return null;
-}
 
 /** Is `p` inside (or on) the triangle `a,b,c` wound in `orient`? */
 function pointInTriangle(
@@ -1052,46 +757,6 @@ export function earClip(poly: Array<[number, number]>): number[] {
   }
   triangles.push(live[0], live[1], live[2]);
   return triangles;
-}
-
-/** Which pixels of a mask are art, as 1/0 bytes. */
-export function artOf(mask: AlphaMask, threshold: number): Uint8Array {
-  const out = new Uint8Array(mask.width * mask.height);
-  for (let i = 0; i < out.length; i++) out[i] = mask.alpha[i] >= threshold ? 1 : 0;
-  return out;
-}
-
-/** 4-connected island labels, 1-based; 0 is background. */
-export function labelIslands(art: Uint8Array, w: number, h: number): { label: Int32Array; sizes: number[] } {
-  const label = new Int32Array(w * h);
-  const sizes: number[] = [];
-  const stack: number[] = [];
-  for (let start = 0; start < art.length; start++) {
-    if (!art[start] || label[start]) continue;
-    const id = sizes.length + 1;
-    let size = 0;
-    label[start] = id;
-    stack.push(start);
-    while (stack.length) {
-      const at = stack.pop()!;
-      size++;
-      const x = at % w;
-      const y = (at - x) / w;
-      const push = (nx: number, ny: number): void => {
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
-        const to = ny * w + nx;
-        if (!art[to] || label[to]) return;
-        label[to] = id;
-        stack.push(to);
-      };
-      push(x - 1, y);
-      push(x + 1, y);
-      push(x, y - 1);
-      push(x, y + 1);
-    }
-    sizes.push(size);
-  }
-  return { label, sizes };
 }
 
 /**
@@ -1245,138 +910,6 @@ export function traceAlphaOutline(
   }
 
   return { outline, artPixels, islandPixels: sizes[biggest - 1], islands: sizes.length, holePixels, filled };
-}
-
-/**
- * A set of pixels plus every background pixel it encloses.
- *
- * Flooded from outside the part, so "enclosed" is decided by REACHABILITY rather
- * than by a winding rule — which is what makes it answer the same question for a
- * mask of one island and a mask of several, and is why the authored-mesh
- * measurement can pass it all the art where the trace passes it one island.
- *
- * `background` is how the flood steps: 4 through edges, 8 through corners too.
- * The trace floods 8 — the dual of its 4-connected island, so background that
- * meets the outside at a corner is outside — and says why where it calls this.
- * The authored-mesh measurement floods 4 by default, as it always has, and 8
- * when its caller asks (issue #1262); the two agree on every mask the trace
- * accepts.
- */
-export function fillEnclosed(
-  inside: Uint8Array,
-  w: number,
-  h: number,
-  background: 4 | 8,
-): { filled: Uint8Array; holePixels: number } {
-  const outsideReach = new Uint8Array(w * h);
-  const queue: number[] = [];
-  const seed = (x: number, y: number): void => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return;
-    const i = y * w + x;
-    if (inside[i] || outsideReach[i]) return;
-    outsideReach[i] = 1;
-    queue.push(i);
-  };
-  for (let x = 0; x < w; x++) {
-    seed(x, 0);
-    seed(x, h - 1);
-  }
-  for (let y = 0; y < h; y++) {
-    seed(0, y);
-    seed(w - 1, y);
-  }
-  while (queue.length) {
-    const i = queue.pop()!;
-    const x = i % w;
-    const y = (i - x) / w;
-    seed(x - 1, y);
-    seed(x + 1, y);
-    seed(x, y - 1);
-    seed(x, y + 1);
-    if (background === 8) {
-      seed(x - 1, y - 1);
-      seed(x + 1, y - 1);
-      seed(x - 1, y + 1);
-      seed(x + 1, y + 1);
-    }
-  }
-  const filled = new Uint8Array(w * h);
-  let holePixels = 0;
-  for (let i = 0; i < filled.length; i++) {
-    if (inside[i]) filled[i] = 1;
-    else if (!outsideReach[i]) {
-      filled[i] = 1;
-      holePixels++;
-    }
-  }
-  return { filled, holePixels };
-}
-
-/**
- * Which pixels of a `w`x`h` grid a triangle set draws over.
- *
- * A pixel counts as covered when its CENTRE is in or on a triangle, which is the
- * same convention `src/render.ts` rasterises by. A degenerate triangle — zero
- * doubled area — is skipped rather than given an orientation it does not have.
- */
-export function rasteriseTriangles(points: Array<[number, number]>, triangles: number[], w: number, h: number): Uint8Array {
-  const covered = new Uint8Array(w * h);
-  for (let t = 0; t + 2 < triangles.length; t += 3) {
-    const a = points[triangles[t]];
-    const b = points[triangles[t + 1]];
-    const c = points[triangles[t + 2]];
-    const box = triangleRasterBox(a, b, c, w, h);
-    if (box === null) continue;
-    for (let y = box.minY; y <= box.maxY; y++) {
-      for (let x = box.minX; x <= box.maxX; x++) {
-        if (covered[y * w + x]) continue;
-        if (pixelCentreInTriangle(x, y, a, b, c, box.orient)) covered[y * w + x] = 1;
-      }
-    }
-  }
-  return covered;
-}
-
-/**
- * The pixels of a `w`x`h` grid one triangle can cover under `rasteriseTriangles`'s
- * rule — the box of its corners widened by a pixel and clamped to the grid —
- * and the orientation its centre test reads; null for a degenerate triangle
- * (zero doubled area), which covers nothing. `rasteriseTriangles` and the
- * per-step coverage of `src/meshrasters.ts` both read the rule from here and
- * from `pixelCentreInTriangle`, so the two cannot drift apart.
- */
-export function triangleRasterBox(
-  a: readonly [number, number],
-  b: readonly [number, number],
-  c: readonly [number, number],
-  w: number,
-  h: number,
-): { orient: number; minX: number; maxX: number; minY: number; maxY: number } | null {
-  const twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  if (Math.abs(twice) < 1e-12) return null;
-  return {
-    orient: twice > 0 ? 1 : -1,
-    minX: Math.max(0, Math.floor(Math.min(a[0], b[0], c[0]) - 1)),
-    maxX: Math.min(w - 1, Math.ceil(Math.max(a[0], b[0], c[0]) + 1)),
-    minY: Math.max(0, Math.floor(Math.min(a[1], b[1], c[1]) - 1)),
-    maxY: Math.min(h - 1, Math.ceil(Math.max(a[1], b[1], c[1]) + 1)),
-  };
-}
-
-/**
- * Is the centre of pixel (`x`, `y`) in or on the triangle — `rasteriseTriangles`'s
- * test, with the orientation `triangleRasterBox` gave. `pointInTriangle` at
- * `[x + 0.5, y + 0.5]`, written out without the point array: the same three
- * products, in the same order, against the same tolerance.
- */
-export function pixelCentreInTriangle(x: number, y: number, a: readonly [number, number], b: readonly [number, number], c: readonly [number, number], orient: number): boolean {
-  const px = x + 0.5;
-  const py = y + 0.5;
-  return (
-    ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) * orient >= -1e-9 &&
-    ((c[0] - b[0]) * (py - b[1]) - (c[1] - b[1]) * (px - b[0])) * orient >= -1e-9 &&
-    ((a[0] - c[0]) * (py - c[1]) - (a[1] - c[1]) * (px - c[0])) * orient >= -1e-9
-  );
 }
 
 /**
@@ -1562,95 +1095,6 @@ export function authoredMeshFitOf(
       overshoot: r6(Math.sqrt(worst)),
     },
     overshootAt,
-  };
-}
-
-/**
- * Exact squared Euclidean distance from every pixel to the nearest set pixel of
- * `inside`, by the two-pass lower-envelope transform (Felzenszwalb-Huttenlocher).
- *
- * Two one-dimensional passes — down each column, then along each row of the
- * result — because the squared Euclidean distance separates across axes:
- * `min_p (x-px)² + (y-py)²` is the lower envelope of one parabola per candidate,
- * and a pass builds that envelope in one sweep. Exact, and linear in the number
- * of pixels, which is the reason it is here at all: the bounded neighbourhood
- * search `measureContourFit` uses costs `radius²` per pixel and has to be told
- * where to stop, and the authored path has nowhere to stop.
- *
- * `INF` is one past the furthest two pixels of this grid can be, so a column with
- * no set pixel survives the first pass as "nothing in this column" rather than as
- * a distance. A grid with no set pixel at all comes back all `INF`; the one caller
- * never asks (a mask with no art has no covered-outside pixel to ask about).
- */
-export function squaredDistanceToSet(inside: Uint8Array, w: number, h: number): Float64Array {
-  const passes = distancePassesOf(w, h);
-  const dist = new Float64Array(w * h);
-  for (let x = 0; x < w; x++) {
-    const out = passes.column(inside, x);
-    for (let y = 0; y < h; y++) dist[y * w + x] = out[y];
-  }
-  for (let y = 0; y < h; y++) {
-    const out = passes.row(dist, y);
-    for (let x = 0; x < w; x++) dist[y * w + x] = out[x];
-  }
-  return dist;
-}
-
-/**
- * `squaredDistanceToSet`'s two passes over one `w`x`h` grid, one column or one
- * row per call, so a caller holding the previous grid's passes can redo only
- * the columns whose set changed and the rows whose column values changed.
- * `column(inside, x)` is column `x`'s pass over the set (`INF` where the
- * column has no set pixel); `row(columns, y)` is row `y`'s pass over the
- * column results. Each returns a scratch array whose first `h` (column) or
- * `w` (row) entries are the result, valid until the next call. A column's
- * result depends on that column of `inside` alone and a row's on that row of
- * `columns` alone, which is what makes redoing a subset exact: every output
- * is this one function of the same input.
- */
-export function distancePassesOf(w: number, h: number): { column(inside: Uint8Array, x: number): Float64Array; row(columns: Float64Array, y: number): Float64Array } {
-  const INF = w * w + h * h + 1;
-  const span = Math.max(w, h);
-  const f = new Float64Array(span);
-  const out = new Float64Array(span);
-  /** The parabolas still on the envelope, as the sample index each rises from. */
-  const v = new Int32Array(span);
-  /** Where consecutive envelope parabolas cross. One longer than `v` by nature. */
-  const z = new Float64Array(span + 1);
-  const envelope = (n: number): void => {
-    let k = 0;
-    v[0] = 0;
-    z[0] = -Infinity;
-    z[1] = Infinity;
-    for (let q = 1; q < n; q++) {
-      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-      while (s <= z[k]) {
-        k--;
-        s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-      }
-      k++;
-      v[k] = q;
-      z[k] = s;
-      z[k + 1] = Infinity;
-    }
-    k = 0;
-    for (let q = 0; q < n; q++) {
-      while (z[k + 1] < q) k++;
-      out[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
-    }
-  };
-
-  return {
-    column: (inside, x) => {
-      for (let y = 0; y < h; y++) f[y] = inside[y * w + x] ? 0 : INF;
-      envelope(h);
-      return out;
-    },
-    row: (columns, y) => {
-      for (let x = 0; x < w; x++) f[x] = columns[y * w + x];
-      envelope(w);
-      return out;
-    },
   };
 }
 

@@ -9379,6 +9379,16 @@ is not `rigc-frames/1`, and a `viewport` field that is not a finite number (`x`,
 runs under a given box, so a pose with nothing to draw, one that is not finite and
 one with no extent are refused as they are without one.
 
+The render helpers refuse a point or inverted world box, non-finite coordinates,
+non-positive or non-finite scale and fractional or non-positive pixel counts.
+A line still has extent. A fractional long-side target rounds to whole pixels.
+A frame may be empty, but a contact sheet needs at least one frame. Supply
+finite world vertices, tint and dark channels in 0..1 and background RGBA
+in 0..255. Drawing uses source-over blending. The helpers take no blend
+selector or hex string. Sampling needs a finite positive rate and a finite
+non-negative duration. A pre-roll including its initial point must fit in
+a JavaScript array (at most 4,294,967,295 points).
+
 ### 8.7 How far a bone turns against another — `render --angle-range`
 
 A physics value has no scale you can see from the spec: what `inertia` 0.5 does to

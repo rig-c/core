@@ -724,6 +724,107 @@ export function runMotion(context: ReturnType<typeof compareContext>): void {
         'issue #1254: ArtFitBounds is one type, so the comparison reads its declared absence as the measurement and the reduction do — measured, undeclared, never refusing a reference — and an omitted field stays refused',
       );
     });
+    // #1944: malformed input must not disappear when the comparison projects it onto the measurement or a walk.
+    mcGuard('MQ190', () => {
+      const at = (threshold: number) => mcInput(stillRef, [{ id: 'same', model: stillRef }], {
+        attachments: [{ ...compared, art: { ...compared.art, threshold } }],
+      });
+      const probes: string[] = [];
+      for (const value of [NaN, Infinity, 0, 1.5, 256]) {
+        const r = refusalOf(at(value));
+        if (r?.code !== 'COMPARE_INPUT_MISSING' || !r.message.includes(`attachments[0].art.threshold is ${value};`)) probes.push(`${value}: ${r?.message ?? 'compared'}`);
+      }
+      const valid = compareMeshesInMotion(at(255));
+      const local = rowOf(valid.candidates[0], 'MQ_LOCAL_DEFORMATION');
+      if (!valid.candidates[0].accepted || valid.effective.attachments[0].threshold !== 255 || local?.art?.threshold !== 1 || local.art.samples !== artCount(mask)) {
+        probes.push(`threshold 255: accepted ${valid.candidates[0].accepted}, art ${JSON.stringify(local?.art)}`);
+      }
+      say(
+        'MQ190_DECLARED_THRESHOLD_IS_VALIDATED_BEFORE_FINAL_THRESHOLD_IS_APPLIED',
+        probes.length === 0, probeDetail(probes.length === 0, probes, `non-finite and out-of-range thresholds refused by name, 255 echoed and ${local?.art?.samples} samples at 1`),
+        'P4 measures at 1, while the caller’s declared threshold is an independent required field in the report',
+      );
+    });
+
+    mcGuard('MQ191', () => {
+      const probes: string[] = [];
+      const holes: Array<[string, (x: MotionComparisonInput) => void]> = [
+        ['attachments[1]', (x) => { x.attachments.length++; }],
+        ['attachments[0].regions[0]', (x) => { x.attachments[0].regions.length++; }],
+        ['attachments[0].regions[0].polygon[1]', (x) => {
+          const polygon: Array<[number, number]> = [[0, 0], [MC_W, 0], [0, MC_H]];
+          delete polygon[1];
+          x.attachments[0].regions.push({ name: 'corner', polygon, minArtSamples: 1 });
+        }],
+        ['schedule.frames[0]', (x) => { delete x.schedule!.frames[0]; }],
+        ['schedule.frames[1].times[1]', (x) => {
+          const times = [0, 1];
+          delete times[1];
+          x.schedule!.frames[1] = { animation: 'bend', times };
+        }],
+        ['schedule.phases[0]', (x) => { delete x.schedule!.phases[0]; }],
+        ['schedule.selection[0]', (x) => { x.schedule!.selection.length++; }],
+      ];
+      const base = mcInput(stillRef, [{ id: 'same', model: stillRef }]);
+      for (const [field, edit] of holes) {
+        const input = structuredClone(base);
+        edit(input);
+        const r = refusalOf(input);
+        if (r?.code !== 'COMPARE_INPUT_MISSING' || !r.message.includes(field)) probes.push(`${field}: ${r?.message ?? 'compared'}`);
+      }
+      if (!compareMeshesInMotion(base).candidates[0].accepted) probes.push('the dense control failed');
+      say(
+        'MQ191_SPARSE_DOMAINS_AND_SCHEDULES_NAME_THE_MISSING_INDEX',
+        probes.length === 0, probeDetail(probes.length === 0, probes, `${holes.length} holes refused by index, dense identity accepted`),
+        'a missing frame or region can silently remove the only evidence against a candidate',
+      );
+    });
+
+    mcGuard('MQ192', () => {
+      const edit = (change: (t: number[]) => void) => mcEdit(stillRef, (doc) => {
+        const skins = doc.skins as Array<{ name: string; attachments: { strip: { strip: { triangles: number[] } } } }>;
+        change(skins.find((s) => s.name === 'default')!.attachments.strip.strip.triangles);
+      });
+      const repeated = edit((t) => { t[1] = t[0]; });
+      const empty = edit((t) => { t.length = 0; });
+      const geometry = (ref: string, model: string) => mcInput(ref, [{ id: 'other', model }], { schedule: null, motionRequired: false });
+      const badRef = refusalOf(geometry(repeated, stillRef));
+      const badCandidate = refusalOf(geometry(stillRef, empty));
+      const held = badRef?.code === 'REDUCE_SOURCE_NOT_ONE_LOOP' && badRef.message.includes('build "reference"') && badRef.message.includes('repeats a vertex')
+        && badCandidate?.code === 'REDUCE_SOURCE_NOT_ONE_LOOP' && badCandidate.message.includes('build "other"') && badCandidate.message.includes('no outline')
+        && compareMeshesInMotion(geometry(stillRef, stillRef)).candidates[0].accepted;
+      say(
+        'MQ192_UNSUPPORTED_OUTLINES_RETAIN_THE_MEASUREMENT_REFUSAL_AND_BUILD_ID',
+        held, `repeated reference corner: ${badRef?.message ?? 'compared'}, empty candidate: ${badCandidate?.message ?? 'compared'}`,
+        'a comparison cannot discard an unsupported-topology termination and accept a candidate against a reference with no setup measurement',
+      );
+    });
+
+    mcGuard('MQ193', () => {
+      // Both bones have their origins on the strip centre line. Keep every UV intact and collapse only the bind positions.
+      const flat = mcEdit(stillRef, (doc) => {
+        const skins = doc.skins as Array<{ name: string; attachments: { strip: { strip: { vertices: { bindings: Array<Array<{ y: number }>> } } } } }>;
+        const mesh = skins.find((s) => s.name === 'default')!.attachments.strip.strip;
+        for (const bindings of mesh.vertices.bindings) for (const binding of bindings) binding.y = 0;
+      });
+      const setup = (model: string) => compareMeshesInMotion(mcInput(model, [{ id: 'same', model }], {
+        schedule: { frames: ['setup'], phases: ['grid'], physics: { mode: 'none' }, selection: [] },
+      })).candidates[0];
+      const ordinary = setup(stillRef);
+      const collapsed = setup(flat);
+      const row = rowOf(collapsed, 'MQ_INVERSION');
+      const held = ordinary.accepted && rowOf(ordinary, 'MQ_INVERSION')?.value === 0
+        && collapsed.geometry?.verdict === 'pass' && !collapsed.accepted && collapsed.motion?.verdict === 'not-measured'
+        && row?.state === 'not-measurable' && row.value === null && row.reason?.includes('A39') === true
+        && row.motion?.frames.measured === 0 && row.motion.degenerateAtSetup === collapsed.counts?.triangles
+        && collapsed.perFrame?.find((r) => r.code === 'MQ_INVERSION')?.value === null;
+      say(
+        'MQ193_NO_SETUP_SIGN_CANNOT_PASS_INVERSION_ON_ZERO_TRIANGLES_READ',
+        held, `ordinary accepted ${ordinary.accepted}, collapsed accepted ${collapsed.accepted}, inversion ${row?.state}, ${row?.motion?.degenerateAtSetup} degenerate of ${collapsed.counts?.triangles}`,
+        'a reversal needs a setup sign, and two identical collapsed meshes supply none even though the art fits the UVs',
+      );
+    });
+
     // --- MQ180–MQ182 (#1595): the prepared source is bound to every input and cannot be poisoned by a report reader ---
     mcGuard('MQ180-MQ182', () => {
       const schedule: NonNullable<MotionComparisonInput['schedule']> = { frames: ['setup', { animation: 'bend', times: [0, 1] }], phases: ['grid'], physics: { mode: 'none' }, selection: [] };

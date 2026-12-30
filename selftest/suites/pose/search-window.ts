@@ -20,6 +20,23 @@ import { type Say, type preparePose } from './prepare-pose.ts';
 
 export function searchWindow(say: Say, poseFixture: ReturnType<typeof preparePose>) {
   const { want, fixture, report } = poseFixture;
+  const failures: string[] = [];
+  for (const maxResidual of [NaN, Infinity, -Infinity]) {
+    try {
+      estimatePose({ framePath: fixture.framePath, imagesDir: fixture.parts, maxResidual });
+      failures.push(`accepted maxResidual ${maxResidual}`);
+    } catch (err) {
+      if (!(err instanceof PoseError) || err.message !== `pose maxResidual ${maxResidual}: expected a finite number`) {
+        failures.push(String(err));
+      }
+    }
+  }
+  say('PO42_NONFINITE_RESIDUAL_REFUSED', failures.length === 0,
+    probeDetail(failures.length === 0, failures, 'NaN and both infinities refused by value'),
+    'a non-finite threshold makes the comparison with the best residual meaningless');
+  const wrapped = normaliseDegrees(360 * 1e9 + 181);
+  say('PO43_LARGE_ROTATION_WRAPS', wrapped === -179, `wrapped to ${wrapped} degrees`,
+    'a billion complete turns must leave the same signed angle');
 
   // --- PO12–PO16: the window as a promise the whole report keeps (#719) ------
   //

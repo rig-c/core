@@ -40,30 +40,23 @@
  * exactly 0 touching nothing; an inactive bone posed as zeros by the
  * hierarchy and never posed again by a constraint, nor the bones below it.
  */
+
 import { RuntimeDrawClipper } from './clip_draw.ts';
-import type { CorePhysicsRecord } from '../core/constraints_physics.ts';
+import { type CorePhysicsRecord } from '../core/constraints_physics.ts';
 import { freshPhysicsState, resetPhysicsState, stepRuntimePhysics, type PhysicsState } from './physics.ts';
-import { COLLAPSED_X_AXIS_SQ, RUNTIME_DEG, RUNTIME_PI } from '../core/world.ts';
+import { RUNTIME_DEG, RUNTIME_PI } from '../core/world.ts';
 import { channelValue, keyAt, deformFraction, CURVE_STEPPED } from './curves.ts';
 import {
   DRAW_MESH,
-  DRAW_NONE,
-  DRAW_REGION,
   IK_COMPRESS,
   IK_STRETCH,
   L_ROTATION,
   L_SCALE_X,
   L_SCALE_Y,
-  L_SHEAR_X,
   L_SHEAR_Y,
   L_X,
   L_Y,
   LOCALS,
-  MODE_NO_ROTATION_OR_REFLECTION,
-  MODE_NO_SCALE,
-  MODE_NO_SCALE_OR_REFLECTION,
-  MODE_NORMAL,
-  MODE_ONLY_TRANSLATION,
   PATH_ROTATE_CHAIN,
   PATH_ROTATE_CHAIN_SCALE,
   PATH_ROTATE_TANGENT,
@@ -91,6 +84,8 @@ import {
 } from './model.ts';
 import { solveOne, solveTwo } from './pose/ik.ts';
 import { positionsOfPath } from './pose/path.ts';
+import { poseBone, localFromWorld } from './pose/world.ts';
+import { computeVertices } from './pose/vertices.ts';
 
 const DEG = RUNTIME_DEG;
 const TWO_PI = 2 * RUNTIME_PI;
@@ -378,144 +373,9 @@ export class RuntimePose {
   /** Every bone's world transform from its locals, parents first (`worldTransforms`): an inactive bone as zeros. */
   private hierarchy(): void {
     const nb = this.model.boneNames.length;
-    for (let i = 0; i < nb; i++) this.poseBone(i, true);
+    for (let i = 0; i < nb; i++) poseBone(this.model, this.world, this.locals, i, true);
   }
 
-  /**
-   * One bone's world transform from its locals under its parent's current
-   * world (`worldTransforms` and the update order's `poseBone`). An inactive
-   * bone is zeroed by the hierarchy (`fresh`) and left as it is by a repose.
-   */
-  private poseBone(i: number, fresh: boolean): void {
-    const m = this.model;
-    const W = this.world;
-    const o = i * WORLDS;
-    if (m.active[i] === 0) {
-      if (fresh) {
-        W[o + W_A] = 0;
-        W[o + W_B] = 0;
-        W[o + W_C] = 0;
-        W[o + W_D] = 0;
-        W[o + W_X] = 0;
-        W[o + W_Y] = 0;
-      }
-      return;
-    }
-    const L = this.locals;
-    const l = i * LOCALS;
-    const x = L[l + L_X];
-    const y = L[l + L_Y];
-    const rotation = L[l + L_ROTATION];
-    const scaleX = L[l + L_SCALE_X];
-    const scaleY = L[l + L_SCALE_Y];
-    const shearX = L[l + L_SHEAR_X];
-    const shearY = L[l + L_SHEAR_Y];
-    const parent = m.parents[i];
-    if (parent < 0) {
-      // A root is its own frame at its own x, y.
-      const xAngle = (rotation + shearX) * RAD;
-      const yAngle = (rotation + 90 + shearY) * RAD;
-      W[o + W_A] = Math.cos(xAngle) * scaleX;
-      W[o + W_B] = Math.cos(yAngle) * scaleY;
-      W[o + W_C] = Math.sin(xAngle) * scaleX;
-      W[o + W_D] = Math.sin(yAngle) * scaleY;
-      W[o + W_X] = x;
-      W[o + W_Y] = y;
-      return;
-    }
-    const q = parent * WORLDS;
-    const pa = W[q + W_A];
-    const pb = W[q + W_B];
-    const pc = W[q + W_C];
-    const pd = W[q + W_D];
-    const px = W[q + W_X];
-    const py = W[q + W_Y];
-    switch (m.modes[i]) {
-      case MODE_NORMAL: {
-        const xAngle = (rotation + shearX) * RAD;
-        const yAngle = (rotation + 90 + shearY) * RAD;
-        const la = Math.cos(xAngle) * scaleX;
-        const lb = Math.cos(yAngle) * scaleY;
-        const lc = Math.sin(xAngle) * scaleX;
-        const ld = Math.sin(yAngle) * scaleY;
-        W[o + W_A] = pa * la + pb * lc;
-        W[o + W_B] = pa * lb + pb * ld;
-        W[o + W_C] = pc * la + pd * lc;
-        W[o + W_D] = pc * lb + pd * ld;
-        break;
-      }
-      case MODE_ONLY_TRANSLATION: {
-        const xAngle = (rotation + shearX) * RAD;
-        const yAngle = (rotation + 90 + shearY) * RAD;
-        W[o + W_A] = Math.cos(xAngle) * scaleX;
-        W[o + W_B] = Math.cos(yAngle) * scaleY;
-        W[o + W_C] = Math.sin(xAngle) * scaleX;
-        W[o + W_D] = Math.sin(yAngle) * scaleY;
-        break;
-      }
-      case MODE_NO_ROTATION_OR_REFLECTION: {
-        const xLengthSq = pa * pa + pc * pc;
-        let c0: number;
-        let c1: number;
-        let c2: number;
-        let c3: number;
-        let r: number;
-        if (xLengthSq > COLLAPSED_X_AXIS_SQ) {
-          const k = Math.abs(pa * pd - pb * pc) / xLengthSq;
-          c0 = pa;
-          c1 = -pc * k;
-          c2 = pc;
-          c3 = pa * k;
-          r = rotation - Math.atan2(pc, pa) * DEG;
-        } else {
-          c0 = 0;
-          c1 = -pb;
-          c2 = 0;
-          c3 = pd;
-          r = rotation - 90 + Math.atan2(pd, pb) * DEG;
-        }
-        const xAngle = (r + shearX) * RAD;
-        const yAngle = (r + shearY + 90) * RAD;
-        const la = Math.cos(xAngle) * scaleX;
-        const lb = Math.cos(yAngle) * scaleY;
-        const lc = Math.sin(xAngle) * scaleX;
-        const ld = Math.sin(yAngle) * scaleY;
-        W[o + W_A] = c0 * la + c1 * lc;
-        W[o + W_B] = c0 * lb + c1 * ld;
-        W[o + W_C] = c2 * la + c3 * lc;
-        W[o + W_D] = c2 * lb + c3 * ld;
-        break;
-      }
-      default: {
-        // noScale and noScaleOrReflection (`noScaleDirection`, then the frame at rotation 0).
-        const rr = rotation * RAD;
-        const cos = Math.cos(rr);
-        const sin = Math.sin(rr);
-        const ux0 = pa * cos + pb * sin;
-        const uy0 = pc * cos + pd * sin;
-        const inverse = 1 / Math.sqrt(ux0 * ux0 + uy0 * uy0);
-        const ux = ux0 * inverse;
-        const uy = uy0 * inverse;
-        const flip = m.modes[i] === MODE_NO_SCALE && pa * pd - pb * pc < 0 ? -1 : 1;
-        const t0 = ux;
-        const t1 = -uy * flip;
-        const t2 = uy;
-        const t3 = ux * flip;
-        const xAngle = (0 + shearX) * RAD;
-        const yAngle = (0 + 90 + shearY) * RAD;
-        const la = Math.cos(xAngle) * scaleX;
-        const lb = Math.cos(yAngle) * scaleY;
-        const lc = Math.sin(xAngle) * scaleX;
-        const ld = Math.sin(yAngle) * scaleY;
-        W[o + W_A] = t0 * la + t1 * lc;
-        W[o + W_B] = t0 * lb + t1 * ld;
-        W[o + W_C] = t2 * la + t3 * lc;
-        W[o + W_D] = t2 * lb + t3 * ld;
-      }
-    }
-    W[o + W_X] = pa * x + pb * y + px;
-    W[o + W_Y] = pc * x + pd * y + py;
-  }
 
   // ---------------------------------------------------------------------------
   // the constraints
@@ -1210,7 +1070,7 @@ export class RuntimePose {
     const inWorldMark = this.inWorldMark;
     const below = this.below;
     for (let k = 0; k < nInWorld; k++) {
-      this.localFromWorld(this.inWorld[k]);
+      localFromWorld(this.model, this.world, this.locals, this.inWorld[k]);
       inWorldMark[this.inWorld[k]] = 1;
     }
     for (let k = 0; k < nChanged; k++) {
@@ -1249,100 +1109,7 @@ export class RuntimePose {
     const below = this.below;
     const p = parents[b];
     if (p >= 0 && below[p] === 1 && (active[p] === 1 || this.changedMark[p] === 1)) below[b] = 1;
-    if (below[b] === 1 && this.inWorldMark[b] === 0) this.poseBone(b, false);
-  }
-
-  /** A bone's locals read back from its world transform (`localFromWorld` in src/core/constraints.ts).
-   * All five inherit modes: the no-scale forms read rotation first, rebuild
-   * `noScaleDirection`, and retain the x-angle residual as shearX in `decompose`.
-   */
-  private localFromWorld(bi: number): void {
-    const m = this.model;
-    const W = this.world;
-    const L = this.locals;
-    const w = bi * WORLDS;
-    const l = bi * LOCALS;
-    const parent = m.parents[bi];
-    const mode = parent < 0 ? MODE_NORMAL : m.modes[bi];
-    let pa = 1;
-    let pb = 0;
-    let pc = 0;
-    let pd = 1;
-    let px = 0;
-    let py = 0;
-    if (parent >= 0) {
-      const q = parent * WORLDS;
-      pa = W[q + W_A];
-      pb = W[q + W_B];
-      pc = W[q + W_C];
-      pd = W[q + W_D];
-      px = W[q + W_X];
-      py = W[q + W_Y];
-    }
-    const pid = 1 / (pa * pd - pb * pc);
-    const dx = W[w + W_X] - px;
-    const dy = W[w + W_Y] - py;
-    L[l + L_X] = dx * (pd * pid) - dy * (pb * pid);
-    L[l + L_Y] = dy * (pa * pid) - dx * (pc * pid);
-    L[l + L_SHEAR_X] = 0;
-    const wa = W[w + W_A];
-    const wb = W[w + W_B];
-    const wc = W[w + W_C];
-    const wd = W[w + W_D];
-    if (mode === MODE_NO_SCALE || mode === MODE_NO_SCALE_OR_REFLECTION) {
-      const det = pa * pd - pb * pc;
-      const flip = mode === MODE_NO_SCALE && det < 0 ? -1 : 1;
-      const sign = det < 0 ? -1 : 1;
-      const rotation = Math.atan2((pa * wc - pc * wa) * sign, (pd * wa - pb * wc) * sign) * DEG;
-      const rr = rotation * RAD;
-      const cos = Math.cos(rr), sin = Math.sin(rr);
-      let ux = pa * cos + pb * sin, uy = pc * cos + pd * sin;
-      const length = 1 / Math.sqrt(ux * ux + uy * uy);
-      ux *= length; uy *= length;
-      this.decompose(l, ux * wa + uy * wc, (ux * wc - uy * wa) * flip, ux * wb + uy * wd, (ux * wd - uy * wb) * flip, true);
-      L[l + L_ROTATION] = rotation;
-      return;
-    }
-    if (mode === MODE_ONLY_TRANSLATION) {
-      this.decompose(l, wa, wc, wb, wd);
-      return;
-    }
-    if (mode === MODE_NO_ROTATION_OR_REFLECTION) {
-      const xLengthInverse = 1 / (pa * pa + pc * pc);
-      const detInverse = 1 / Math.abs(pa * pd - pb * pc);
-      this.decompose(l, (pa * wa + pc * wc) * xLengthInverse, (pa * wc - pc * wa) * detInverse, (pa * wb + pc * wd) * xLengthInverse, (pa * wd - pc * wb) * detInverse);
-      L[l + L_ROTATION] = L[l + L_ROTATION] + Math.atan2(pc, pa) * DEG;
-      return;
-    }
-    const ia = pd * pid;
-    const ib = pb * pid;
-    const ic = pc * pid;
-    const id = pa * pid;
-    this.decompose(l, ia * wa - ib * wc, id * wc - ic * wa, ia * wb - ib * wd, id * wd - ic * wb);
-  }
-
-  /** A local matrix with columns `(la, lc)` and `(lb, ld)` as rotation, scales and shear (`decompose`). */
-  private decompose(l: number, la: number, lc: number, lb: number, ld: number, shearX = false): void {
-    const L = this.locals;
-    const sx = Math.sqrt(la * la + lc * lc);
-    const yLength = Math.sqrt(lb * lb + ld * ld);
-    if (!(sx > 0.0001)) {
-      L[l + L_SCALE_X] = 0;
-      L[l + L_SCALE_Y] = yLength;
-      L[l + L_SHEAR_Y] = 0;
-      L[l + L_ROTATION] = yLength > 0.00001 ? Math.atan2(ld, lb) * DEG - 90 : 0;
-      return;
-    }
-    const xAngle = Math.atan2(lc, la) * DEG;
-    const det = la * ld - lb * lc;
-    const yAngle = Math.atan2(ld, lb) * DEG;
-    L[l + (shearX ? L_SHEAR_X : L_ROTATION)] = xAngle;
-    L[l + L_SCALE_X] = sx;
-    L[l + L_SCALE_Y] = det < 0 ? -yLength : yLength;
-    const right = det < 0 ? -90 : 90;
-    let shear = yAngle - ((shearX ? 0 : xAngle) + right);
-    shear = shear > 180 ? shear - 360 : shear < -180 ? shear + 360 : shear;
-    L[l + L_SHEAR_Y] = yLength > 0.00001 ? shear : 0;
+    if (below[b] === 1 && this.inWorldMark[b] === 0) poseBone(this.model, this.world, this.locals, b, false);
   }
 
   // ---------------------------------------------------------------------------
@@ -1472,80 +1239,7 @@ export class RuntimePose {
 
   /** Every shown attachment's world vertices into `vertices` at its offset (`regionCorners`, `worldVertices`). */
   computeVertices(): void {
-    const m = this.model;
-    const W = this.world;
-    const out = this.vertices;
-    const shown = this.shown;
-    const deform = this.deformBuffer;
-    const deformed = this.deformed;
-    const deformAfterWeights = m.deformAfterWeights;
-    const attachments = m.attachments;
-    for (let s = 0; s < shown.length; s++) {
-      const index = shown[s];
-      if (index < 0) continue;
-      const at = attachments[index];
-      if (at.draw === DRAW_NONE) continue;
-      const hasDeform = deformed[index] !== 0;
-      let o = at.offset;
-      if (at.draw === DRAW_REGION || at.draw === DRAW_MESH) {
-        const b = at.bone * WORLDS;
-        const a = W[b + W_A];
-        const bb = W[b + W_B];
-        const c = W[b + W_C];
-        const d = W[b + W_D];
-        const wx = W[b + W_X];
-        const wy = W[b + W_Y];
-        const meshDeformed = hasDeform && at.draw === DRAW_MESH;
-        const local = meshDeformed ? deform : at.local;
-        const lo = meshDeformed ? at.deformOffset : 0;
-        if (at.draw === DRAW_REGION) {
-          for (let q = 0; q < 8; q += 2) {
-            const lx = local[q];
-            const ly = local[q + 1];
-            out[o++] = a * lx + bb * ly + wx;
-            out[o++] = c * lx + d * ly + wy;
-          }
-        } else {
-          for (let q = 0; q < at.count; q += 2) {
-            const x = local[lo + q];
-            const y = local[lo + q + 1];
-            out[o++] = x * a + y * bb + wx;
-            out[o++] = x * c + y * d + wy;
-          }
-        }
-        continue;
-      }
-      // Weighted: per vertex, the sum over its bindings in order.
-      const counts = at.bindingCounts;
-      const bones = at.bindingBones;
-      const xs = at.bindingX;
-      const ys = at.bindingY;
-      const weights = at.bindingWeights;
-      const deformOffset = at.deformOffset;
-      const afterWeights = hasDeform && deformAfterWeights;
-      let n = 0;
-      for (let v = 0; v < counts.length; v++) {
-        let wx = 0;
-        let wy = 0;
-        const end = n + counts[v];
-        for (; n < end; n++) {
-          const b = bones[n] * WORLDS;
-          const weight = weights[n];
-          // The pair belongs to this influence, before its transform and weight, never to the logical vertex.
-          const x = hasDeform ? xs[n] + deform[deformOffset + n * 2] : xs[n];
-          const y = hasDeform ? ys[n] + deform[deformOffset + n * 2 + 1] : ys[n];
-          if (afterWeights) {
-            wx += (xs[n] * W[b + W_A] + ys[n] * W[b + W_B] + W[b + W_X]) * weight + deform[deformOffset + n * 2];
-            wy += (xs[n] * W[b + W_C] + ys[n] * W[b + W_D] + W[b + W_Y]) * weight + deform[deformOffset + n * 2 + 1];
-            continue;
-          }
-          wx += (x * W[b + W_A] + y * W[b + W_B] + W[b + W_X]) * weight;
-          wy += (x * W[b + W_C] + y * W[b + W_D] + W[b + W_Y]) * weight;
-        }
-        out[o++] = wx;
-        out[o++] = wy;
-      }
-    }
+    computeVertices(this.model, this.world, this.vertices, this.shown, this.deformBuffer, this.deformed);
   }
 }
 

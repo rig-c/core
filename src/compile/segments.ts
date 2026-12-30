@@ -5,8 +5,7 @@ import { type RigMeshAttachment, type RigSegmentsFalloff, RIG_INFLUENCE_SHAPES }
 import {
   bindWeightedVertices,
   measureAuthoredMeshFit,
-  MeshError,
-  buildSegmentsLattice,
+  type SegmentsLattice,
   segmentShares,
   influenceShares,
   type MeshBoneRef,
@@ -158,24 +157,14 @@ interface SegmentsInput {
   ctx: Pick<AttachmentContext, 'bones' | 'anchorBone' | 'transforms' | 'exactFrames' | 'slotName'>;
   img: CompiledImage;
   plate: Plate;
+  lattice: SegmentsLattice;
   options: ReturnType<typeof segmentsOptions>;
   boneRef: (name: string) => MeshBoneRef;
 }
 
 export function segmentsGeometry(input: SegmentsInput) {
-  const { att, generator, placeholder, where, ctx, img, plate, options, boneRef } = input;
+  const { att, generator, placeholder, where, ctx, img, plate, lattice, options, boneRef } = input;
   const { influence, falloff, threshold } = options;
-  let lattice;
-  try {
-    lattice = buildSegmentsLattice({
-      mask: { width: plate.width, height: plate.height, alpha: plateAlpha(plate) },
-      threshold,
-      cell: generator.cell,
-    });
-  } catch (err) {
-    if (err instanceof MeshError) throw new CompileError(`${where}: ${err.message}`, 'CE_COMPILE_SEGMENTS_LATTICE_INVALID');
-    throw err;
-  }
   const w = img.width;
   const h = img.height;
   if (att.width !== undefined && att.width !== w) {

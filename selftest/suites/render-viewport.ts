@@ -12,6 +12,8 @@ import {
   viewportFor,
 } from '../../src/render.ts';
 import { type OutsidePlant, type OutsideReading, SIDES, type Side, outsideViewport } from '../../src/viewportpin.ts';
+import { contactSheet, type Frame, type Mesh, prerollTimes, renderFrame, viewportOfSize } from '../../src/render_shared.ts';
+import { Plate } from '../../tools/plate.ts';
 import { PASS_PROBE_DURATIONS, PASS_PROBE_SETS } from '../support/pass-probe-poses.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
@@ -156,6 +158,43 @@ function runRenderViewportSuite(): number {
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  // Exercise the library directly. CLI flag validation cannot protect these calls.
+  const refusal = (name: string, run: () => unknown, expected: string): void => {
+    let found = 'accepted';
+    try { run(); } catch (err) { found = err instanceof Error ? err.message : String(err); }
+    say(name, found === expected, found, `issue #1922: expected ${expected}`);
+  };
+  const view = viewportFor(0, 0, 1, 1, 2);
+  const frame: Frame = { index: 0, time: 0, pieces: [] };
+  const pages = new Map([['page', new Plate(1, 1)]]);
+  const mesh: Mesh = { kind: 'mesh', slot: 'ink', page: 'page', tint: [1, 1, 1, 1], world: [], uvs: [], triangles: [] };
+  const draw = (piece: Mesh): Plate => renderFrame({ ...frame, pieces: [piece] }, pages, view, [1, 2, 3, 255]);
+  refusal('VP07_POINT_HAS_NO_SCALE', () => viewportFor(2, 3, 2, 3, 8),
+    'viewport world extent is 0 by 0, expected finite non-negative spans with a positive long side');
+  refusal('VP08_INFINITE_SCALE', () => renderFrame(frame, pages, { ...view, scale: Infinity }, [0, 0, 0, 0]),
+    'viewport scale is Infinity, expected a finite positive number');
+  refusal('VP09_NAN_WIDTH', () => renderFrame(frame, pages, { ...view, width: NaN }, [0, 0, 0, 0]),
+    'viewport pixel width is NaN, expected a positive safe integer');
+  refusal('VP10_FRACTIONAL_PIXELS', () => viewportOfSize(0, 0, 1, 1, 2, 2, 1.5),
+    'viewport pixel height is 1.5, expected a positive safe integer');
+  refusal('VP11_EMPTY_SHEET', () => contactSheet([], pages, view, 2),
+    'contact sheet has 0 frames, expected at least one');
+  refusal('VP12_BACKGROUND_CHANNEL', () => renderFrame(frame, pages, view, [256, 2, 3, 255]),
+    'fill RGBA[0] is 256, expected a finite channel in 0..255');
+  refusal('VP13_ALPHA', () => draw({ ...mesh, tint: [1, 1, 1, NaN] }),
+    'slot "ink" tint[3] is NaN, expected a finite channel in 0..1');
+  refusal('VP14_WORLD', () => draw({ ...mesh, world: [0, -Infinity] }),
+    'slot "ink" world[1] is -Infinity, expected a finite coordinate');
+  refusal('VP15_PREROLL_RATE', () => prerollTimes(1, NaN, 1),
+    'preroll fps is NaN, expected a finite positive rate');
+  refusal('VP16_PREROLL_DURATION', () => prerollTimes(Infinity, 12, 1),
+    'preroll duration is Infinity, expected a finite non-negative number');
+  refusal('VP17_PREROLL_LENGTH', () => prerollTimes(2 ** 32, 1, 0),
+    'preroll walk length is 4294967297, expected at most 4294967295 points');
+  const line = viewportFor(0, 0, 0, 2, 3.5);
+  const pixel = draw(mesh).get(0, 0);
+  say('VP18_LINE_AND_EMPTY_MESH', line.width === 1 && line.height === 4 && pixel.join() === '1,2,3,255',
+    `${line.width}x${line.height}, RGBA ${pixel.join()}`, 'a line has extent and an empty mesh leaves the background untouched');
   const fps = PROTOCOL_FPS;
   const probe = passThroughFixture();
   const pre: string[] = [];

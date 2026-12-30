@@ -1,3 +1,4 @@
+import { Plate } from '../../tools/plate.ts';
 import { floorProbes } from '../support/floor-probes.ts';
 import { harnessTemp } from '../support/harness-temp.ts';
 import { buildRootIn } from '../support/omission-builds.ts';
@@ -42,8 +43,6 @@ import {
   UnframeablePoseError,
   unionBounds,
   PAD,
-  renderFrame,
-  BACKGROUND,
 } from '../../src/render.ts';
 import { type SkeletonData, MathUtils } from '@esotericsoftware/spine-core';
 import {
@@ -915,10 +914,14 @@ function runGeometryExportSuite(): number {
         const sets = posable.data.animations.map((a) => sampleAnimation(posable.data, a.name, FRAMING_FPS, { unclipped: true }));
         const box = unionBounds(sets);
         const pad = Math.max(box.maxX - box.minX, box.maxY - box.minY) * PAD;
-        const old = viewportFor(box.minX - pad, box.minY - pad, box.maxX + pad, box.maxY + pad, 256);
-        const frame = sampleAnimation(posable.data, 'slide', PROTOCOL_FPS)[0];
+        // Reproduce the pre-#997 arithmetic here. Both viewportFor and
+        // renderFrame now refuse this input before a PNG can be written.
+        const w = box.maxX + pad - (box.minX - pad);
+        const h = box.maxY + pad - (box.minY - pad);
+        const scale = 256 / Math.max(w, h);
+        const old = { scale, width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
         const planted = join(work, 'gy17-planted.png');
-        renderFrame(frame, posable.pages, old, BACKGROUND).writePng(planted);
+        new Plate(old.width, old.height).writePng(planted);
         const header = readPngHeader(planted);
         const size = header.info === null ? `unreadable: ${header.problem}` : `${header.info.width}x${header.info.height}`;
         // The probe every control above leans on: a frame has a size of at least one pixel each way.

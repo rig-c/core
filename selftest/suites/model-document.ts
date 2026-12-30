@@ -47,7 +47,7 @@ import {
 } from '../../tools/emit_hashes.ts';
 import { f32 as entryF32 } from '../../src/core/entry.ts';
 import { CoreInputError, readModel } from '../../src/core/index.ts';
-import { trackedIn } from '../support/tracked-paths.ts';
+import { trackedFiles, trackedIn } from '../support/tracked-paths.ts';
 import { coreRefusal, gateTextsOf, modelDocumentRefusal } from '../support/model-probes.ts';
 import { ROOT } from '../support/root.ts';
 
@@ -94,7 +94,7 @@ function spineNamesIn(text: string, names: readonly string[]): string[] {
 
 /** How many times `code` (comments blanked) calls `fn`. */
 function callsIn(text: string, fn: string): number {
-  return (codeOnly(text).match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length;
+  return (codeOnly(text).match(new RegExp(`\\b${fn}\\s*\\(`, 'g')) ?? []).length;
 }
 
 /** The body of `emitSkeleton` in `src/emit_spine.ts`, from its signature to the closing brace at column 0. */
@@ -108,13 +108,19 @@ function emitSkeletonBody(text: string): string {
 /** The section emitters `emitSkeleton` calls, each exactly once, and the two passes it runs once. */
 const EMIT_SKELETON_CALLS = ['emitBones', 'emitSlots', 'emitSkins', 'emitEvents', 'emitAnimations', 'emitConstraints', 'withoutParserDefaults', 'inEditorKeyOrder'] as const;
 
-/** `compile.ts`'s #379 problems: a Spine type named, or the emitter's entry called other than once. */
-function compileSpineShapeProblems(compileText: string, names: readonly string[]): string[] {
+const COMPILE_ENTRY = 'src/compile.ts';
+
+/** Only the entry assembles a skeleton. No compiler module may name its shapes. */
+function compileSpineShapeProblems(sources: ReadonlyMap<string, string>, names: readonly string[]): string[] {
   const problems: string[] = [];
-  const named = spineNamesIn(compileText, names);
-  if (named.length > 0) problems.push(`src/compile.ts names ${named.join(', ')}; the allowed set is empty`);
-  const entry = callsIn(compileText, 'emitSkeleton');
-  if (entry !== 1) problems.push(`src/compile.ts calls emitSkeleton ${entry} time(s); the assembly is one call`);
+  if (!sources.has(COMPILE_ENTRY)) problems.push(`${COMPILE_ENTRY} is missing from the compiler`);
+  for (const [path, text] of sources) {
+    const named = spineNamesIn(text, names);
+    if (named.length > 0) problems.push(`${path} names ${named.join(', ')}; the allowed set is empty`);
+    const calls = callsIn(text, 'emitSkeleton');
+    const expected = path === COMPILE_ENTRY ? 1 : 0;
+    if (calls !== expected) problems.push(`${path} calls emitSkeleton ${calls} time(s); expected ${expected}`);
+  }
   return problems;
 }
 
@@ -262,16 +268,22 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     );
   }
 
-  // --- MD02: compile.ts names no Spine shape and makes one emitter call (#379) --
+  // --- MD02: the compiler names no Spine shape and makes one emitter call (#379) --
   {
     const probes: string[] = [];
     const root = ROOT;
     const typesText = readFileSync(join(root, 'src', 'types.ts'), 'utf8');
-    const compileText = readFileSync(join(root, 'src', 'compile.ts'), 'utf8');
+    const sources = new Map<string, string>();
+    for (const path of trackedFiles(root)) {
+      if (path === COMPILE_ENTRY || (path.startsWith('src/compile/') && path.endsWith('.ts'))) {
+        sources.set(path, readFileSync(join(root, path), 'utf8'));
+      }
+    }
+    const compileText = sources.get(COMPILE_ENTRY) ?? '';
     const emitText = readFileSync(join(root, 'src', 'emit_spine.ts'), 'utf8');
     const names = spineTypeNames(typesText);
     if (!names.includes('SpineBone') || !names.includes('SpineSkeletonJson')) probes.push(`the exported Spine names read are [${names.join(', ')}], without SpineBone or SpineSkeletonJson`);
-    probes.push(...compileSpineShapeProblems(compileText, names), ...emitSkeletonBodyProblems(emitText));
+    probes.push(...compileSpineShapeProblems(sources, names), ...emitSkeletonBodyProblems(emitText));
     // The live file does carry the word, in coordinate helpers: a scan by bare prefix would be red on it.
     const bare = (codeOnly(compileText).match(/Spine[A-Z]\w*/g) ?? []).length;
     if (bare === 0) probes.push('compile.ts carries no `Spine[A-Z]` run at all, so the whole-identifier half of this scan is untested');
@@ -282,15 +294,28 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
       ['a section emitted twice by emitSkeleton', emitText.replace('bones: emitBones(model.bones),', 'bones: emitBones(model.bones), extra: emitBones(model.bones),'), 'emit'],
     ];
     for (const [label, text, which] of plants) {
-      const raised = which === 'compile' ? compileSpineShapeProblems(text, names) : emitSkeletonBodyProblems(text);
+      const raised = which === 'compile' ? compileSpineShapeProblems(new Map(sources).set(COMPILE_ENTRY, text), names) : emitSkeletonBodyProblems(text);
       if (text === (which === 'compile' ? compileText : emitText)) probes.push(`the plant "${label}" did not apply`);
       else if (raised.length !== 1) probes.push(`the plant "${label}" raised ${raised.length} problem(s), not one`);
+    }
+    const submodule = [...sources.keys()].find((path) => path !== COMPILE_ENTRY);
+    const modulePlants = [
+      ['type Back = SpineBone;', 'names SpineBone'],
+      ['emitSkeleton /* extra */ (model, header, order);', 'calls emitSkeleton 1 time(s)'],
+    ] as const;
+    if (submodule === undefined) probes.push('no tracked compiler submodule to plant in');
+    else for (const [plant, expected] of modulePlants) {
+      const planted = new Map(sources).set(submodule, `${sources.get(submodule)}\n${plant}\n`);
+      const raised = compileSpineShapeProblems(planted, names);
+      if (raised.length !== 1 || !raised[0].startsWith(`${submodule} ${expected}`)) {
+        probes.push(`plant "${plant}" in ${submodule} raised [${raised.join('; ')}], expected ${expected}`);
+      }
     }
     const ok = probes.length === 0;
     say(
       'MD02_COMPILE_NAMES_NO_SPINE_SHAPE_AND_ASSEMBLES_WITH_ONE_EMITTER_CALL',
       ok,
-      probeDetail(ok, probes, `\`src/compile.ts\`, comments aside, names none of the ${names.length} \`Spine*\` types \`src/types.ts\` exports (the allowed set is empty — the entry it imports, \`emitSkeleton\`, is not one of them) and calls \`emitSkeleton\` once; its ${bare} bare \`Spine[A-Z]\` run(s) are coordinate helpers, not types; \`emitSkeleton\` calls ${EMIT_SKELETON_CALLS.join(', ')} once each; each of ${plants.length} plants raises exactly its own problem`),
+      probeDetail(ok, probes, `\`src/compile.ts\` and its ${sources.size - 1} tracked submodule(s), comments aside, name none of the ${names.length} \`Spine*\` types \`src/types.ts\` exports (the allowed set is empty — the entry it imports, \`emitSkeleton\`, is not one of them) and only the entry calls \`emitSkeleton\`, once; its ${bare} bare \`Spine[A-Z]\` run(s) are coordinate helpers, not types; \`emitSkeleton\` calls ${EMIT_SKELETON_CALLS.join(', ')} once each; each of ${plants.length + modulePlants.length} plants raises exactly its own problem`),
       'issue #379, made a control by #922: CLAUDE.md requires `compile.ts` to stay independent of the runtime so the compiler and the gate do not check each other\'s assumptions, and step 1 of #380 makes the stronger half checkable — the compiler builds the model and names no Spine shape; one call hands it to the emitter',
     );
   }

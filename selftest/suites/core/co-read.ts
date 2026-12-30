@@ -82,13 +82,14 @@ export function rowFormingCalls(population: ReadonlyMap<string, string>): { faul
   const { ROW_FORMING, WALK_MODULES, BONE_POSER_MODULE } = dependencies;
   const faults: string[] = [];
   const formed: string[] = [];
-  const poser = bareCallsIn(BONE_POSER_MODULE, population.get(BONE_POSER_MODULE) ?? '');
-  const callees = new Map<string, Array<{ callee: string; line: number }>>();
-  for (const c of poser) callees.set(c.caller, [...(callees.get(c.caller) ?? []), { callee: c.callee, line: c.line }]);
+  const poser = [...population].filter(([path]) => path === BONE_POSER_MODULE || path.startsWith('src/core/animation/'))
+    .flatMap(([path, text]) => bareCallsIn(path, text).map((call) => ({ ...call, path })));
+  const callees = new Map<string, Array<{ callee: string; line: number; path: string }>>();
+  for (const c of poser) callees.set(c.caller, [...(callees.get(c.caller) ?? []), c]);
   const defined = new Set(callees.keys());
   const entries = new Set<string>();
   const walks = new Set(WALK_MODULES);
-  for (const path of population.keys()) if (path.startsWith('src/core/tracks/')) walks.add(path);
+  for (const path of population.keys()) if (path.startsWith('src/core/tracks/') || path.startsWith('src/core/raw/')) walks.add(path);
   for (const path of walks) {
     for (const c of bareCallsIn(path, population.get(path) ?? '')) {
       if (ROW_FORMING.has(c.callee)) faults.push(`${path}:${c.line}: ${c.caller} calls ${c.callee}`);
@@ -101,8 +102,8 @@ export function rowFormingCalls(population: ReadonlyMap<string, string>): { faul
   while (queue.length > 0) {
     const fn = queue.shift() as string;
     const chain = reached.get(fn) as string[];
-    for (const { callee, line } of callees.get(fn) ?? []) {
-      if (ROW_FORMING.has(callee)) faults.push(`${BONE_POSER_MODULE}:${line}: a walk reaches ${callee} through ${[...chain, callee].join(' → ')}`);
+    for (const { callee, line, path } of callees.get(fn) ?? []) {
+      if (ROW_FORMING.has(callee)) faults.push(`${path}:${line}: a walk reaches ${callee} through ${[...chain, callee].join(' → ')}`);
       else if (defined.has(callee) && !reached.has(callee)) {
         reached.set(callee, [...chain, callee]);
         queue.push(callee);
@@ -111,7 +112,7 @@ export function rowFormingCalls(population: ReadonlyMap<string, string>): { faul
   }
   for (const [path, text] of population) {
     if (!path.startsWith('src/core/') || walks.has(path)) continue;
-    for (const c of bareCallsIn(path, text)) if (ROW_FORMING.has(c.callee) && !(path === BONE_POSER_MODULE && reached.has(c.caller))) formed.push(`${path}:${c.line}: ${c.caller} calls ${c.callee}`);
+    for (const c of bareCallsIn(path, text)) if (ROW_FORMING.has(c.callee) && !((path === BONE_POSER_MODULE || path.startsWith('src/core/animation/')) && reached.has(c.caller))) formed.push(`${path}:${c.line}: ${c.caller} calls ${c.callee}`);
   }
   return { faults, formed, entries: [...entries].sort() };
 }

@@ -1122,13 +1122,13 @@ export function runCoSetup(
       ],
       [
         'the live track\'s step on the row-forming variant',
-        'src/core/raw.ts:',
-        swap('src/core/raw.ts', 'world: (sliders) => posedBoneWorldAlone(doc, anim.timelines, t, raw, anim.constraints, sliders, { ctx, before, adjustment }),', 'world: (sliders) => posedBoneWorld(doc, anim.timelines, t, raw, anim.constraints, sliders, { ctx, before, adjustment }).world,'),
+        'src/core/raw/walk.ts:',
+        swap('src/core/raw/walk.ts', 'world: (sliders) => posedBoneWorldAlone(doc, anim.timelines, t, raw, anim.constraints, sliders, { ctx, before, adjustment }),', 'world: (sliders) => posedBoneWorld(doc, anim.timelines, t, raw, anim.constraints, sliders, { ctx, before, adjustment }).world,'),
       ],
       [
         'the live tracks\' entry rounding the rows it does not hand out',
-        'src/core/animation.ts:',
-        swap('src/core/animation.ts', '  return steppedLocals(doc, bones, plant, () => constraintRecords(doc), [], 0, sliders, step).world;', '  const posed = steppedLocals(doc, bones, plant, () => constraintRecords(doc), [], 0, sliders, step);\n  stepRows(posed);\n  return posed.world;'),
+        'src/core/animation/world.ts:',
+        swap('src/core/animation/world.ts', '  return steppedLocals(doc, bones, plant, () => constraintRecords(doc), [], 0, sliders, step).world;', '  const posed = steppedLocals(doc, bones, plant, () => constraintRecords(doc), [], 0, sliders, step);\n  stepRows(posed);\n  return posed.world;'),
       ],
     ];
     const read: string[] = [];
@@ -1141,13 +1141,13 @@ export function runCoSetup(
       if (raised.length === 0) probes.push(`the plant "${label}" was not caught`);
       else read.push(`${label}: ${raised[0]}`);
     }
-    const sampled = live.formed.filter((f) => f.startsWith('src/core/animation.ts:') && f.endsWith('posedBoneWorld calls stepRows')).length;
+    const sampled = live.formed.filter((f) => f.startsWith('src/core/animation/world.ts:') && f.endsWith('posedBoneWorld calls stepRows')).length;
     probes.push(...floorProbes([[sampled, 1, `${sampled} site(s) where the sample's body rounds the rows`], [live.entries.length, 1, `${live.entries.length} function(s) of ${BONE_POSER_MODULE} a walk calls`], [read.length, plants.length, `${read.length} of ${plants.length} plant(s) read red`]], 'so the reader was not seen to find a row it must find'));
     const ok = probes.length === 0;
     say(
       'CO62_NO_WALK_FORMS_THE_ORACLES_BONE_ROWS_AND_THE_LIVE_STEP_BACK_ON_THE_ROW_FORMING_VARIANT_IS_READ_RED',
       ok,
-      probeDetail(ok, probes, `${[...population.keys()].filter((p) => p.startsWith('src/core/')).length} module(s) under src/core/ read: no call forms the rows in [${[...WALK_MODULES, 'src/core/tracks/**'].join(', ')}], nor in any function of ${BONE_POSER_MODULE} reached from the ${live.entries.length} they call [${live.entries.join(', ')}]; the rows are formed at ${live.formed.length} site(s) where they are the reason [${formed}]; planted, each read red at its own site — ${read.join('; ')}`),
+      probeDetail(ok, probes, `${[...population.keys()].filter((p) => p.startsWith('src/core/')).length} module(s) under src/core/ read: no call forms the rows in [${[...WALK_MODULES, 'src/core/tracks/**', 'src/core/raw/**'].join(', ')}], nor in any function of ${BONE_POSER_MODULE} reached from the ${live.entries.length} they call [${live.entries.join(', ')}]; the rows are formed at ${live.formed.length} site(s) where they are the reason [${formed}]; planted, each read red at its own site — ${read.join('; ')}`),
       'the live step formed the oracle\'s bone rows on every pose and discarded them; no walk pose carries a row and their rounding refuses nothing, so a walk poses the world alone, and only a reading of the tree can show a row formed for nothing, because it moves no number',
     );
   }

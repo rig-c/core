@@ -182,7 +182,7 @@ export function runCa(
       bones_: { b: { translate: [{ time: 0, x: 1, y: 2, curve: [0.1, 1, 0.2, 3, 0.1, 2, 0.2, 4] }, { time: 1, x: 3, y: 4 }], inherit: [{ time: 0.5, inherit: 'noScale' }] } },
       slotKeys: { s: { rgba: [{ time: 0, color: 'ff000080' }, { time: 1, color: '00ff00ff' }] }, d: { rgb2: [{ time: 0, light: 'ff0000', dark: '00ff00' }] } },
     });
-    type Doc = { animations: Array<{ bones: Array<{ name: string; timelines: Array<{ name: string; keys: Array<Record<string, unknown>> }> }>; slots: Array<{ name: string; timelines: Array<{ name: string; keys: Array<Record<string, unknown>> }> }>; events: unknown[] }>; slots: Array<Record<string, unknown>> };
+    type Doc = { animations: Array<{ duration: number; bones: Array<{ name: string; timelines: Array<{ name: string; keys: Array<Record<string, unknown>> }> }>; slots: Array<{ name: string; timelines: Array<{ name: string; keys: Array<Record<string, unknown>> }> }>; events: unknown[] }>; slots: Array<Record<string, unknown>> };
     const plant = (edit: (d: Doc) => void): string => {
       const copy = JSON.parse(base.model) as Doc;
       edit(copy);
@@ -190,6 +190,7 @@ export function runCa(
     };
     const tr = (d: Doc): Array<Record<string, unknown>> => d.animations[0].bones[0].timelines[0].keys;
     const plants: Array<[string, string, string[]]> = [
+      ['negative declared duration', plant((d) => (d.animations[0].duration = -1)), ['duration is -1, not a time at or above 0']],
       ['a bone timeline no construct reads', plant((d) => (d.animations[0].bones[0].timelines[0].name = 'rotation')), ['"rotation" is not a bone timeline this core reads']],
       ['a key missing a channel', plant((d) => delete tr(d)[1].y), ['y is undefined, not a finite number']],
       ['a curve of the wrong length', plant((d) => (tr(d)[0].curve = [0.1, 1, 0.2, 3])), ['not "stepped" nor 8 finite numbers']],
@@ -213,7 +214,7 @@ export function runCa(
     say(
       'CA01_READ_MODEL_READS_THE_TIMELINES_AND_REFUSES_EACH_PLANT_BY_NAME',
       ok,
-      probeDetail(ok, probes, `a document keying translate with a Bézier, inherit, rgba and rgb2 read; ${plants.length} plants — a kind no construct reads, a key missing a channel, a curve of the wrong length and one on the last key, times that do not increase, an rgba colour of six digits, a two-colour timeline on a slot with no dark colour, a target that is no bone, an inherit key naming no mode, one kind keyed twice, a field the writer does not write, a later group's key with no time — each refused naming its path; ${free?.name ?? 'the free build'}'s timelines read`),
+      probeDetail(ok, probes, `a document keying translate with a Bézier, inherit, rgba and rgb2 read; ${plants.length} plants — ${plants.map(([label]) => label).join(', ')} — each refused naming its path; ${free?.name ?? 'the free build'}'s timelines read`),
       'issue #936: the reader mirrors the writer — every key states every channel in the one spelling `compile` writes, and a curve is four numbers per channel or `stepped` — so a key the core would have to guess at is refused rather than posed; a two-colour timeline on a slot with no dark colour is refused because the runtime throws on it (CA05)',
     );
   }

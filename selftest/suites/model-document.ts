@@ -47,7 +47,7 @@ import {
 } from '../../tools/emit_hashes.ts';
 import { f32 as entryF32 } from '../../src/core/entry.ts';
 import { CoreInputError, readModel } from '../../src/core/index.ts';
-import { trackedFiles, trackedIn } from '../support/tracked-paths.ts';
+import { trackedFiles } from '../support/tracked-paths.ts';
 import { coreRefusal, gateTextsOf, modelDocumentRefusal } from '../support/model-probes.ts';
 import { ROOT } from '../support/root.ts';
 
@@ -328,7 +328,10 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     // Measured on the tree #922 landed on, and held: the emitter writes Spine data, and chainfit reads a
     // skeleton file as Spine data. `src/types.ts` declares them and is not an importer.
     const EXPECTED = ['src/chainfit.ts', 'src/emit_spine.ts'];
-    const modules = trackedIn(root, 'src', (f) => f.endsWith('.ts')).filter((rel) => rel !== 'src/types.ts');
+    // Keep the original top-level population and follow the three facades into their implementations.
+    const implementations = ['src/model/', 'src/core/animation/', 'src/core/raw/'];
+    const modules = trackedFiles(root).filter((rel) => rel.endsWith('.ts') && rel !== 'src/types.ts' &&
+      (/^src\/[^/]+$/.test(rel) || implementations.some((prefix) => rel.startsWith(prefix))));
     const texts = new Map(modules.map((rel) => [rel, readFileSync(join(root, rel), 'utf8')] as const));
     const importers = (population: ReadonlyMap<string, string>): string[] => [...population].filter(([, text]) => spineNamesIn(text, names).length > 0).map(([rel]) => rel).sort();
     const found = importers(texts);
@@ -337,6 +340,14 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     const planted = new Map(texts);
     planted.set('src/model.ts', `${texts.get('src/model.ts') ?? ''}\nexport type Back = SpineSequence;\n`);
     if (JSON.stringify(importers(planted)) === JSON.stringify(found)) probes.push('a model.ts naming SpineSequence did not join the set');
+    for (const prefix of implementations) {
+      const member = modules.find((rel) => rel.startsWith(prefix));
+      if (member === undefined) probes.push(`no tracked implementation under ${prefix}`);
+      else {
+        const changed = new Map(texts).set(member, `${texts.get(member)}\nexport type Back = SpineSequence;\n`);
+        if (!importers(changed).includes(member)) probes.push(`a SpineSequence in ${member} was missed`);
+      }
+    }
     const commented = new Map(texts);
     commented.set('src/model.ts', `${texts.get('src/model.ts') ?? ''}\n// SpineSequence, in a comment\n`);
     if (JSON.stringify(importers(commented)) !== JSON.stringify(found)) probes.push('a comment naming SpineSequence joined the set');
@@ -344,7 +355,7 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     say(
       'MD03_THE_MODULES_NAMING_A_SPINE_TYPE_ARE_THE_EMITTER_AND_THE_ONE_READER_MEASURED',
       ok,
-      probeDetail(ok, probes, `${modules.length} tracked module(s) under src/ besides types.ts; the ones naming any of ${names.length} Spine types are [${found.join(', ')}] — emit_spine.ts writes Spine data, chainfit.ts reads a skeleton file as it; a model.ts naming one joins the set, a comment naming one does not`),
+      probeDetail(ok, probes, `${modules.length} tracked top-level and extracted module(s) besides types.ts; the ones naming any of ${names.length} Spine types are [${found.join(', ')}] — emit_spine.ts writes Spine data, chainfit.ts reads a skeleton file as it; model.ts and a member of each extracted directory naming one join the set, a comment naming one does not`),
       'issue #922\'s second half: the model is to be read by a core that is not Spine\'s, so which modules speak Spine is a set to hold rather than a sentence — measured, it is not the six the brief listed; validate, render, deformmeasure, ingest and diff read Spine data through spine-core or as plain JSON and name none of these types',
     );
   }
@@ -495,12 +506,14 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
   // --- MD06: a value JSON cannot carry, or a field it has no place for, is refused by its path --
   {
     const probes: string[] = [];
-    let count = 0;
+    const labels: string[] = [];
     if (model === null) probes.push(`the probe did not compile: ${probe.refusal}`);
     else {
       if (modelDocumentRefusal(model) !== '') probes.push(`the live model is refused: ${modelDocumentRefusal(model)}`);
       const bone0 = model.bones[0];
       const plants: Array<[string, CompiledModel, string]> = [
+        ['a sparse report', { ...model, absentParts: Array(1) }, 'cannot carry undefined at absentParts[0]'],
+        ['an infinite reference scale', { ...model, referenceScale: Infinity }, 'cannot carry Infinity at referenceScale'],
         ['a bone field the document does not list', { ...model, bones: [{ ...bone0, drawOrder: 1 } as ModelBone, ...model.bones.slice(1)] }, 'no place for field "drawOrder" of bones[0]'],
         ['a -0', { ...model, bones: [{ ...bone0, x: -0 }, ...model.bones.slice(1)] }, 'cannot carry -0 at bones[0].x'],
         ['a NaN in a constraint', { ...model, constraints: [{ ...model.constraints[0], mix: Number.NaN }, ...model.constraints.slice(1)] }, 'cannot carry NaN at constraints[0].mix'],
@@ -508,7 +521,7 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
         ['a model field the document has no place for', { ...model, poses: [] } as CompiledModel, 'no place for the model\'s field "poses"'],
       ];
       for (const [label, planted, expected] of plants) {
-        count += 1;
+        labels.push(label);
         const refusal = modelDocumentRefusal(planted);
         if (!refusal.includes(expected)) probes.push(`${label}: ${refusal === '' ? 'written' : `refused as "${refusal}"`}, not naming "${expected}"`);
       }
@@ -517,7 +530,7 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     say(
       'MD06_A_VALUE_JSON_CANNOT_CARRY_OR_A_FIELD_WITH_NO_PLACE_IS_REFUSED_BY_ITS_PATH',
       ok,
-      probeDetail(ok, probes, `the probe's model is written; ${count} plants — an unlisted bone field, a -0, a NaN, a Set, an unlisted model field — are each refused naming the path`),
+      probeDetail(ok, probes, `the probe's model is written; ${labels.length} plants — ${labels.join(', ')} — are each refused naming the path`),
       'issue #922: JSON writes -0 as 0, NaN as null and a Set as {}, and a field the writer does not list would vanish — each is the document stating a value the model does not hold, which is the silence this tool exists to name. Measured over the nineteen recipes: the one -0 the model holds is `setupWorld`\'s `b` (157 of 2,492 entries, 18 of 19 rigs), which is why that derived field is left out rather than rounded',
     );
   }

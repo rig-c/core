@@ -1,7 +1,7 @@
 import { CompileError } from '../errors.ts';
 import { type MotionSpec, type MotionValueTrack } from '../types.ts';
-import { type ModelKey } from '../model.ts';
-import { keyTime, COLOUR_KEYS, colourKey, slotTrackShape, easingCurve } from './keys-colour.ts';
+import { type ModelKey, type SkinTable } from '../model.ts';
+import { keyTime, COLOUR_KEYS, colourKey, type slotTrackShape, easingCurve } from './keys-colour.ts';
 import { rawCurve } from './motion-tracks.ts';
 
 /**
@@ -9,9 +9,8 @@ import { rawCurve } from './motion-tracks.ts';
  *
  * An attachment timeline names a slot and a placeholder and no skin — the skin
  * is the consumer's, applied at run time — so the names a key may draw from are
- * every emitted skin's placeholders for that slot, `default` included. Built in
- * `compileInto` off `skinTables`, under the `-- 5. animations` banner; see the
- * comment there for why it is the emitted tables rather than the spec that decides.
+ * every emitted skin's placeholders for that slot, `default` included. Built by
+ * `indexSlotAttachments` from the emitted tables.
  */
 export interface SlotAttachmentIndex {
   /** slot -> every placeholder any emitted skin fills it with. */
@@ -20,19 +19,51 @@ export interface SlotAttachmentIndex {
   searched: string[];
 }
 
+export function indexSlotAttachments(skinTables: ReadonlyMap<string, SkinTable>): SlotAttachmentIndex {
+  // 🔑 What an attachment key is allowed to name, per slot: the UNION of every
+  // emitted skin's placeholders for it. An attachment timeline is not keyed on a
+  // skin — the format gives it a slot and a name, and `Skeleton.getAttachment`
+  // resolves that name through the skin the skeleton is WEARING and then through
+  // `defaultSkin` (spine-core 4.3.13 `Skeleton.js:335-346`). So the set a key can
+  // legally draw from is every skin's, and which of them is showing is the
+  // consumer's to decide by dressing the skeleton.
+  //
+  // ⚠️ A name some skins hold and others do not is therefore ACCEPTED, and that
+  // is the format's own semantics rather than a gap in the check: under a skin
+  // that lacks it the slot shows nothing, which is the same thing a `null` key
+  // says and a thing a rig may well mean.
+  //
+  // Derived from `skinTables` rather than re-read off the rig spec, because what
+  // a key can resolve to at runtime is what was EMITTED — a manifest state whose
+  // art was dropped is in the spec and in no skin, and a key naming it has to
+  // stay refused (issue #695).
+  const attachmentsBySlot = new Map<string, Set<string>>();
+  for (const table of skinTables.values()) {
+    for (const [slotName, perSlot] of Object.entries(table)) {
+      let known = attachmentsBySlot.get(slotName);
+      if (!known) attachmentsBySlot.set(slotName, (known = new Set<string>()));
+      for (const placeholder of Object.keys(perSlot)) known.add(placeholder);
+    }
+  }
+  // `default` first, then the rig's own order — `skinTables`' insertion order,
+  // which is the order the tables were made in. It is what
+  // the refusal below reports as the skins it looked in, so it is read from the
+  // map rather than restated.
+  return { bySlot: attachmentsBySlot, searched: [...skinTables.keys()] };
+}
+
 export function compileSlotTrack(
   slotKeyTime: (where: string, track: MotionValueTrack, i: number, shift: number, duration: number, out: ModelKey[]) => number,
   track: MotionValueTrack,
   motion: MotionSpec,
-  animName: string,
+  where: string,
+  shape: ReturnType<typeof slotTrackShape>,
   duration: number,
   target: string,
   shift: number,
   attachments: SlotAttachmentIndex,
   darkSlots: ReadonlySet<string>,
 ): ModelKey[] {
-  const where = `animation "${animName}" slot "${target}" ${track.property}`;
-  const shape = slotTrackShape(track.property, animName, target);
   // 🚨 Raised here, with the target and before the keys, for the same reason as
   // the refusal above: the fault is in the pairing of timeline and slot, not in
   // any key. A two-colour timeline poses `SlotPose.darkColor`, and the runtime

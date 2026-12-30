@@ -19,7 +19,7 @@
  */
 import { dirname, join, resolve } from 'node:path';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { DepthError, checkTone, checkZScale, type DepthTone } from './depth.ts';
+import { DEPTH_TONE_IDENTITY, DepthError, checkTone, checkZScale, type DepthTone } from './depth.ts';
 import { CompileError, NotImplementedError } from './errors.ts';
 import { f32 } from './core/float32.ts';
 import { parseJsonWithPosition } from './json-position.ts';
@@ -40,6 +40,7 @@ import {
   type CompileResult,
   type DroppedState,
   type FaceManifest,
+  type MotionSpec,
   type MotionDeformTrack,
   type MotionIkTrack,
   type MotionSequenceTrack,
@@ -53,6 +54,7 @@ import {
   deformSliderCombinationProblem,
   parseRigSpec,
   RIG_SKIN_CONSTRAINT_KEYS,
+  type RigDepthMap,
   type RigAttachment,
   type RigBoundingBoxAttachment,
   type RigClippingAttachment,
@@ -70,7 +72,6 @@ import {
   ringControlAngles,
   type MeshBoneRef,
 } from './mesh.ts';
-
 import { float32Step, SLOT_COLOR_CHANNELS } from './timelines.ts';
 import { type DeformSoftMask } from './deformgen.ts';
 import {
@@ -115,6 +116,7 @@ import {
   headerBoxNumber,
   keyTime,
   checkKeyTime,
+  slotTrackShape,
   rgbaHex,
   CHANNEL_WORDS,
   BONE_TRACKS,
@@ -148,7 +150,6 @@ import { checkMotionGroups, resolveTargets, resolveMemberTrack } from './compile
 import { authoredHullAndEdges, measureAuthoredFit, drawingOvershoot, generatedHullAndEdges } from './compile/mesh-geometry.ts';
 import { buildRigPath } from './compile/path-attachment.ts';
 import { constraintBuilders, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
-
 import {
   compileConstraintTrack,
   compileDeformTrack,
@@ -157,12 +158,11 @@ import {
   compileSequenceTrack,
   compileValueTrack,
 } from './compile/motion-tracks.ts';
-
 import { gatherImages } from './compile/image-inventory.ts';
 import { buildRigInfo } from './compile/rig-info.ts';
-import { sampleMeshDepth, sheetGridOf } from './compile/mesh-sheets.ts';
+import { sampleDepthSheet, sheetGridOf, type DepthInputs } from './compile/mesh-sheets.ts';
 import { buildContourAttachment, buildGridAttachment, buildSegmentsAttachment } from './compile/plate-meshes.ts';
-import { compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
+import { indexSlotAttachments, compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
 
 export { pathChain, pathCurveLengths } from './compile/vertex-attachments.ts';
 export { sequenceFrameRegion } from './compile/texture-attachments.ts';
@@ -915,7 +915,18 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
   const {
     images, atlasIn, atlasText, partDirs, parts, absentParts, meshBudget,
     slotAttachments, rigAttachmentNames, skinNames, skinParts,
-  } = gatherImages(rig, manifest, manifestDir, imagesDir, outDir, opts, droppedStates);
+  } = gatherImages(rig, manifest, manifestDir, imagesDir, outDir, opts, droppedStates, (part) => {
+    const spec = part.mesh!;
+    if (!part.polygon?.length) {
+      throw new CompileError(`slot "${part.slot}" declares a ring mesh but has no polygon to use as its rim`, 'CE_COMPILE_RING_POLYGON_MISSING');
+    }
+    if (spec.hull !== 'polygon') {
+      throw new CompileError(`slot "${part.slot}": mesh.hull must be "polygon", got ${JSON.stringify(spec.hull)}`, 'CE_COMPILE_RING_HULL_INVALID');
+    }
+    if (!spec.center || spec.inner === undefined) {
+      throw new CompileError(`slot "${part.slot}": a ring mesh needs mesh.center and mesh.inner`, 'CE_COMPILE_RING_PARAMETERS_MISSING');
+    }
+  });
 
   // -- 3. bones --------------------------------------------------------------
   //
@@ -1438,37 +1449,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
   if (combinationProblem !== undefined) throw new CompileError(`${rigPath}: ${combinationProblem}`, 'CE_RIG_DEFORM_SLIDER_COMBINATIONS');
 
   // -- 5. animations ---------------------------------------------------------
-  //
-  // 🔑 What an attachment key is allowed to name, per slot: the UNION of every
-  // emitted skin's placeholders for it. An attachment timeline is not keyed on a
-  // skin — the format gives it a slot and a name, and `Skeleton.getAttachment`
-  // resolves that name through the skin the skeleton is WEARING and then through
-  // `defaultSkin` (spine-core 4.3.13 `Skeleton.js:335-346`). So the set a key can
-  // legally draw from is every skin's, and which of them is showing is the
-  // consumer's to decide by dressing the skeleton.
-  //
-  // ⚠️ A name some skins hold and others do not is therefore ACCEPTED, and that
-  // is the format's own semantics rather than a gap in the check: under a skin
-  // that lacks it the slot shows nothing, which is the same thing a `null` key
-  // says and a thing a rig may well mean.
-  //
-  // Derived from `skinTables` rather than re-read off the rig spec, because what
-  // a key can resolve to at runtime is what was EMITTED — a manifest state whose
-  // art was dropped is in the spec and in no skin, and a key naming it has to
-  // stay refused (issue #695).
-  const attachmentsBySlot = new Map<string, Set<string>>();
-  for (const table of skinTables.values()) {
-    for (const [slotName, perSlot] of Object.entries(table)) {
-      let known = attachmentsBySlot.get(slotName);
-      if (!known) attachmentsBySlot.set(slotName, (known = new Set<string>()));
-      for (const placeholder of Object.keys(perSlot)) known.add(placeholder);
-    }
-  }
-  // `default` first, then the rig's own order — `skinTables`' insertion order,
-  // which is the order the tables were made in (`:1990` and `:1994`). It is what
-  // the refusal below reports as the skins it looked in, so it is read from the
-  // map rather than restated.
-  const attachmentIndex: SlotAttachmentIndex = { bySlot: attachmentsBySlot, searched: [...skinTables.keys()] };
+  const attachmentIndex = indexSlotAttachments(skinTables);
   // The model's animations, in the motion spec's order; `emitAnimations` keys
   // them in the editor's at assembly.
   const animations = new Map<string, CompiledAnimation>();
@@ -1633,7 +1614,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
                 )
               : isBoneTrack
                 ? compileValueTrack(refuseKeyOrder, resolved, motion, animName, anim.duration, target, shift, BONE_TRACKS, 'bone')
-                : compileSlotTrack(slotKeyTime, resolved, motion, animName, anim.duration, target, shift, attachmentIndex, darkSlots);
+                : compileTrack(resolved, motion, animName, anim.duration, target, shift, attachmentIndex, darkSlots);
           for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
           // The every-global physics timeline under its own target, `*`
           // (`everyGlobal`); the empty name is the Spine emitter's spelling.
@@ -2404,10 +2385,10 @@ function buildRigMesh(
       points.push([(world[v] - anchor.worldX + img.width / 2) / toArt,
         (img.height / 2 - (world[v + 1] - anchor.worldY)) / toArt]);
     }
-    depth = sampleMeshDepth(checkDepth, att.depth, 'authored', points, att.triangles,
+    depth = sampleMeshDepth(att.depth, where, 'authored', points, att.triangles,
       (px, py) => [anchor.worldX + px * toArt - img.width / 2, anchor.worldY + img.height / 2 - py * toArt],
       img.pageGrid === undefined ? plateAlpha(plate) : { unlocated: img.pageGrid.said },
-      sheetGridOf(img, plate), where, ctx,
+      sheetGridOf(img, plate), ctx,
       Array.from({ length: world.length / 2 }, (_, v) => [world[2 * v], world[2 * v + 1]]));
     geometry.depth = depth.z;
     ctx.depths.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, { z: depth.z, geometry });
@@ -2535,20 +2516,35 @@ function buildGeneratedMesh(
   return out;
 }
 
-function checkDepth(tone: DepthTone, zScale: number, where: string): void {
+function sampleMeshDepth(spec: RigDepthMap, where: string, ...inputs: DepthInputs) {
+  if (typeof spec.image !== 'string' || spec.image.length === 0) {
+    throw new CompileError(`${where}: the depth block has no "image"; it is the sheet to sample, relative to the rig's images directory`, 'CE_COMPILE_DEPTH_IMAGE_MISSING');
+  }
+  if (spec.near !== 'white' && spec.near !== 'black') {
+    throw new CompileError(
+      `${where}: the depth block says "near": ${JSON.stringify(spec.near)}; it is "white" or "black". Both ` +
+        'conventions are in use, and a sheet read with the wrong one turns the part inside out with every gate green.', 'CE_COMPILE_DEPTH_NEAR_INVALID',
+    );
+  }
+  const tone: DepthTone = {
+    gamma: spec.gamma ?? DEPTH_TONE_IDENTITY.gamma,
+    contrast: spec.contrast ?? DEPTH_TONE_IDENTITY.contrast,
+    bias: spec.bias ?? DEPTH_TONE_IDENTITY.bias,
+  };
   try {
     checkTone(tone, where);
-    checkZScale(zScale, where);
+    checkZScale(spec.zScale, where);
   } catch (err) {
     if (err instanceof DepthError) throw new CompileError(err.message, 'CE_COMPILE_DEPTH_TONE_SCALE_INVALID');
     throw err;
   }
+  return sampleDepthSheet(spec, where, tone, ...inputs);
 }
 
 /** Defaults for the `contour` generator's optional parameters, stated once. */
 const CONTOUR_DEFAULTS = { margin: 1, maxVertices: 64, alpha: 1 } as const;
 
-const meshPolicy = { meshTextureKeys, checkDepth, contourDefaults: CONTOUR_DEFAULTS };
+const meshPolicy = { meshTextureKeys, sampleMeshDepth, contourDefaults: CONTOUR_DEFAULTS };
 
 /**
  * 4.3 puts every constraint in one array and branches on `type`. An entry whose
@@ -2584,4 +2580,19 @@ function slotKeyTime(where: string, track: MotionValueTrack, i: number, shift: n
   if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, track.keys, i, time, out[i - 1].time as number);
   checkKeyTime(where, time, key.t, duration);
   return time;
+}
+
+function compileTrack(
+  track: MotionValueTrack,
+  motion: MotionSpec,
+  animName: string,
+  duration: number,
+  target: string,
+  shift: number,
+  attachments: SlotAttachmentIndex,
+  darkSlots: ReadonlySet<string>,
+): ModelKey[] {
+  const where = `animation "${animName}" slot "${target}" ${track.property}`;
+  const shape = slotTrackShape(track.property, animName, target);
+  return compileSlotTrack(slotKeyTime, track, motion, where, shape, duration, target, shift, attachments, darkSlots);
 }

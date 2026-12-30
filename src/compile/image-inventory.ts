@@ -2,7 +2,7 @@ import { basename, dirname, relative, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { CompileError } from '../errors.ts';
 import { nearMisses } from '../keys.ts';
-import { type CompileResult, type CompiledImage, type DroppedState, type FaceManifest } from '../types.ts';
+import { type CompileResult, type CompiledImage, type DroppedState, type FaceManifest, type FaceManifestPart } from '../types.ts';
 import { splitRigSkin, type RigRegionAttachment, type RigSequence, type RigSpec } from '../rig.ts';
 import { canonicalAtlasShape, rewritePageNames } from '../atlas.ts';
 import { buildAtlasText, fromLoosePng, readAtlasIn, resolveFromAtlas } from './atlas-source.ts';
@@ -20,6 +20,7 @@ export function gatherImages(
   outDir: string,
   opts: { atlasInPath?: string },
   droppedStates: DroppedState[],
+  checkRing: (part: FaceManifestPart) => void,
 ) {
   // -- 1. gather images ------------------------------------------------------
   // Region name = attachment name = PNG basename.
@@ -241,15 +242,7 @@ export function gatherImages(
     const spec = part.mesh!;
     const kind = spec.kind ?? 'ring';
     if (kind === 'ring') {
-      if (!part.polygon?.length) {
-        throw new CompileError(`slot "${part.slot}" declares a ring mesh but has no polygon to use as its rim`, 'CE_COMPILE_RING_POLYGON_MISSING');
-      }
-      if (spec.hull !== 'polygon') {
-        throw new CompileError(`slot "${part.slot}": mesh.hull must be "polygon", got ${JSON.stringify(spec.hull)}`, 'CE_COMPILE_RING_HULL_INVALID');
-      }
-      if (!spec.center || spec.inner === undefined) {
-        throw new CompileError(`slot "${part.slot}": a ring mesh needs mesh.center and mesh.inner`, 'CE_COMPILE_RING_PARAMETERS_MISSING');
-      }
+      checkRing(part);
     } else {
       if (!spec.rows || !spec.chain?.length) {
         throw new CompileError(`slot "${part.slot}": a ribbon mesh needs mesh.rows and a mesh.chain`, 'CE_COMPILE_RIBBON_PARAMETERS_MISSING');

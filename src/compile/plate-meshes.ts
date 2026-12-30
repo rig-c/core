@@ -19,11 +19,11 @@ import { bindingsOnF32 } from './vertex-attachments.ts';
 import { drawingOvershoot, generatedHullAndEdges } from './mesh-geometry.ts';
 import { segmentsGeometry, segmentsOptions } from './segments.ts';
 
-import { sampleMeshDepth, sheetGridOf, softRegionWeights, type CheckDepth } from './mesh-sheets.ts';
+import { sheetGridOf, softRegionWeights, type SampleMeshDepth } from './mesh-sheets.ts';
 
 interface MeshPolicy {
   meshTextureKeys: (att: RigMeshAttachment, placeholder: string) => Pick<ModelMeshAttachment, 'path' | 'color'>;
-  checkDepth: CheckDepth;
+  sampleMeshDepth: SampleMeshDepth;
   contourDefaults: { readonly margin: number; readonly maxVertices: number; readonly alpha: number };
 }
 
@@ -52,7 +52,7 @@ function meshBoneRef(name: string, where: string, ctx: AttachmentContext): MeshB
  * lists an interior vertex first loads, draws and deforms wrong.
  */
 export function buildGridAttachment(
-  { meshTextureKeys, checkDepth }: MeshPolicy,
+  { meshTextureKeys, sampleMeshDepth }: MeshPolicy,
   att: RigMeshAttachment,
   generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'grid' }>,
   placeholder: string,
@@ -130,8 +130,8 @@ export function buildGridAttachment(
       ? undefined
       :
         sampleMeshDepth(
-          checkDepth,
           generator.depth,
+          where,
           'grid',
           geometry.points,
           geometry.triangles,
@@ -142,7 +142,6 @@ export function buildGridAttachment(
           // count, and the count is what is withheld (issue #750).
           img.pageGrid === undefined ? plateAlpha(plate) : { unlocated: img.pageGrid.said },
           sheetGridOf(img, plate),
-          where,
           ctx,
         );
   const bound =
@@ -348,7 +347,7 @@ export function buildSegmentsAttachment(
  * region attachment would have drawn it.
  */
 export function buildContourAttachment(
-  { meshTextureKeys, checkDepth, contourDefaults }: MeshPolicy,
+  { meshTextureKeys, sampleMeshDepth, contourDefaults }: MeshPolicy,
   att: RigMeshAttachment,
   generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'contour' }>,
   placeholder: string,
@@ -447,15 +446,14 @@ export function buildContourAttachment(
       ? undefined
       :
         sampleMeshDepth(
-          checkDepth,
           generator.depth,
+          where,
           'contour',
           geometry.points,
           geometry.triangles,
           (px, py) => toBoneLocal(frame, frame.worldX + px * toArt - w / 2, frame.worldY + h / 2 - py * toArt),
           alpha,
           sheetGridOf(img, plate),
-          where,
           ctx,
         );
   if (depth !== undefined) ctx.depths.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, depth.z);

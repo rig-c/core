@@ -1,7 +1,6 @@
 import { join, relative } from 'node:path';
 import { existsSync } from 'node:fs';
 import {
-  DEPTH_TONE_IDENTITY,
   depthDigest,
   sampleLevel,
   toneLevel,
@@ -18,7 +17,50 @@ import { type MeshVertexWeight } from '../mesh.ts';
 import { Plate, readPlate } from '../../tools/plate.ts';
 import { type AttachmentContext } from './attachment-context.ts';
 
-export type CheckDepth = (tone: DepthTone, zScale: number, where: string) => void;
+export type SampleMeshDepth = (spec: RigDepthMap, where: string, ...inputs: DepthInputs) => ReturnType<typeof sampleDepthSheet>;
+
+export type DepthInputs = [
+  kind: 'contour' | 'grid' | 'authored',
+  points: ReadonlyArray<readonly [number, number]>,
+  /** The mesh's own triangle list, for the turn ceiling. */
+  triangles: ReadonlyArray<number>,
+  /**
+   * A part-local pixel to the BIND space this mesh's vertices are emitted in —
+   * the same composition `bindWeightedVertices` applies, handed in rather than
+   * rebuilt so the two cannot diverge — taken in the slot bone's exact frame
+   * (`computeExactFrameTransforms`) rather than the runtime's. The two differ
+   * in the last bits only, and those bits are the runtime's π rather than the
+   * mesh: an unrotated bone reads `b = −2.3e-8` there, which turns the exact
+   * zero this ceiling reads as "this axis cannot fold" into a fold at
+   * 89.99997° (issue #1021; `TC03` and `TC06` are that claim).
+   *
+   * 🚨 The ceiling has to be taken in bind space and in no other. A deform
+   * offset is authored there, so a rotated slot bone MIXES the two axes: a
+   * ceiling measured in part-aligned pixels would report the yaw limit of a
+   * turn nobody is taking. It is also scale-sensitive — a ratio of an area to
+   * an area with a depth substituted into it — so part pixels have to reach the
+   * units `z` is already in before it is taken.
+   */
+  toBind: (px: number, py: number) => readonly [number, number],
+  /**
+   * The PART's own alpha channel, in the same grid the sheet is sampled in —
+   * what the drawing actually covers, as against what the sheet covers.
+   *
+   * The two are different questions and the header says why. This one has no
+   * refusal behind it: it is counted, reported, and left to the author.
+   *
+   * `unlocated` in its place when the part's texels cannot be located — a
+   * region lifted off a page whose file is not its declared size (issue #750),
+   * carrying `pageGridSaid`'s clause — and the count is then `null` with that
+   * clause beside it: withheld, rather than taken off another part of the page.
+   */
+  partAlpha: Uint8Array | { unlocated: string },
+  /** The plate's grid the points and `partAlpha` are in, and on a `scale:` page the drawing's the sheet is in. */
+  grid: SheetGrid,
+  ctx: AttachmentContext,
+  /** Authored setup-world vertices, already in the depth turn's evaluation space. */
+  turnPoints?: ReadonlyArray<readonly [number, number]>,
+];
 
 /**
  * Read a depth map, check it against the part it claims to describe, and put a
@@ -80,72 +122,17 @@ export type CheckDepth = (tone: DepthTone, zScale: number, where: string) => voi
  * authored for the trace to mean "close enough" for the sheet, and rigc does
  * not invent tolerances.
  */
-export function sampleMeshDepth(
-  checkDepth: CheckDepth,
+export function sampleDepthSheet(
   spec: RigDepthMap,
-  kind: 'contour' | 'grid' | 'authored',
-  points: ReadonlyArray<readonly [number, number]>,
-  /** The mesh's own triangle list, for the turn ceiling. */
-  triangles: ReadonlyArray<number>,
-  /**
-   * A part-local pixel to the BIND space this mesh's vertices are emitted in —
-   * the same composition `bindWeightedVertices` applies, handed in rather than
-   * rebuilt so the two cannot diverge — taken in the slot bone's exact frame
-   * (`computeExactFrameTransforms`) rather than the runtime's. The two differ
-   * in the last bits only, and those bits are the runtime's π rather than the
-   * mesh: an unrotated bone reads `b = −2.3e-8` there, which turns the exact
-   * zero this ceiling reads as "this axis cannot fold" into a fold at
-   * 89.99997° (issue #1021; `TC03` and `TC06` are that claim).
-   *
-   * 🚨 The ceiling has to be taken in bind space and in no other. A deform
-   * offset is authored there, so a rotated slot bone MIXES the two axes: a
-   * ceiling measured in part-aligned pixels would report the yaw limit of a
-   * turn nobody is taking. It is also scale-sensitive — a ratio of an area to
-   * an area with a depth substituted into it — so part pixels have to reach the
-   * units `z` is already in before it is taken.
-   */
-  toBind: (px: number, py: number) => readonly [number, number],
-  /**
-   * The PART's own alpha channel, in the same grid the sheet is sampled in —
-   * what the drawing actually covers, as against what the sheet covers.
-   *
-   * The two are different questions and the header says why. This one has no
-   * refusal behind it: it is counted, reported, and left to the author.
-   *
-   * `unlocated` in its place when the part's texels cannot be located — a
-   * region lifted off a page whose file is not its declared size (issue #750),
-   * carrying `pageGridSaid`'s clause — and the count is then `null` with that
-   * clause beside it: withheld, rather than taken off another part of the page.
-   */
-  partAlpha: Uint8Array | { unlocated: string },
-  /** The plate's grid the points and `partAlpha` are in, and on a `scale:` page the drawing's the sheet is in. */
-  grid: SheetGrid,
   where: string,
-  ctx: AttachmentContext,
-  /** Authored setup-world vertices, already in the depth turn's evaluation space. */
-  turnPoints?: ReadonlyArray<readonly [number, number]>,
+  tone: DepthTone,
+  ...[kind, points, triangles, toBind, partAlpha, grid, ctx, turnPoints]: DepthInputs
 ): {
   z: number[];
   /** The tone-curved 0..1 nearness per vertex, which `bind` thresholds. */
   nearness: number[];
   summary: NonNullable<CompileResult['meshes'][number]['depth']>;
 } {
-  if (typeof spec.image !== 'string' || spec.image.length === 0) {
-    throw new CompileError(`${where}: the depth block has no "image"; it is the sheet to sample, relative to the rig's images directory`, 'CE_COMPILE_DEPTH_IMAGE_MISSING');
-  }
-  if (spec.near !== 'white' && spec.near !== 'black') {
-    throw new CompileError(
-      `${where}: the depth block says "near": ${JSON.stringify(spec.near)}; it is "white" or "black". Both ` +
-        'conventions are in use, and a sheet read with the wrong one turns the part inside out with every gate green.', 'CE_COMPILE_DEPTH_NEAR_INVALID',
-    );
-  }
-  const tone: DepthTone = {
-    gamma: spec.gamma ?? DEPTH_TONE_IDENTITY.gamma,
-    contrast: spec.contrast ?? DEPTH_TONE_IDENTITY.contrast,
-    bias: spec.bias ?? DEPTH_TONE_IDENTITY.bias,
-  };
-  checkDepth(tone, spec.zScale, where);
-
   const { map, cover, opaqueEverywhere } = readGreySheet(spec.image, 'depth', grid, where, ctx);
   const { partWidth, partHeight } = grid;
   // Where each vertex lands on the sheet: its own position, or on a `scale:`

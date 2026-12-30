@@ -43,7 +43,9 @@ import {
   type ParsedAtlas,
   DEFAULT_PADDING,
   canonicalAtlasShape,
+  packAtlas,
 } from '../../src/atlas.ts';
+import { CompileError } from '../../src/errors.ts';
 import { compile, buildAtlasText } from '../../src/compile.ts';
 import { copyAtlasPages } from '../../src/emit.ts';
 import { ingest } from '../../src/ingest.ts';
@@ -1794,6 +1796,44 @@ function runAtlasReaderSuite(): number | null {
         'rigc\'s own pack, the emission has to be the one it was before #803',
     );
     rmSync(pack.dir, { recursive: true, force: true });
+  }
+
+  // #1901: the padding makes even a negative width fit a positive cell.
+  {
+    const image = { region: 'probe', absPath: 'probe.png', width: 1, height: 1, plate: new Plate(1, 1) };
+    const refuses = (act: () => void, code: string, detail: string): boolean => {
+      try {
+        act();
+        return false;
+      } catch (error) {
+        return error instanceof CompileError && error.code === code && error.message.includes('region "probe"') && error.message.includes(detail);
+      }
+    };
+    const missed: string[] = [];
+    for (const edge of ['width', 'height'] as const) {
+      for (const value of [0, -1, 0.5, NaN, Infinity]) {
+        const input = { ...image, [edge]: value };
+        const size = `${input.width}x${input.height}`;
+        if (!refuses(() => packAtlas([input]), 'CE_ATLAS_REGION_DIMENSIONS', size)) missed.push(size);
+      }
+    }
+    say('PKR66_PACKING_CHECKS_EACH_IMAGE_EDGE_BEFORE_PADDING', missed.length === 0,
+      `sizes without a named dimension refusal: ${missed.join(', ') || 'none'}`,
+      'a gutter can make an invalid drawing fit the page');
+    const other = { ...image, plate: new Plate(1, 1) };
+    other.plate.data.fill(255);
+    const distinct = packAtlas([image, { ...other, region: 'other' }]);
+    const regions = parseAtlasText(distinct.atlasText).regions;
+    const pixels = regions.map((r) => extractRegion(distinct.pages[0].plate, r).data[0]);
+    const duplicate = refuses(() => packAtlas([image, other]), 'CE_ATLAS_REGION_DUPLICATE', 'unique name');
+    say('PKR67_PACKING_REQUIRES_ONE_SOURCE_PER_REGION', duplicate && pixels.join() === '255,0',
+      `duplicate refused: ${duplicate}, distinct sources in name order: ${pixels.join()}`,
+      'a last-write-wins lookup paints both placements from one source');
+    const malformed = parseAtlasText('page.png\nsize: 1,1\nprobe\nbounds: bad,0,1,1').regions[0];
+    const rejected = refuses(() => extractRegion(other.plate, malformed), 'CE_ATLAS_REGION_GEOMETRY', 'x=NaN');
+    say('PKR68_EXTRACTION_REFUSES_A_NONNUMERIC_REGION_COORDINATE', Number.isNaN(malformed.x) && rejected,
+      `parsed x=${malformed.x}, extraction refused: ${rejected}`,
+      'the runtime reader preserves NaN but sampling it would silently supply transparent pixels');
   }
 
   return bad;

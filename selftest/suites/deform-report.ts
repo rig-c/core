@@ -14,6 +14,7 @@ import {
 } from '../support/weighted-turn-probes.ts';
 import { skeletonDataFromText, surveyDeformKeys } from '../../src/deformmeasure.ts';
 import { MeshAttachment } from '@esotericsoftware/spine-core';
+import { CoreInputError } from '../../src/core/index.ts';
 
 /** Every `xN.NNNNNN` figure on the block lines matching `label`, in order. */
 function blockFigures(block: string[], label: string): number[] {
@@ -330,6 +331,26 @@ function runDeformReportSuite(): number {
     'FACE §9.3 limit 2: a wrong projection moves `check`\'s mean MAE by 0.20 of 255 and nothing about that number ' +
       'says "the projection" — and it needs a render of a build you already trust to say even that',
   );
+
+  // Use a fresh reader so the invalid index cannot affect the other controls.
+  const data = skeletonDataFromText(turn12.result.skeletonText, turn12.result.atlasText);
+  const mesh = data.defaultSkin?.getAttachment(0, 'head');
+  let refusal = 'head mesh missing';
+  let named = false;
+  if (mesh instanceof MeshAttachment) {
+    const count = mesh.worldVerticesLength / 2;
+    mesh.triangles[0] = count;
+    refusal = 'survey returned a measurement';
+    try {
+      surveyDeformKeys(data);
+    } catch (error) {
+      if (!(error instanceof CoreInputError)) throw error;
+      refusal = error.message;
+      named = refusal.includes(`mesh "${mesh.name}" triangle 0 has index ${count};`) && refusal.includes(`0..${count - 1}`);
+    }
+  }
+  say('DR07_SURVEY_REFUSES_AN_INDEX_PAST_THE_LAST_VERTEX', named, refusal,
+    'a standalone survey must not report NaN as a measured area ratio');
 
   return bad;
 }

@@ -652,6 +652,8 @@ function trackEnvironmentCases(say: (name: string, ok: boolean, detail: string, 
         };
         const who = kind === 'track' ? 'the live track\'s' : 'the live tracks\'';
         const t = open();
+        refused(() => t.setEnvironment(forged({ wind: Array(2) })), /wind is \[null,null\], not a pair of finite numbers/, `${who} sparse wind`);
+        refused(() => t.setEnvironment(forged({ gravity: [0, ,] })), /gravity is \[0,null\], not a pair of finite numbers/, `${who} sparse gravity`);
         refused(() => t.setEnvironment(forged(null)), /setEnvironment was given null, not an object/, `${who} setEnvironment(null)`);
         refused(() => t.setEnvironment(forged([1, 0])), /setEnvironment was given an array/, `${who} setEnvironment([1, 0])`);
         refused(() => t.setEnvironment(forged({ breeze: [1, 0] })), /setEnvironment names "breeze", which is not one of \[wind, gravity\]/, `${who} setEnvironment({ breeze })`);

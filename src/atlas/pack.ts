@@ -155,6 +155,25 @@ export function packAtlas(inputs: PackInput[], opts: PackOptions = {}): PackResu
   }
   if (inputs.length === 0) throw new CompileError('nothing to pack: this compile emitted no images', 'CE_ATLAS_IMAGES_REQUIRED');
 
+  // Padding can hide a non-positive image size. Check the source before
+  // forming cells, and keep a one-to-one key for the drawing pass.
+  const byRegion = new Map<string, PackInput>();
+  for (const input of inputs) {
+    const { region, width, height } = input;
+    if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) {
+      throw new CompileError(
+        `region "${region}" measures ${width}x${height}; packing requires positive integer dimensions`,
+        'CE_ATLAS_REGION_DIMENSIONS',
+      );
+    }
+    if (byRegion.has(region)) {
+      throw new CompileError(
+        `region "${region}" occurs more than once; packing requires a unique name for each image`,
+        'CE_ATLAS_REGION_DUPLICATE',
+      );
+    }
+    byRegion.set(region, input);
+  }
   const maxEdge = floorPowerOfTwo(pageSize);
 
   const sorted = inputs.slice().sort(packOrder);
@@ -203,7 +222,6 @@ export function packAtlas(inputs: PackInput[], opts: PackOptions = {}): PackResu
 
   // Draw. Reading each source once, in packing order, keeps the decode count at
   // one per part whatever the page layout turned out to be.
-  const byRegion = new Map(sorted.map((input) => [input.region, input]));
   const shapeByRegion = new Map<string, CellShape>();
   if (shapes !== undefined) sorted.forEach((input, i) => shapeByRegion.set(input.region, shapes[i]));
   const pages: PackedPage[] = [];

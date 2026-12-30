@@ -1,3 +1,4 @@
+import { CompileError } from '../errors.ts';
 import { Plate } from '../../tools/plate.ts';
 import type { AtlasRegion } from './reader.ts';
 import type { CellShape } from './cells.ts';
@@ -143,6 +144,17 @@ export function extrudeCell(page: Plate, source: Plate, cellX: number, cellY: nu
  * atlas reaches any branch but the first.
  */
 export function extractRegion(page: Plate, region: AtlasRegion): Plate {
+  // Parsing mirrors the runtime's parseInt, including NaN. A typed-array
+  // read at NaN would silently turn an opaque texel transparent.
+  for (const field of ['x', 'y', 'width', 'height', 'offsetX', 'offsetY', 'originalWidth', 'originalHeight'] as const) {
+    const value = region[field];
+    if (!Number.isSafeInteger(value)) {
+      throw new CompileError(
+        `region "${region.name}" has ${field}=${value}; extracting pixels requires integer texel coordinates and sizes`,
+        'CE_ATLAS_REGION_GEOMETRY',
+      );
+    }
+  }
   const out = new Plate(region.originalWidth, region.originalHeight);
   const top = region.originalHeight - region.offsetY - region.height;
   const { degrees } = region;

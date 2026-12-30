@@ -5,6 +5,7 @@ import { areaBand, triangleAreas } from '../areaband.ts';
 import type { DeformSliderCombination } from '../types.ts';
 import type { DeformReversal, CombinedDialInput, CombinedSurveyPoser } from './types.ts';
 import { type DialPlan, planDial } from './dials.ts';
+import { checkTriangleIndices } from './triangles.ts';
 
 interface CombinedTarget {
   mesh: SurveyMesh;
@@ -52,7 +53,11 @@ function combinedTargets(structure: SurveyStructure, sliders: readonly SurveySli
       for (const slotIndex of new Set([timeline.slotIndex, ...timeline.mesh.timelineSlots])) {
         if (exempt.has(structure.slotName(slotIndex))) continue;
         let target = targets.get(slotIndex);
-        if (target === undefined) targets.set(slotIndex, target = { mesh: timeline.mesh, slotIndex, timelines: new Map() });
+        if (target === undefined) {
+          checkTriangleIndices(timeline.mesh);
+          target = { mesh: timeline.mesh, slotIndex, timelines: new Map() };
+          targets.set(slotIndex, target);
+        }
         target.timelines.set(slider.name, timeline);
       }
     }

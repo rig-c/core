@@ -6778,6 +6778,10 @@ is *the deform's own contribution*, and a `(setup 1.000)` column beside it would
 be printing the definition. It is also what makes a **mirrored** slot bone a
 non-event — a negative determinant flips both sides and cancels.
 
+The deform survey refuses an invalid triangle index with a `CoreInputError`
+naming the mesh, index and valid vertex range. Correct the triangle list
+before measuring area ratios.
+
 **A key that moves nothing gets one line.** `{ "t": 2.2 }` with no run is the
 format's own way of writing "back to the setup pose" (§4.11), and its geometry is
 bit-identical to the pose it would be measured against. It is still counted in
@@ -7973,6 +7977,9 @@ retain the minimal inputs and report that code rather than inventing author data
 | <a id="CE_ATLAS_PAGE_SIZE_POSITIVE_INTEGER"></a>`CE_ATLAS_PAGE_SIZE_POSITIVE_INTEGER` | “--page-size must be a positive integer, got &lt;String(opts.pageSize)&gt;” | Use a positive integer for --page-size. |
 | <a id="CE_ATLAS_PADDING_NONNEGATIVE_INTEGER"></a>`CE_ATLAS_PADDING_NONNEGATIVE_INTEGER` | “--padding must be a non-negative integer, got &lt;String(opts.padding)&gt;” | Use a non-negative integer for --padding. |
 | <a id="CE_ATLAS_IMAGES_REQUIRED"></a>`CE_ATLAS_IMAGES_REQUIRED` | “nothing to pack: this compile emitted no images” | Provide a build with emitted images before requesting atlas packing. |
+| <a id="CE_ATLAS_REGION_DIMENSIONS"></a>`CE_ATLAS_REGION_DIMENSIONS` | “region "&lt;region&gt;" measures &lt;width&gt;x&lt;height&gt;; packing requires positive integer dimensions” | Supply a positive whole pixel count for each image edge before adding padding. |
+| <a id="CE_ATLAS_REGION_DUPLICATE"></a>`CE_ATLAS_REGION_DUPLICATE` | “region "&lt;region&gt;" occurs more than once; packing requires a unique name for each image” | Give distinct images distinct region names or pack the shared image once. |
+| <a id="CE_ATLAS_REGION_GEOMETRY"></a>`CE_ATLAS_REGION_GEOMETRY` | “region "&lt;region.name&gt;" has &lt;field&gt;=&lt;value&gt;; extracting pixels requires integer texel coordinates and sizes” | Correct the named bounds or offsets field on the atlas region. |
 | <a id="CE_ATLAS_REGION_EXCEEDS_PAGE"></a>`CE_ATLAS_REGION_EXCEEDS_PAGE` | “"&lt;sorted[i].region&gt;" is &lt;sorted[i].width&gt;x&lt;sorted[i].height&gt; and with --padding &lt;padding&gt; needs a &lt;cells[i].w&gt;x&lt;cells[i].h&gt; cell, which does not fit a &lt;maxEdge&gt;x&lt;maxEdge&gt; page (&lt;sorted[i].absPath&gt;). Raise --page-size, lower --padding, or leave this build unpacked — a packer cannot split one drawing across two pages.” | Raise --page-size, lower --padding, or leave the build unpacked. |
 | <a id="CE_ATLAS_IMAGE_DIMENSIONS_CHANGED"></a>`CE_ATLAS_IMAGE_DIMENSIONS_CHANGED` | “"&lt;place.region&gt;" measured &lt;input.width&gt;x&lt;input.height&gt; from its PNG header and decodes to &lt;source.width&gt;x&lt;source.height&gt; (&lt;input.absPath&gt;)” | Use the same PNG throughout the build; if unchanged input reproduces the mismatch, report it with the named file. |
 

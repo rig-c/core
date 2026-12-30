@@ -3,6 +3,7 @@ import type { DeformReach, DeformDialTie, DeformDialDispute, DeformKeyMeasure, D
 import { type DialPlan, DIAL_TIME_EPSILON, reachesOf, type PoseOfFrame, poseDial } from './dials.ts';
 import { type PosedFrame, measurePosed } from './frame.ts';
 import { scanDeformSpan } from './spans.ts';
+import { checkTriangleIndices } from './triangles.ts';
 
 /** The reach every animation has when no slider applies it. */
 const TRACK_REACH: DeformReach = {
@@ -100,6 +101,7 @@ export function surveyWith(structure: SurveyStructure, exempt: ReadonlySet<strin
       }
       const triangles = attachment.triangles;
       if (!triangles || triangles.length < 3) continue; // A04 owns a mesh with no triangles
+      checkTriangleIndices(attachment);
       placed.push({
         timeline,
         attachment,

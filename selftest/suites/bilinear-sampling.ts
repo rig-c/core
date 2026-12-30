@@ -1,5 +1,5 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, relative } from 'node:path';
 import { harnessTemp } from '../support/harness-temp.ts';
 import { writeProbePng } from '../support/probe-rig.ts';
 import { reportCase } from '../support/report.ts';
@@ -308,12 +308,11 @@ function runSamplingSuite(): number {
   );
 
   // --- SM08: and the straight tap has no production caller left --------------
-  // SM07 is only a statement about `src/pose.ts` while `src/pose.ts` is the only
-  // place that could reach the old arithmetic. A docstring saying "nothing in
-  // `src/` should call this" is a comment; this is the check.
+  // Both the sampler and the pose objective live below src/. Require the
+  // objective itself as a witness so a raster-only scan cannot pass.
   const productionSources = [
     join(ROOT, 'cli.ts'),
-    ...readdirSync(join(ROOT, 'src'))
+    ...readdirSync(join(ROOT, 'src'), { recursive: true }).map(String)
       .filter((f) => f.endsWith('.ts'))
       .map((f) => join(ROOT, 'src', f)),
   ];
@@ -324,12 +323,12 @@ function runSamplingSuite(): number {
     // not a use of it, and counting it would make the positive control below
     // pass on render.ts alone forever.
     const text = readFileSync(path, 'utf8').replace(/export function bilinear(Channels)?\(/g, 'declared(');
-    if (/\bbilinearChannels\(/.test(text)) straightCallers.push(basename(path));
-    if (/\bbilinear\(/.test(text)) premultipliedCallers.push(basename(path));
+    if (/\bbilinearChannels\(/.test(text)) straightCallers.push(relative(ROOT, path));
+    if (/\bbilinear\(/.test(text)) premultipliedCallers.push(relative(ROOT, path));
   }
   say(
     'SM08_NO_PRODUCTION_MODULE_READS_THE_STRAIGHT_TAP',
-    straightCallers.length === 0 && premultipliedCallers.length > 0,
+    straightCallers.length === 0 && premultipliedCallers.includes(join('src', 'pose', 'objective.ts')),
     `${productionSources.length} module(s) scanned: ${straightCallers.length} call bilinearChannels` +
       `${straightCallers.length === 0 ? '' : ` (${straightCallers.join(', ')})`}, ` +
       `${premultipliedCallers.length} call bilinear (${premultipliedCallers.join(', ')})`,

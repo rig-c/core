@@ -2,10 +2,10 @@ import { checkExtremes } from '../../support/check-extremes.ts';
 import { harnessTemp } from '../../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../../support/report.ts';
 import { runCli } from '../../support/run-cli.ts';
-import { checkAgainstFrames } from '../../../src/check.ts';
-import { BACKGROUND, FRAMES_SIDECAR, type FramesSidecar } from '../../../src/render.ts';
+import { checkAgainstFrames, CheckError, locateFrames } from '../../../src/check.ts';
+import { BACKGROUND, FRAMES_SPEC, FRAMES_SIDECAR, type FramesSidecar } from '../../../src/render.ts';
 import { readPlate, type RGBA } from '../../../tools/plate.ts';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 function runSubsetControls(): number {
@@ -148,6 +148,28 @@ function runSubsetControls(): number {
 
 function runSidecarlessControls(): number {
   let bad = 0;
+  const malformed = mkdtempSync(join(harnessTemp(), 'rigc-invalid-sidecar-'));
+  try {
+    const path = join(malformed, FRAMES_SIDECAR);
+    for (const [name, raw, reason] of [
+      ['C47_NULL_SIDECAR_REFUSED', 'null', 'expected a frame set object'],
+      ['C48_FALSE_SIDECAR_REFUSED', 'false', 'expected a frame set object'],
+      ['C50_MISSING_SETS_REFUSED', JSON.stringify({ spec: FRAMES_SPEC }), 'expected a sets array'],
+      ['C49_BROKEN_SIDECAR_REFUSED', '{', 'expected valid JSON'],
+    ]) {
+      writeFileSync(path, raw);
+      let message = 'accepted as a reference';
+      try {
+        locateFrames(malformed);
+      } catch (err) {
+        message = err instanceof CheckError ? err.message : String(err);
+      }
+      bad += reportCase(name, message === `${path}: ${reason}`, message,
+        'a present but unreadable sidecar must never select the sidecarless protocol');
+    }
+  } finally {
+    rmSync(malformed, { recursive: true, force: true });
+  }
 
   // --- C40-C43: a frame set with no sidecar, as a foreign player makes one (issue #842) --
   //

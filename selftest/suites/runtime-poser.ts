@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
 import { physicsClockStep } from '../../src/core/raw.ts';
 import { openTrack } from '../../src/core/track.ts';
-import { compileRuntime, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
+import { compileRuntime, RuntimeInputError, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
 import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
 import { runtimeStage2Cases } from '../../tools/runtime_stage2_cases.ts';
@@ -355,6 +355,28 @@ function runRuntimePoserSuite(): number {
   const say = (name: string, probes: string[], detail: string): void => {
     bad += reportCase(name, probes.length === 0, probeDetail(probes.length === 0, probes, detail), why);
   };
+  const degenerate = new RuntimePose(compileRuntime(underSkin(readModel(probeModel({
+    bones: [{ name: 'root' }, { name: 'arm', parent: 'root', length: 0 }],
+    constraints: [{ kind: 'ik', name: 'aim', bones: ['arm'], target: 'root', mix: 1 }],
+  })), 'default')));
+  degenerate.setupPose();
+  const world = degenerate.world.slice();
+  say('RP65_ZERO_LENGTH_IK_STAYS_FINITE', world.every(Number.isFinite) ? [] : [String(world)],
+    'zero-length arm at its target has a finite world transform');
+  for (const [name, method, run] of [
+    ['RP66_NONFINITE_TRANSLATION_REFUSED', 'physicsTranslate', () => degenerate.physicsTranslate(NaN, 1)],
+    ['RP67_NONFINITE_ROTATION_REFUSED', 'physicsRotate', () => degenerate.physicsRotate(0, 0, Infinity)],
+  ] as const) {
+    const faults: string[] = [];
+    try {
+      run();
+      faults.push(`${method} accepted non-finite input`);
+    } catch (err) {
+      if (!(err instanceof RuntimeInputError) || !err.message.startsWith(method + ':')) faults.push(String(err));
+    }
+    if (!world.every((v, i) => Object.is(v, degenerate.world[i]))) faults.push('world changed');
+    say(name, faults, `${method} refuses non-finite input before moving the rig`);
+  }
   const mixed = mixedPhysicsScene();
   say('RP59_MIXED_PHYSICS_SCENE_MATCHES_MAIN_THROUGH_STEP_AND_SEEK', mixed.probes, mixed.detail);
   const root = ROOT;

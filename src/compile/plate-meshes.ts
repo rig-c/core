@@ -1,6 +1,6 @@
 import { CompileError } from '../errors.ts';
 import { f32 } from '../core/float32.ts';
-import { type RigMeshAttachment, RIG_INFLUENCE_SHAPES } from '../rig.ts';
+import { type RigMeshAttachment } from '../rig.ts';
 import {
   buildContourMesh,
   buildGridMesh,
@@ -21,7 +21,10 @@ import { segmentsGeometry, segmentsOptions } from './segments.ts';
 
 import { sheetGridOf, softRegionWeights, type SampleMeshDepth } from './mesh-sheets.ts';
 
+export type InfluenceInput = Omit<SegmentsInfluence, 'shape'> & { shape: unknown };
+
 interface MeshPolicy {
+  segmentsInfluenceOf: (input: InfluenceInput, where: string) => SegmentsInfluence;
   meshTextureKeys: (att: RigMeshAttachment, placeholder: string) => Pick<ModelMeshAttachment, 'path' | 'color'>;
   sampleMeshDepth: SampleMeshDepth;
   contourDefaults: { readonly margin: number; readonly maxVertices: number; readonly alpha: number };
@@ -193,7 +196,8 @@ export function buildGridAttachment(
  * cloth and the shape decides how a link enters a vertex's blend. Stated
  * beside `falloff` it is refused too — the two are two models of one share.
  */
-function segmentsInfluenceOf(
+function readInfluence(
+  segmentsInfluenceOf: MeshPolicy['segmentsInfluenceOf'],
   generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'segments' }>,
   where: string,
 ): SegmentsInfluence {
@@ -231,15 +235,7 @@ function segmentsInfluenceOf(
         'the strongest kept, a whole number of at least 1 with no default', 'CE_COMPILE_SEGMENTS_INFLUENCE_MAX_INVALID',
     );
   }
-  const shape = RIG_INFLUENCE_SHAPES.find((name) => name === i.shape);
-  if (shape === undefined) {
-    throw new CompileError(
-      `${where}: "influence.shape" is ${JSON.stringify(i.shape) ?? 'absent'}; one of ` +
-        `${RIG_INFLUENCE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how a pull falls from 1 on a link ` +
-        'to 0 at "radius", with no default: "linear" is 1 - d/radius, "smooth" arrives at both ends with zero slope', 'CE_COMPILE_SEGMENTS_INFLUENCE_SHAPE_INVALID',
-    );
-  }
-  return { radius: i.radius, across: i.across, max: i.max, shape };
+  return segmentsInfluenceOf({ radius: i.radius, across: i.across, max: i.max, shape: i.shape }, where);
 }
 
 /**
@@ -261,7 +257,7 @@ function segmentsInfluenceOf(
  * on where the art is relative to the bones.
  */
 export function buildSegmentsAttachment(
-  { meshTextureKeys }: MeshPolicy,
+  { meshTextureKeys, segmentsInfluenceOf }: MeshPolicy,
   att: RigMeshAttachment,
   generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'segments' }>,
   placeholder: string,
@@ -291,7 +287,7 @@ export function buildSegmentsAttachment(
     );
   }
 
-  const influence = generator.influence === undefined ? null : segmentsInfluenceOf(generator, where);
+  const influence = generator.influence === undefined ? null : readInfluence(segmentsInfluenceOf, generator, where);
   const options = segmentsOptions(generator, where, influence);
   const plate = partPlate(img);
   let lattice;

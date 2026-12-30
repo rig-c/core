@@ -53,7 +53,7 @@ import {
   declaresNoStage,
   deformSliderCombinationProblem,
   parseRigSpec,
-  RIG_SKIN_CONSTRAINT_KEYS,
+  RIG_SKIN_CONSTRAINT_KEYS, RIG_INFLUENCE_SHAPES,
   type RigDepthMap,
   type RigAttachment,
   type RigBoundingBoxAttachment,
@@ -70,7 +70,7 @@ import {
   bindWeightedVertices,
   MeshError,
   ringControlAngles,
-  type MeshBoneRef,
+  type MeshBoneRef, type SegmentsInfluence,
 } from './mesh.ts';
 import { float32Step, SLOT_COLOR_CHANNELS } from './timelines.ts';
 import { type DeformSoftMask } from './deformgen.ts';
@@ -161,7 +161,7 @@ import {
 import { gatherImages } from './compile/image-inventory.ts';
 import { buildRigInfo } from './compile/rig-info.ts';
 import { sampleDepthSheet, sheetGridOf, type DepthInputs } from './compile/mesh-sheets.ts';
-import { buildContourAttachment, buildGridAttachment, buildSegmentsAttachment } from './compile/plate-meshes.ts';
+import { buildContourAttachment, buildGridAttachment, buildSegmentsAttachment, type InfluenceInput } from './compile/plate-meshes.ts';
 import { indexSlotAttachments, compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
 
 export { pathChain, pathCurveLengths } from './compile/vertex-attachments.ts';
@@ -1905,7 +1905,11 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
     physics: physicsReport,
     deformTransforms,
     trackDerivations,
-    rig: buildRigInfo(rig, bones, meshes, manifest, images),
+    rig: buildRigInfo(rig, bones, meshes, manifest, images, {
+      axisBone: rig.invariants?.axisBone ?? null,
+      massBone: rig.invariants?.massBone ?? null,
+      detached: (rig.invariants?.detached ?? []).map((d) => [d.bone, d.notUnder]),
+    }),
   };
   return {
     model: { referenceScale, stage, bones, setupWorld: transforms, slots, skins, constraints, events, animations, editorOrder, ...carried },
@@ -2544,7 +2548,19 @@ function sampleMeshDepth(spec: RigDepthMap, where: string, ...inputs: DepthInput
 /** Defaults for the `contour` generator's optional parameters, stated once. */
 const CONTOUR_DEFAULTS = { margin: 1, maxVertices: 64, alpha: 1 } as const;
 
-const meshPolicy = { meshTextureKeys, sampleMeshDepth, contourDefaults: CONTOUR_DEFAULTS };
+function segmentsInfluenceOf(i: InfluenceInput, where: string): SegmentsInfluence {
+  const shape = RIG_INFLUENCE_SHAPES.find((name) => name === i.shape);
+  if (shape === undefined) {
+    throw new CompileError(
+      `${where}: "influence.shape" is ${JSON.stringify(i.shape) ?? 'absent'}; one of ` +
+        `${RIG_INFLUENCE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how a pull falls from 1 on a link ` +
+        'to 0 at "radius", with no default: "linear" is 1 - d/radius, "smooth" arrives at both ends with zero slope', 'CE_COMPILE_SEGMENTS_INFLUENCE_SHAPE_INVALID',
+    );
+  }
+  return { radius: i.radius, across: i.across, max: i.max, shape };
+}
+
+const meshPolicy = { segmentsInfluenceOf, meshTextureKeys, sampleMeshDepth, contourDefaults: CONTOUR_DEFAULTS };
 
 /**
  * 4.3 puts every constraint in one array and branches on `type`. An entry whose

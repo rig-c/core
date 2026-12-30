@@ -19,9 +19,9 @@ export function buildRigInfo(
   meshes: CompileResult['meshes'],
   manifest: FaceManifest | null,
   images: CompiledImage[],
+  { axisBone, massBone, detached }: Pick<RigInfo, 'axisBone' | 'massBone' | 'detached'>,
 ): RigInfo {
   const combinations = rig.invariants?.deformSliderCombinations;
-  const axisBone = rig.invariants?.axisBone ?? null;
   if (axisBone !== null && !bones.some((b) => b.name === axisBone)) {
     throw new CompileError(`rig "${rig.name}" names "${axisBone}" as its axis bone, which it does not declare`, 'CE_COMPILE_AXIS_BONE_UNKNOWN');
   }
@@ -76,7 +76,7 @@ export function buildRigInfo(
     archetype: rig.name,
     axisBone,
     axisSubtree,
-    detached: (rig.invariants?.detached ?? []).map((d) => [d.bone, d.notUnder] as [string, string]),
+    detached,
     slotOrder: rig.slots.length ? rig.slots.map((s) => s.name) : null,
     meshKinds,
     meshDeclaredBones,
@@ -100,7 +100,7 @@ export function buildRigInfo(
     meshTriangleBudget: rig.invariants?.meshTriangles ?? null,
     contactDepth,
     capContainmentCeiling: capCeiling,
-    massBone: rig.invariants?.massBone ?? null,
+    massBone,
     inwardUnit,
   };
 }

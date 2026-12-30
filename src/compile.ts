@@ -47,8 +47,6 @@ import {
   type DroppedState,
   type FaceManifest,
   type MotionDeformTrack,
-  type MotionDrawOrderKey,
-  type MotionEventKey,
   type MotionIkTrack,
   type MotionSequenceTrack,
   type MotionSpec,
@@ -62,20 +60,13 @@ import {
   declaresNoStage,
   deformSliderCombinationProblem,
   parseRigSpec,
-  RIG_FROM_PROPERTIES,
-  RIG_PATH_POSITION_MODES,
-  RIG_PATH_ROTATE_MODES,
-  RIG_PATH_SPACING_MODES,
-  RIG_SCALE_Y_MODES,
   RIG_SKIN_CONSTRAINT_KEYS,
   splitRigSkin,
   type RigAttachment,
   type RigBoundingBoxAttachment,
   type RigClippingAttachment,
-  type RigEvent,
   type RigLinkedMeshAttachment,
   type RigMeshAttachment,
-  type RigSegmentsFalloff,
   RIG_INFLUENCE_SHAPES,
   type RigPathAttachment,
   type RigRegionAttachment,
@@ -91,35 +82,22 @@ import {
   buildRibbonMesh,
   buildRingMesh,
   bindWeightedVertices,
-  measureAuthoredMeshFit,
   MeshError,
   ringControlAngles,
   buildSegmentsLattice,
-  segmentShares,
-  influenceShares,
   type MeshBoneRef,
-  type EntrySegment,
   type SegmentsInfluence,
-  type SegmentsFalloff,
-  type MeshGeometry,
   type MeshVertexWeight,
 } from './mesh.ts';
 import { Plate, readPlate } from '../tools/plate.ts';
 import { canonicalAtlasShape, rewritePageNames } from './atlas.ts';
-import {
-  float32Step,
-  physicsKeyRefusal,
-  SLOT_COLOR_CHANNELS,
-} from './timelines.ts';
-import { evaluateDeformTransform, type DeformSoftMask } from './deformgen.ts';
+import { float32Step, SLOT_COLOR_CHANNELS } from './timelines.ts';
+import { type DeformSoftMask } from './deformgen.ts';
 import {
   computeExactFrameTransforms,
   computeWorldTransforms,
-  cropToSpineY,
   screenToSpineDegrees,
   toBoneLocal,
-  toBoneLocalVector,
-  toWorld,
   TransformError,
   type BoneTransform,
 } from './transform.ts';
@@ -138,12 +116,10 @@ import {
   type ModelBoundingBoxAttachment,
   type ModelClippingAttachment,
   type ModelConstraint,
-  type ModelConstraintKind,
   type ModelEditorOrder,
   type ModelEvent,
   type ModelKey,
   type ModelMeshAttachment,
-  type ModelPathAttachment,
   type ModelSkin,
   type ModelSlot,
   type ModelStage,
@@ -156,7 +132,6 @@ import {
 import { createEditorOrders, DEFAULT_SKIN, NAME_FOLDER } from './compile/editor-order.ts';
 export { keyedOrder, skinsInFileOrder, type OrderedDocument } from './compile/editor-order.ts';
 import {
-  onModelGrid,
   headerBoxNumber,
   keyTime,
   checkKeyTime,
@@ -164,14 +139,11 @@ import {
   COLOUR_KEYS,
   colourKey,
   CHANNEL_WORDS,
-  type ValueTrackShape,
   BONE_TRACKS,
   slotTrackShape,
   CONSTRAINT_TRACK_FAMILIES,
   type ConstraintTrackFamily,
   constraintFamilyOf,
-  type ConstraintChannel,
-  type ConstraintTimelineShape,
   CONSTRAINT_TIMELINES,
   PHYSICS_COMPONENTS,
   easingCurve,
@@ -208,14 +180,19 @@ import {
   resolveAlphaClips,
   oneBoneOrderPerAttachment,
   bindNamedWeights,
-  statedPathLengths,
-  pathCurveLengths,
-  pathChain,
   bindingsOnF32,
 } from './compile/vertex-attachments.ts';
-import { type DeformGeometry, deformGeometryOf, setupWorldVertices } from './compile/deform-geometry.ts';
+import { type DeformGeometry, deformGeometryOf } from './compile/deform-geometry.ts';
 import { checkMotionGroups, resolveTargets, resolveMemberTrack } from './compile/motion-groups.ts';
 import { authoredHullAndEdges, measureAuthoredFit, drawingOvershoot, generatedHullAndEdges } from './compile/mesh-geometry.ts';
+import { buildRigPath } from './compile/path-attachment.ts';
+import { constraintBuilders, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
+import { segmentsGeometry, segmentsOptions } from './compile/segments.ts';
+import {
+  compileConstraintTrack, compileDeformTrack, compileDrawOrder, compileEvents,
+  compileSequenceTrack, compileValueTrack, rawCurve,
+} from './compile/motion-tracks.ts';
+
 export { pathChain, pathCurveLengths } from './compile/vertex-attachments.ts';
 export { sequenceFrameRegion } from './compile/texture-attachments.ts';
 export { deformGeometryOf, type DeformGeometry } from './compile/deform-geometry.ts';
@@ -1779,6 +1756,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
     }
   }
   const constraintCtx: ConstraintContext = {
+    sliderAnimationTheEditorRepoints,
     boneNames,
     slotNames: new Set(rig.slots.map((s) => s.name)),
     pathSlots,
@@ -2055,6 +2033,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
           const keys =
             family !== null
               ? compileValueTrack(
+                  refuseKeyOrder,
                   resolved,
                   motion,
                   animName,
@@ -2065,7 +2044,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
                   CONSTRAINT_TRACK_FAMILIES[family].label,
                 )
               : isBoneTrack
-                ? compileValueTrack(resolved, motion, animName, anim.duration, target, shift, BONE_TRACKS, 'bone')
+                ? compileValueTrack(refuseKeyOrder, resolved, motion, animName, anim.duration, target, shift, BONE_TRACKS, 'bone')
                 : compileTrack(resolved, motion, animName, anim.duration, target, shift, attachmentIndex, darkSlots);
           for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
           // The every-global physics timeline under its own target, `*`
@@ -2117,6 +2096,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
             );
           }
           const keys = compileConstraintTrack(
+            refuseKeyOrder,
             group,
             track,
             motion,
@@ -2173,6 +2153,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
         }
         const sampledDepth = attachmentDepths.get(`${skinName}/${track.slot}/${track.attachment}`);
         const keys = compileDeformTrack(
+          refuseKeyOrder,
           track,
           motion,
           animName,
@@ -2217,7 +2198,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
               `(it has: ${Object.keys(perSlot).join(', ')})`, 'CE_COMPILE_ATTACHMENT_TIMELINE_ATTACHMENT_UNKNOWN',
           );
         }
-        const keys = compileSequenceTrack(track, anim.duration, attachment, at);
+        const keys = compileSequenceTrack(refuseKeyOrder, track, anim.duration, attachment, at);
         for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
         const slot = attachmentTimelinesOf(skinName, track.slot);
         if (slot.get(track.attachment)?.sequence) {
@@ -2226,7 +2207,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
         slot.set(track.attachment, { ...(slot.get(track.attachment) ?? {}), sequence: keys });
       }
 
-      const drawOrder = anim.drawOrder ? compileDrawOrder(anim.drawOrder, animName, anim.duration, slots) : [];
+      const drawOrder = anim.drawOrder ? compileDrawOrder(refuseKeyOrder, anim.drawOrder, animName, anim.duration, slots) : [];
       for (const key of drawOrder) compiledDuration = Math.max(compiledDuration, key.time);
 
       const eventKeys = anim.events ? compileEvents(anim.events, animName, anim.duration, rig.events ?? {}) : [];
@@ -2490,7 +2471,10 @@ function buildRigAttachment(
   if (type === 'mesh') return buildRigMesh(att as RigMeshAttachment, placeholder, where, ctx);
   if (type === 'boundingbox') return buildRigBoundingBox(att as RigBoundingBoxAttachment, where, ctx);
   if (type === 'clipping') return buildRigClipping(att as RigClippingAttachment, where, ctx);
-  if (type === 'path') return buildRigPath(att as RigPathAttachment, where, ctx);
+  if (type === 'path') {
+    const path = att as RigPathAttachment;
+    return buildRigPath(path, buildVertexGeometry(path, where, ctx), where, ctx);
+  }
   if (DEFERRED_ATTACHMENTS[type] !== undefined) throw new NotImplementedError(deferredAttachmentRefusal(type, where, ''), 'CE_COMPILE_ATTACHMENT_TYPE_DEFERRED');
   const near = nearMisses(type, SPINE_ATTACHMENT_TYPES);
   throw new CompileError(
@@ -2686,79 +2670,6 @@ function buildRigClipping(
   }
   if (att.color !== undefined) out.editorColor = att.color;
   return out;
-}
-
-/**
- * `type: "path"` — the curve a path constraint slides bones along.
- *
- * Three things happen here that the parser will not do:
- *
- *   1. **`vertexCount` is checked against the group-of-three structure.** A count
- *      that is not a multiple of 3 does not throw anywhere:
- *      `Utils.newArray(vertexCount / 3, 0)` takes a fractional size happily, the
- *      groups of six then straddle the knots, and bones slide along a curve
- *      nobody drew. Too few points is the same failure with fewer symptoms — an
- *      open path needs 6 for one curve, a closed one 3.
- *   2. **A stated `lengths` is carried as stated** (issue #804), and checked for
- *      the one shape the parser cannot hold: `vertexCount / 3` entries, each
- *      finite and none below the one before it. The file is the record of what
- *      was measured, and the number an editor export states is the editor's
- *      measurement of a pose rigc cannot reproduce without posing (see
- *      `pathCurveLengths`) — so re-deriving it moved a production rig's bones by
- *      up to 0.0054 in issue #804's pose comparison, where carrying it moved none.
- *   3. **An omitted one is measured**, `vertexCount / 3` entries over the closed
- *      chain (`pathChain`), on the unconstrained setup pose.
- */
-function buildRigPath(att: RigPathAttachment, where: string, ctx: AttachmentContext): ModelPathAttachment {
-  const vertices = buildVertexGeometry(att, where, ctx);
-  const count = att.vertexCount;
-  const closed = att.closed === true;
-  if (count % 3 !== 0) {
-    throw new CompileError(
-      `${where}: vertexCount is ${count}, which is not a multiple of 3. A path's vertices are knots AND their ` +
-        'Bezier handles, read in groups of three; the parser sizes its lengths array with `vertexCount / 3` and ' +
-        'accepts a fractional size without a word, so the curves would straddle the knots.', 'CE_COMPILE_PATH_VERTEX_COUNT_MULTIPLE',
-    );
-  }
-  const minimum = closed ? 3 : 6;
-  if (count < minimum) {
-    throw new CompileError(
-      `${where}: vertexCount is ${count} and ${closed ? 'a closed' : 'an open'} path needs at least ${minimum} — ` +
-        `${closed ? 'a closed path of K curves carries 3K points' : 'an open one carries 3(K + 1), the first and last being the end knots\' outer handles'}`, 'CE_COMPILE_PATH_VERTEX_COUNT_MINIMUM',
-    );
-  }
-  const entries = count / 3;
-  let lengths: number[];
-  if (att.lengths !== undefined) {
-    lengths = statedPathLengths(att.lengths, entries, closed, where);
-  } else {
-    const anchor = ctx.transforms.get(ctx.anchorBone);
-    if (!anchor) throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" has no setup transform`, 'CE_COMPILE_SLOT_SETUP_TRANSFORM_MISSING');
-    const points = setupWorldVertices(vertices, anchor, ctx.transforms, where);
-    lengths = pathCurveLengths(pathChain(points, true));
-    // The total the runtime reads is the last CURVE's entry, `lengths[vertexCount
-    // / 3 - (closed ? 1 : 2)]` (`PathConstraint.js:204-206`) — on an open path
-    // the one before the trailing wrap-around entry, which nothing reads.
-    const total = lengths[closed ? entries - 1 : entries - 2];
-    if (lengths.length !== entries || !lengths.every((n) => Number.isFinite(n)) || !(total > 0)) {
-      throw new CompileError(
-        `${where}: the geometry measures ${lengths.length} entry(ies) where the parser sizes ${entries}, of total ` +
-          `length ${String(total)}; a path of zero length divides by zero the first time a bone is placed on it`, 'CE_COMPILE_PATH_GEOMETRY_LENGTH_INVALID',
-      );
-    }
-  }
-  // Each optional key is present exactly when the spec declared it — the rule
-  // the whole rig spec follows, so Spine's own defaults stand for the rest. The
-  // field order (the parser's reading order, `:606-623`) is `emitPath`'s.
-  return {
-    kind: 'path',
-    ...(att.closed !== undefined ? { closed: att.closed } : {}),
-    ...(att.constantSpeed !== undefined ? { constantSpeed: att.constantSpeed } : {}),
-    vertexCount: count,
-    vertices,
-    lengths: lengths.map(f32),
-    ...(att.color !== undefined ? { editorColor: att.color } : {}),
-  };
 }
 
 /**
@@ -3616,60 +3527,6 @@ function buildGridAttachment(
 }
 
 /**
- * Defaults for the `segments` generator's optional parameters, stated once.
- *
- * `power`, `maxBones` and `minWeight` are the constants the algorithm was
- * ported with, and `alpha` is `contour`'s own. `cell` and `falloff.radius` have
- * none: both are lengths on this part's art, and a length rigc chose would be a
- * judgement about a drawing it has not been told anything about.
- */
-const SEGMENTS_DEFAULTS = { power: 2, maxBones: 4, minWeight: 0.03, alpha: 1 } as const;
-
-/** The smallest share a `minWeight` may keep: one step of the 6-decimal grid weights are written on. */
-const SEGMENTS_WEIGHT_STEP = 0.000001;
-
-/** `[x, y]` as two finite numbers, or null. */
-function finitePair(v: unknown): [number, number] | null {
-  return Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
-    ? [v[0] as number, v[1] as number]
-    : null;
-}
-
-/** The `falloff` block's four numbers, each refused by name when it cannot be one. */
-function segmentsFalloffOf(f: RigSegmentsFalloff, where: string): SegmentsFalloff {
-  if (typeof f.radius !== 'number' || !Number.isFinite(f.radius) || !(f.radius > 0)) {
-    throw new CompileError(
-      `${where}: "falloff.radius" is ${JSON.stringify(f.radius)}; it is added to every distance before the power is ` +
-        "taken, a positive number of the part's pixels — at 0 a vertex on a segment would carry an infinite pull", 'CE_COMPILE_SEGMENTS_FALLOFF_RADIUS_INVALID',
-    );
-  }
-  const power = f.power ?? SEGMENTS_DEFAULTS.power;
-  if (typeof power !== 'number' || !Number.isFinite(power) || !(power > 0)) {
-    throw new CompileError(
-      `${where}: "falloff.power" is ${JSON.stringify(power)}; it is the exponent a pull falls off with distance by, ` +
-        'a positive number — at 0 or below the far segment pulls as hard as the near one, or harder', 'CE_COMPILE_SEGMENTS_FALLOFF_POWER_INVALID',
-    );
-  }
-  const maxBones = f.maxBones ?? SEGMENTS_DEFAULTS.maxBones;
-  if (typeof maxBones !== 'number' || !Number.isInteger(maxBones) || maxBones < 1) {
-    throw new CompileError(
-      `${where}: "falloff.maxBones" is ${JSON.stringify(maxBones)}; it is how many bones may pull one vertex, a ` +
-        'whole number of at least 1', 'CE_COMPILE_SEGMENTS_FALLOFF_MAX_BONES_INVALID',
-    );
-  }
-  const minWeight = f.minWeight ?? SEGMENTS_DEFAULTS.minWeight;
-  if (typeof minWeight !== 'number' || !Number.isFinite(minWeight) || minWeight < SEGMENTS_WEIGHT_STEP || minWeight >= 1) {
-    throw new CompileError(
-      `${where}: "falloff.minWeight" is ${JSON.stringify(minWeight)}; it is the share under which a bone's pull ` +
-        `is dropped, so it lies in ${SEGMENTS_WEIGHT_STEP}..1 with 1 excluded — at 1 or above every share is dropped, ` +
-        `and under ${SEGMENTS_WEIGHT_STEP}, one step of the 6-decimal grid weights are written on, a kept binding ` +
-        'could be written as 0', 'CE_COMPILE_SEGMENTS_FALLOFF_MIN_WEIGHT_INVALID',
-    );
-  }
-  return { power, radius: f.radius, maxBones, minWeight };
-}
-
-/**
  * The `influence` block's four fields (issue #1415), each refused by name: none
  * has a default, because the reach and the cap are judgements about this
  * cloth and the shape decides how a link enters a vertex's blend. Stated
@@ -3772,252 +3629,27 @@ function buildSegmentsAttachment(
     );
   }
 
-  // -- the influence (issue #1415), or else the falloff ----------------------
   const influence = generator.influence === undefined ? null : segmentsInfluenceOf(generator, where);
-  const falloffSpec: unknown = generator.falloff;
-  if (influence === null && (typeof falloffSpec !== 'object' || falloffSpec === null || Array.isArray(falloffSpec))) {
-    throw new CompileError(
-      `${where}: the "segments" generator states no "falloff" block. Its "radius" — added to every distance, in ` +
-        "the part's pixels — has no default, because it is a length on this art: " +
-        '"falloff": { "radius": <pixels> } is the least it takes (or an "influence" block, whose pull reaches zero ' +
-        'at its own "radius")', 'CE_COMPILE_SEGMENTS_WEIGHT_MODE_MISSING',
-    );
-  }
-  const falloff = influence === null ? segmentsFalloffOf(generator.falloff!, where) : null;
-  const threshold = generator.alpha ?? SEGMENTS_DEFAULTS.alpha;
-
-  // -- the lattice -----------------------------------------------------------
+  const options = segmentsOptions(generator, where, influence);
   const plate = partPlate(img);
   let lattice;
   try {
     lattice = buildSegmentsLattice({
       mask: { width: plate.width, height: plate.height, alpha: plateAlpha(plate) },
-      threshold,
+      threshold: options.threshold,
       cell: generator.cell,
     });
   } catch (err) {
     if (err instanceof MeshError) throw new CompileError(`${where}: ${err.message}`, 'CE_COMPILE_SEGMENTS_LATTICE_INVALID');
     throw err;
   }
-  const w = img.width;
-  const h = img.height;
-  if (att.width !== undefined && att.width !== w) {
-    throw new CompileError(`${where}: the spec says width ${att.width} and "${att.image}" measures ${w}`, 'CE_COMPILE_GENERATED_IMAGE_WIDTH_MISMATCH');
-  }
-  if (att.height !== undefined && att.height !== h) {
-    throw new CompileError(`${where}: the spec says height ${att.height} and "${att.image}" measures ${h}`, 'CE_COMPILE_GENERATED_IMAGE_HEIGHT_MISMATCH');
-  }
-
-  // -- the placement ---------------------------------------------------------
-  const slotBone = ctx.transforms.get(ctx.anchorBone);
-  // The exact frame (issue #1021) is what the segments and the vertices are
-  // MEASURED in — distances, falloff, `minWeight`, the shared-origin refusal —
-  // and the runtime's is what the vertices are BOUND through (`place`).
-  const exactSlotBone = ctx.exactFrames.get(ctx.anchorBone);
-  if (!slotBone || !exactSlotBone) throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" has no setup transform`, 'CE_COMPILE_SLOT_SETUP_TRANSFORM_MISSING');
-  let anchorAt: [number, number] = [w / 2, h / 2];
-  if (generator.anchor !== undefined) {
-    const stated = finitePair(generator.anchor);
-    if (stated === null) {
-      throw new CompileError(
-        `${where}: "anchor" is ${JSON.stringify(generator.anchor)}; it is where the slot bone sits in the part's ` +
-          'pixels, y down, as [x, y] — two finite numbers', 'CE_COMPILE_SEGMENTS_ANCHOR_INVALID',
-      );
-    }
-    anchorAt = stated;
-  }
-  const [ax, ay] = anchorAt;
-  const placeIn = (bone: BoneTransform) => (px: number, py: number): [number, number] => [
-    bone.worldX + (px - ax),
-    bone.worldY + (cropToSpineY(py, h) - cropToSpineY(ay, h)),
-  ];
-  const place = placeIn(slotBone);
-  const measuredAt = placeIn(exactSlotBone);
-
-  // -- the segments ----------------------------------------------------------
-  if (!Array.isArray(generator.bones) || generator.bones.length === 0) {
-    throw new CompileError(
-      `${where}: the "segments" generator names no bones. "bones" is the one decision this generator takes — which ` +
-        'segments may pull the part — so it lists at least one: a bone name, a chain as a list of bone names, or ' +
-        '{ "bone", "from", "to" }', 'CE_COMPILE_SEGMENTS_BONES_EMPTY',
-    );
-  }
-  const parentOf = new Map(ctx.bones.map((b) => [b.name, b.parent ?? null]));
-  const named: string[] = [];
-  const refs: MeshBoneRef[] = [];
-  const segments: EntrySegment[] = [];
-  const boneOf = (name: unknown, at: string): { index: number; transform: BoneTransform } => {
-    if (typeof name !== 'string' || !parentOf.has(name)) {
-      throw new CompileError(`${where}: ${at} names mesh bone ${JSON.stringify(name)}, which is not in the rig's bone list`, 'CE_COMPILE_SEGMENTS_BONE_UNKNOWN');
-    }
-    let index = named.indexOf(name);
-    if (index < 0) {
-      index = named.length;
-      named.push(name);
-      refs.push(meshBoneRef(name, where, ctx));
-    }
-    return { index, transform: ctx.exactFrames.get(name)! };
-  };
-  const tipOf = (name: string, transform: BoneTransform, at: string, chained: boolean): [number, number] => {
-    const length = ctx.bones.find((b) => b.name === name)?.length ?? 0;
-    if (!(length > 0)) {
-      throw new CompileError(
-        `${where}: ${at} names bone "${name}", which has no "length"${chained ? ' and is the last link of its chain' : ''}, ` +
-          'so it has an origin and no segment. Give the bone a "length" (its segment runs from its origin to that ' +
-          'tip, along its setup rotation), ' +
-          (chained ? 'end the chain on a bone that has one, ' : 'name it inside a chain whose next link says where it ends, ') +
-          'or state the segment outright as { "bone", "from", "to" }', 'CE_COMPILE_SEGMENTS_BONE_LENGTH_MISSING',
-      );
-    }
-    return toWorld(transform, length, 0);
-  };
-  generator.bones.forEach((entry: unknown, i: number) => {
-    const at = `"bones"[${i}]`;
-    if (typeof entry === 'string') {
-      const { index, transform } = boneOf(entry, at);
-      segments.push({ bone: index, entry: i, a: [transform.worldX, transform.worldY], b: tipOf(entry, transform, at, false) });
-      return;
-    }
-    if (Array.isArray(entry)) {
-      if (entry.length === 0) {
-        throw new CompileError(`${where}: ${at} is an empty chain; a chain lists its bones root first, at least one`, 'CE_COMPILE_SEGMENTS_CHAIN_EMPTY');
-      }
-      const links = entry.map((name: unknown, k: number) => ({ name, ...boneOf(name, `${at}[${k}]`) }));
-      links.forEach((link, k) => {
-        const name = link.name as string;
-        const origin: [number, number] = [link.transform.worldX, link.transform.worldY];
-        if (k === links.length - 1) {
-          segments.push({ bone: link.index, entry: i, a: origin, b: tipOf(name, link.transform, `${at}[${k}]`, true) });
-          return;
-        }
-        const next = links[k + 1];
-        const nextName = next.name as string;
-        let cursor = parentOf.get(nextName) ?? null;
-        while (cursor !== null && cursor !== name) cursor = parentOf.get(cursor) ?? null;
-        if (cursor === null) {
-          throw new CompileError(
-            `${where}: ${at} chains "${name}" to "${nextName}", and "${nextName}" is not under "${name}" in the bone ` +
-              `tree — a chain runs down the skeleton, each link a descendant of the one before it. List the chain ` +
-              'root first, or name the two bones as separate entries', 'CE_COMPILE_SEGMENTS_CHAIN_ORDER_INVALID',
-          );
-        }
-        const b: [number, number] = [next.transform.worldX, next.transform.worldY];
-        if (b[0] === origin[0] && b[1] === origin[1]) {
-          throw new CompileError(
-            `${where}: ${at} chains "${name}" to "${nextName}", and the two bones share their setup origin ` +
-              `(${origin[0]}, ${origin[1]}), so the link has no length and no direction to weight along. Give ` +
-              `"${nextName}" its own position, or name "${name}" alone with a "length"`, 'CE_COMPILE_SEGMENTS_CHAIN_ZERO_LENGTH',
-          );
-        }
-        segments.push({ bone: link.index, entry: i, a: origin, b });
-      });
-      return;
-    }
-    if (typeof entry === 'object' && entry !== null) {
-      const span = entry as { bone?: unknown; from?: unknown; to?: unknown };
-      const { index } = boneOf(span.bone, `${at}.bone`);
-      const from = finitePair(span.from);
-      const to = finitePair(span.to);
-      if (from === null || to === null) {
-        throw new CompileError(
-          `${where}: ${at} states a segment whose ${from === null ? '"from"' : '"to"'} is ` +
-            `${JSON.stringify(from === null ? span.from : span.to)}; both ends are [x, y] in the part's pixels, y down`, 'CE_COMPILE_SEGMENTS_ENDPOINT_INVALID',
-        );
-      }
-      segments.push({ bone: index, entry: i, a: measuredAt(from[0], from[1]), b: measuredAt(to[0], to[1]) });
-      return;
-    }
-    throw new CompileError(
-      `${where}: ${at} is ${JSON.stringify(entry)}; an entry is a bone name, a chain as a list of bone names, or ` +
-        '{ "bone", "from", "to" }', 'CE_COMPILE_SEGMENTS_ENTRY_INVALID',
-    );
+  const { geometry, vertices, report, boundBones, w, h } = segmentsGeometry({
+    att, generator, placeholder, where, ctx, img, plate, lattice, options,
+    boneRef: (name) => meshBoneRef(name, where, ctx),
   });
-
-  // -- the weights -----------------------------------------------------------
-  let capped = 0;
-  let widest = 0;
-  const weights: MeshVertexWeight[][] = lattice.points.map(([px, py], v) => {
-    if (influence !== null) {
-      const reached = influenceShares(measuredAt(px, py), segments, influence);
-      if ('weights' in reached) {
-        if (reached.inReach > influence.max) capped++;
-        widest = Math.max(widest, reached.inReach);
-        return reached.weights;
-      }
-      throw new CompileError(
-        `${where}: vertex ${v}, at (${px}, ${py}) in the part's pixels, is reached by no link — the nearest is ` +
-          `"${named[reached.nearest.bone]}" at ${reached.nearest.distance.toFixed(4)}, and "influence.radius" is ` +
-          `${influence.radius}${influence.across ? '' : ' (with "across": false, the nearest entry\'s links only)'}. ` +
-          'A vertex needs a link, and rigc will not hand it one the reach does not: raise "radius" over that distance, ' +
-          'or name a segment nearer this part of the art', 'CE_COMPILE_SEGMENTS_VERTEX_UNREACHED',
-      );
-    }
-    const got = segmentShares(measuredAt(px, py), segments, falloff!);
-    if ('weights' in got) return got.weights;
-    const { maxBones, minWeight } = falloff!;
-    throw new CompileError(
-      `${where}: vertex ${v}, at (${px}, ${py}) in the part's pixels, keeps no bone — the ${got.dropped.length} ` +
-        `strongest pull(s) share it as ${got.dropped.map((d) => `"${named[d.bone]}" ${d.share.toFixed(4)}`).join(', ')}, ` +
-        `and every one is under "minWeight" ${minWeight}. A vertex needs a bone, and rigc will not pick one the ` +
-        `falloff dropped: lower "minWeight" to ${(1 / maxBones).toFixed(4)} or under (1 / "maxBones", which the ` +
-        'strongest share can never fall below), or name a segment nearer this part of the art', 'CE_COMPILE_SEGMENTS_VERTEX_WEIGHTS_DROPPED',
-    );
-  });
-  const geometry: MeshGeometry = {
-    kind: 'segments',
-    points: lattice.points,
-    uvs: lattice.uvs,
-    triangles: lattice.triangles,
-    weights,
-    hullVertices: lattice.hullVertices,
-  };
-  const vertices = bindWeightedVertices(geometry, place, {
-    anchor: meshBoneRef(ctx.anchorBone, where, ctx),
-    controls: refs,
-  });
-
-  // -- the report ------------------------------------------------------------
-  let maxInfluence = 0;
-  let totalInfluence = 0;
-  let singleBone = 0;
-  const bound = new Set<number>();
-  for (const vertex of weights) {
-    maxInfluence = Math.max(maxInfluence, vertex.length);
-    totalInfluence += vertex.length;
-    if (vertex.length === 1) singleBone++;
-    for (const e of vertex) bound.add(e.control ?? 0);
-  }
-  const fit = measureAuthoredMeshFit(
-    { width: plate.width, height: plate.height, alpha: plateAlpha(plate) },
-    threshold,
-    lattice.points,
-    lattice.triangles,
-  );
   ctx.meshBones.add(ctx.anchorBone);
-  for (const k of [...bound].sort((a, b) => a - b)) ctx.meshBones.add(named[k]);
-  ctx.meshes.push({
-    slot: ctx.slotName,
-    kind: 'segments',
-    attachments: [placeholder],
-    vertices: lattice.points.length,
-    triangles: lattice.triangles.length / 3,
-    bones: [...named],
-    coverage: f32(fit.coverage),
-    overshoot: fit.overshoot,
-    influence: {
-      maxBones: maxInfluence,
-      meanBones: f32(totalInfluence / weights.length),
-      singleBone,
-      bound: named.filter((_, k) => bound.has(k)),
-      cell: generator.cell,
-      cols: lattice.report.cols,
-      rows: lattice.report.rows,
-      artCells: lattice.report.artCells,
-      keptCells: lattice.report.keptCells,
-      islands: lattice.report.islands,
-      ...(influence === null ? {} : { reach: { ...influence, capped, widest } }),
-    },
-  });
+  for (const name of boundBones) ctx.meshBones.add(name);
+  ctx.meshes.push(report);
   return {
     kind: 'mesh',
     ...meshTextureKeys(att, placeholder),
@@ -4199,47 +3831,6 @@ function buildContourAttachment(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// rig-declared constraints
-// ---------------------------------------------------------------------------
-
-/** The rig-constraint shape as this file consumes it: a name, a type, and fields. */
-type RigConstraintInput = { name: string; type: string } & Record<string, unknown>;
-
-/** The six property names a transform constraint may map between (`:241`, `:521`). */
-const TRANSFORM_PROPERTIES = ['rotate', 'x', 'y', 'scaleX', 'scaleY', 'shearY'];
-
-/**
- * How far past a boundary an end of a `rotate` slider's driving range may sit
- * before the refusal below fires, in degrees.
- *
- * ⭐ **Outward at both ends**, which is the whole reason it is named: 0° and 360°
- * are the two values an author of a face axis or a full-circle dial actually aims
- * at, and `from − to / scale` is three authored numbers and a division, so an
- * intended 0° can arrive as `-1e-13` and an intended 360° as `360.0000000001`.
- * The slack exists so arithmetic noise around either aim is not a refusal.
- *
- * Nothing is tuned. The failure it separates from is gross: a wrapped reading
- * moves the applied time by `360 · scale`.
- */
-const SLIDER_WRAP_SLACK = 1e-6;
-
-/** What a constraint's names resolve against. */
-interface ConstraintContext {
-  boneNames: Set<string>;
-  slotNames: Set<string>;
-  /** slot -> the skins whose table gives that slot a path attachment. */
-  pathSlots: Map<string, string[]>;
-  /** Animations the motion spec declares — a slider names one of them. */
-  animationNames: Set<string>;
-  /**
-   * The duration each of those declares, which is what turns a slider's
-   * `from`/`to`/`scale` into the range of driving values that can reach a frame.
-   * Only the slider's 360° refusal reads it.
-   */
-  animationDurations: Map<string, number>;
-}
-
 /**
  * 4.3 puts every constraint in one array and branches on `type`. An entry whose
  * type matches no case is dropped with no error and no `default:` branch, so an
@@ -4247,578 +3838,16 @@ interface ConstraintContext {
  */
 function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintContext): ModelConstraint {
   const where = `rig constraint "${spec.name}"`;
-  const boneNames = ctx.boneNames;
-  const needBone = (name: unknown, field: string): string => {
-    if (typeof name !== 'string' || !boneNames.has(name)) {
-      throw new CompileError(`${where}: ${field} names ${JSON.stringify(name)}, which the rig does not declare as a bone`, 'CE_COMPILE_CONSTRAINT_BONE_UNKNOWN');
-    }
-    return name;
-  };
-  /**
-   * One of the enum names the parser's `Utils.enumValue` can resolve.
-   *
-   * The rule is exactly `enumValue`'s own: only the first letter's case is free,
-   * because that is the single character it normalises. Anything else resolves to
-   * `undefined` and is assigned without a word, and the constraint then runs a
-   * mode nobody chose — see `RIG_PATH_POSITION_MODES`.
-   */
-  const needEnum = (value: unknown, field: string, allowed: readonly string[]): string => {
-    if (typeof value !== 'string' || !allowed.includes(value.charAt(0).toUpperCase() + value.slice(1))) {
-      throw new CompileError(
-        `${where}: ${field} is ${JSON.stringify(value)}; known: ${allowed.join(', ')} (only the first letter's case is ` +
-          "free — the parser's enumValue uppercases that one character and nothing else, and an unresolved name " +
-          'becomes undefined without an error)', 'CE_COMPILE_CONSTRAINT_ENUM_UNKNOWN',
-      );
-    }
-    return value;
-  };
-  const needNumber = (value: unknown, field: string): number => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      throw new CompileError(`${where}: ${field} is ${JSON.stringify(value)}, which is not a finite number`, 'CE_COMPILE_CONSTRAINT_NUMBER_NONFINITE');
-    }
-    return value;
-  };
-  // The constraint's fields under their spec names; `made` puts the kind the
-  // branch has established and the name on them. `name, type` first and each
-  // kind's field order are the emitter's (`emitConstraint`).
-  const out: Record<string, unknown> = {};
-  const made = (kind: ModelConstraintKind): ModelConstraint => ({ kind, name: spec.name, declaredIn: 'rig', ...out });
-  const copy = (fields: readonly string[]) => {
-    for (const field of fields) {
-      const v = spec[field];
-      if (v !== undefined) out[field] = typeof v === 'number' ? f32(v) : v;
-    }
-  };
-  const boneList = (): string[] => {
-    const list = spec.bones;
-    if (!Array.isArray(list) || list.length === 0) {
-      throw new CompileError(`${where}: a ${spec.type} constraint needs a non-empty "bones" array`, 'CE_COMPILE_CONSTRAINT_BONES_EMPTY');
-    }
-    return list.map((name, i) => needBone(name, `bones[${i}]`));
-  };
-
-  if (spec.type === 'ik') {
-    out.bones = boneList();
-    out.target = needBone(spec.target, 'target');
-    // `scaleY` is the `ScaleYMode` enum, not a number or a flag: the parser runs
-    // it through `Utils.enumValue` (`:150`), which resolves an unknown name to
-    // `undefined` and assigns it without a word. Out of `copy` for that reason —
-    // see `RIG_SCALE_Y_MODES`.
-    if (spec.scaleY !== undefined) out.scaleY = needEnum(spec.scaleY, 'scaleY', RIG_SCALE_Y_MODES);
-    copy(['mix', 'softness', 'bendPositive', 'compress', 'stretch', 'skin']);
-    return made('ik');
-  }
-  if (spec.type === 'transform') {
-    out.bones = boneList();
-    out.source = needBone(spec.source, 'source');
-    const properties = spec.properties as Record<string, { to?: Record<string, unknown> }> | undefined;
-    for (const [from, entry] of Object.entries(properties ?? {})) {
-      // The parser THROWS on a name outside the six, which is one of the few
-      // places in this format that does not fail silently — but it throws at load
-      // time, in the consumer's process, and that is late.
-      if (!TRANSFORM_PROPERTIES.includes(from)) {
-        throw new CompileError(`${where}: properties has "${from}"; known: ${TRANSFORM_PROPERTIES.join(', ')}`, 'CE_COMPILE_TRANSFORM_PROPERTY_UNKNOWN');
-      }
-      for (const to of Object.keys(entry?.to ?? {})) {
-        if (!TRANSFORM_PROPERTIES.includes(to)) {
-          throw new CompileError(`${where}: properties.${from}.to has "${to}"; known: ${TRANSFORM_PROPERTIES.join(', ')}`, 'CE_COMPILE_TRANSFORM_TO_PROPERTY_UNKNOWN');
-        }
-      }
-    }
-    if (properties !== undefined) out.properties = properties;
-    copy([
-      'localSource',
-      'localTarget',
-      'additive',
-      'clamp',
-      'rotation',
-      'x',
-      'y',
-      'scaleX',
-      'scaleY',
-      'shearY',
-      'mixRotate',
-      'mixX',
-      'mixY',
-      'mixScaleX',
-      'mixScaleY',
-      'mixShearY',
-      'skin',
-    ]);
-    return made('transform');
-  }
-  if (spec.type === 'path') {
-    out.bones = boneList();
-    // The parser throws `Couldn't find slot X for path constraint Y` on a miss —
-    // loud, but in the consumer's process. The silent half is the one below it.
-    const slot = spec.slot;
-    if (typeof slot !== 'string' || !ctx.slotNames.has(slot)) {
-      throw new CompileError(`${where}: slot names ${JSON.stringify(slot)}, which the rig does not declare as a slot`, 'CE_COMPILE_CONSTRAINT_SLOT_UNKNOWN');
-    }
-    if (!ctx.pathSlots.has(slot)) {
-      // `PathConstraint.update` opens with
-      // `if (!(attachment instanceof PathAttachment)) return`, so a constraint
-      // aimed at a slot that never shows a path does nothing whatsoever — no
-      // error, no warning, and every mix in the file still says it is on.
-      throw new CompileError(
-        `${where}: slot "${slot}" has no path attachment in any skin, so the constraint has no curve to follow — ` +
-          'PathConstraint.update returns immediately unless the slot\'s attachment is a path, which means this ' +
-          'constraint would load, report every mix it was given, and move nothing. ' +
-          'Give that slot an attachment with "type": "path".', 'CE_COMPILE_PATH_CONSTRAINT_SLOT_NO_PATH',
-      );
-    }
-    out.slot = slot;
-    for (const [field, allowed] of [
-      ['positionMode', RIG_PATH_POSITION_MODES],
-      ['spacingMode', RIG_PATH_SPACING_MODES],
-      ['rotateMode', RIG_PATH_ROTATE_MODES],
-    ] as const) {
-      if (spec[field] !== undefined) out[field] = needEnum(spec[field], field, allowed);
-    }
-    for (const field of ['rotation', 'position', 'spacing', 'mixRotate', 'mixX', 'mixY'] as const) {
-      if (spec[field] !== undefined) out[field] = f32(needNumber(spec[field], field));
-    }
-    copy(['skin']);
-    return made('path');
-  }
-  if (spec.type === 'slider') {
-    // ⭐ The one field in a rig spec that points at the MOTION spec. It is
-    // resolved in a second pass over the constraints array once the animations
-    // are read (`:495-507`) and a miss throws `Slider animation not found`, so
-    // the refusal here is what turns that into a message naming both files.
-    const animation = spec.animation;
-    if (typeof animation !== 'string' || animation.length === 0) {
-      throw new CompileError(
-        `${where}: a slider needs an "animation" — the animation it applies. Without one the parser's second pass ` +
-          'over the constraints array throws `Slider animation not found`.', 'CE_COMPILE_SLIDER_ANIMATION_MISSING',
-      );
-    }
-    if (!ctx.animationNames.has(animation)) {
-      const known = [...ctx.animationNames];
-      throw new CompileError(
-        `${where}: applies animation "${animation}", which the motion spec does not declare` +
-          (known.length ? ` (it declares: ${known.join(', ')})` : ' (it declares none at all)'), 'CE_COMPILE_SLIDER_ANIMATION_UNKNOWN',
-      );
-    }
-    // 🔁 The editor keeps a slider's animation by index and re-sorts the object
-    // the file lists array-index names first in (issue #1040, measured).
-    const repointed = sliderAnimationTheEditorRepoints(animation, [...ctx.animationNames]);
-    if (repointed !== null) {
-      const spelled = repointed.indexNames.map((name) => `"${name}"`).join(', ');
-      throw new CompileError(
-        `${where}: applies animation "${animation}", which the Spine file lists at index ${repointed.fileIndex} of ` +
-          `its animations and the Spine editor sorts to index ${repointed.editorIndex} — so an editor import ` +
-          `repoints this slider to "${repointed.becomes}", in a file that still parses and gates green. A JSON object ` +
-          `lists every array-index key (${spelled} here) before the rest, the editor re-sorts the animations into its ` +
-          'own order on import, and a slider holds its animation by index (measured on Spine 4.3.26; AUTHORING R10). ' +
-          `Rename ${spelled} so no animation name is a plain non-negative integer — a prefix or a leading zero ` +
-          `("a${repointed.indexNames[0]}", "0${repointed.indexNames[0]}") puts the file's order and the editor's in step.`, 'CE_COMPILE_SLIDER_ANIMATION_EDITOR_ORDER',
-      );
-    }
-    out.animation = animation;
-    for (const field of ['additive', 'loop'] as const) {
-      if (spec[field] !== undefined) out[field] = spec[field];
-    }
-    if (spec.mix !== undefined) out.mix = f32(needNumber(spec.mix, 'mix'));
-    // `bone` is the switch between the two models, so the fields of the model
-    // that was NOT chosen are refused rather than emitted: the parser reads
-    // `time` only in the `else` branch and the property fields only in the `if`,
-    // so the losing half is data no runtime will ever look at.
-    const timeSide = ['time'] as const;
-    const boneSide = ['property', 'from', 'to', 'scale', 'max', 'local'] as const;
-    if (spec.bone !== undefined) {
-      out.bone = needBone(spec.bone, 'bone');
-      const property = spec.property;
-      if (typeof property !== 'string' || !RIG_FROM_PROPERTIES.includes(property as (typeof RIG_FROM_PROPERTIES)[number])) {
-        throw new CompileError(
-          `${where}: drives off bone "${String(spec.bone)}" but its property is ${JSON.stringify(property)}; ` +
-            `known: ${RIG_FROM_PROPERTIES.join(', ')} (the parser throws on anything else)`, 'CE_COMPILE_SLIDER_BONE_PROPERTY_UNKNOWN',
-        );
-      }
-      out.property = property;
-      for (const field of ['from', 'to', 'scale', 'max'] as const) {
-        if (spec[field] !== undefined) out[field] = f32(needNumber(spec[field], field));
-      }
-      if (spec.local !== undefined) out.local = spec.local;
-      if (spec.scale !== undefined && spec.scale === 0) {
-        // time = to + (value - from) * 0, so the slider holds one frame forever.
-        throw new CompileError(`${where}: scale is 0, so the bone's property cannot move the slider's time at all`, 'CE_COMPILE_SLIDER_SCALE_ZERO');
-      }
-      // The window of driving values that can reach a frame at all, and the two
-      // functions every figure in the two reader clauses below comes off.
-      //
-      // ⭐ **One copy, read by both readers** (issue #657). The circle owned
-      // this arithmetic while it was the only reader with a bound; the world
-      // `scale` readers have a floor at 0 and the same mapping carries them
-      // there, so the second clause reads these numbers instead of computing its
-      // own. That is the rule this clause has already paid for twice — #417
-      // tested one end because its fixture only left the circle at that end, and
-      // #431 wrapped by one subtraction because every fixture sat within a turn
-      // — and a second copy with a sign edited is exactly the shape both took.
-      const fromValue = spec.from === undefined ? 0 : needNumber(spec.from, 'from');
-      const toTime = spec.to === undefined ? 0 : needNumber(spec.to, 'to');
-      const perUnit = spec.scale === undefined ? 1 : needNumber(spec.scale, 'scale');
-      const duration = ctx.animationDurations.get(animation) ?? 0;
-      /** The driving value that maps to the animation's first frame, and to its last. */
-      const atStart = fromValue - toTime / perUnit;
-      const atEnd = fromValue + (duration - toTime) / perUnit;
-      const lowest = Math.min(atStart, atEnd);
-      const highest = Math.max(atStart, atEnd);
-      /**
-       * The time this mapping puts a driving value at, before the runtime
-       * touches it — the one arithmetic every figure below comes off.
-       *
-       * ⚠️ **Computed, not asserted** (issue #423). The circle's clause used to
-       * end *"— outside the animation's Ds. With `loop`: false that is
-       * `Math.max(0, time)` holding the last frame; with `loop`: true it wraps
-       * to some other frame"*, which states a consequence rather than measuring
-       * one — and is flatly false for a range spanning a full turn, where the
-       * wrapped reading lands INSIDE the animation. It also printed both loop
-       * modes and left the reader to pick. A message that hedges is a message
-       * that has not measured.
-       */
-      const timeAt = (value: number): number => toTime + (value - fromValue) * perUnit;
-      /** That time clamped into the animation — the frame a pose actually holds. */
-      const intoFrame = (time: number): number => Math.min(Math.max(time, 0), duration);
-      // ⚠️ `local: false` reads the bone's WORLD rotation, and `FromRotate.value`
-      // (`TransformConstraintData.js`) ends
-      //
-      //   let value = Math.atan2(source.c / sy, source.a / sx) * radDeg + …;
-      //   if (value < 0) value += 360;
-      //
-      // `Math.atan2` returns `(-180, 180]` and the `offsets` a slider hands that
-      // reader are `Slider.offsets`, a private all-zero array — so **`[0, 360)`
-      // is the whole of what it can ever produce**. A driving value outside that
-      // is one the runtime never returns: it arrives 360° away, and
-      // `time = to + (value - from) * scale` then lands far outside the
-      // animation. A yaw axis with its neutral at 0° — the natural way to author
-      // a face — therefore has its entire negative half pinned to one frame, and
-      // nothing anywhere says so (issue #402).
-      //
-      // ⭐ Refused here rather than documented, and rather than left to the gate,
-      // for three reasons. The failure is invisible AND total, so a note in a
-      // guide is read after the loss rather than before it. The fix is one field
-      // in the rig spec, which is the file this message can name — an artifact
-      // -side assertion would have to name the emitted `local`/`offset` fields the
-      // author never typed. And the arithmetic that proves it needs the
-      // animation's declared DURATION, which is a motion-spec fact the compiler
-      // has in front of it: the range of driving values that can reach a frame is
-      // exactly `[to, to + duration]` mapped back through `scale`.
-      //
-      // ⚠️ **Both ends, out of one piece of arithmetic** (issue #417). As #405
-      // landed it, `highest` was computed and never tested, so a range running
-      // PAST 360° — `"from": 300, "scale": 0.005` over a 1 s animation asks for
-      // 300°..500° — compiled clean with everything above 360° just as dead: turn
-      // the bone to 500° and its world rotation is 140°, read as 140°, mapped to
-      // a time nowhere near the one the author meant. A copy-pasted second branch
-      // with a sign edited is how such a pair drifts apart, so the two ends share
-      // `dead` below and every number in the message comes off it.
-      //
-      // ⭐ **And the line is PAST 360°, not at it** — measured before it was
-      // written, because the two are one degree of arc apart and only one of them
-      // costs an author anything. A range ending exactly on 360° misses exactly
-      // one value, its own supremum, and that value is not a dial position: a
-      // bone at 360° IS a bone at 0°, reads within 5.3e-6° of it and poses the
-      // skeleton identically. Swept through spine-core over 0°..360° at 0.1°, a
-      // `from: 0, scale: 0.0025` dial on a 0.9 s animation lands every reading
-      // within **1.7e-8 s** of the time the mapping asks for, and on `loop: true`
-      // the endpoint is not even distinct — the circle closes on 0.900000 s
-      // exactly. Above 360° the dead set has width instead: 300°..500° reaches
-      // only 0.000 s..0.2995 s of its own 1 s animation, and the dial positions
-      // an author would set for the top 140° of it are read as something else and
-      // land on a wrong frame. That silent wrong answer is the hazard, and it
-      // starts strictly above 360.
-      //
-      // The refusal is deliberately narrow: `rotate` only, because `FromRotate` is
-      // the one property whose reader wraps, and only when the range actually
-      // runs outside `[0, 360]`, because a dial inside that circle — 20°..340°,
-      // or the whole turn 0°..360° — is how you write this axis under
-      // `local: false` and it works.
-      if (property === 'rotate' && spec.local !== true) {
-        // Which end of the circle the range leaves. One record, so the end, its
-        // reading, the time it lands on and the two clauses that name the side
-        // are derived once rather than twice.
-        //
-        // The two tests ARE each other's mirror, and that is deliberate: each
-        // gives its own boundary — 0° and 360°, the two values an author aims at
-        // — the same outward slack, so only a range that genuinely leaves the
-        // closed circle `[0, 360]` is refused.
-        const dead =
-          lowest < -SLIDER_WRAP_SLACK
-            ? {
-                end: lowest,
-                side: 'below 0°',
-                repair: 'move the range so it does not cross 0°',
-              }
-            : highest > 360 + SLIDER_WRAP_SLACK
-              ? {
-                  end: highest,
-                  side: 'past 360°',
-                  repair: 'move the range so it does not run past 360°',
-                }
-              : null;
-        if (dead !== null) {
-          /**
-           * What `FromRotate.value` actually returns for a bone at that end: a
-           * MODULO, not one subtraction (issue #431).
-           *
-           * 🚨 `lowest + 360` / `highest - 360` is right only while the range
-           * stays within one turn of the circle, which every fixture in this
-           * tree happened to be. Further out it printed a number the reader
-           * cannot return, inside a refusal whose entire subject is which
-           * readings the reader CAN return: `from: -500, scale: 0.005` over a
-           * 1 s animation said *"the bone at -500.000° is read as -140.000° and
-           * maps to time 1.800s"*, and -140° is not in `[0, 360)` at all. Both
-           * figures in that sentence were wrong. Measured through spine-core,
-           * a bone parked at -500° drives `Slider.appliedPose.time` to
-           * 3.600000s — the same six decimals a bone parked at 220° drives it
-           * to — so the reading is 220° and the time is 3.600s.
-           *
-           * ⭐ Derived off `dead.end` rather than inside the two branches, so
-           * the wrap is written ONCE. That is what #424 collapsed the two ends
-           * into one record for, and a second copy of `% 360` with a sign
-           * edited is how the pair drifts apart again.
-           *
-           * ⚠️ The consequence clause below does NOT go through here and does
-           * not need to: `reachLo`/`reachHi` intersect the driving window with
-           * `[0, 360)` directly, which is the same set however many turns out
-           * the window sits. Swept through spine-core at 0.1° over the whole
-           * circle on both a beyond-a-turn low range (-500°..-300°) and a
-           * beyond-`+720°` high one (100°..900°), the held fraction and the
-           * frame the held arc pins to are the ones this clause names — 100.0%
-           * at 1.000s and 27.8% at 0.000s — and the runtime's own applied time
-           * tracks the closed form to 3.3e-8s.
-           */
-          const readAs = ((dead.end % 360) + 360) % 360;
-          const lands = timeAt(readAs);
-          // `[0, 360)` is the whole of what `FromRotate.value` returns (issue
-          // #417), so the readings that reach the animation at all are that
-          // circle met with the driving window `lowest`..`highest` the range
-          // clause above already prints. A second derivation beside these two
-          // numbers is exactly how a pair drifts, which is why #417 collapsed
-          // the two ends into one `dead` record in the first place.
-          const reachLo = Math.max(0, lowest);
-          const reachHi = Math.min(360, highest);
-          const reaches = reachLo <= reachHi;
-          const reachA = intoFrame(timeAt(reachLo));
-          const reachB = intoFrame(timeAt(reachHi));
-          const span = `${Math.min(reachA, reachB).toFixed(3)}s..${Math.max(reachA, reachB).toFixed(3)}s`;
-          // ⭐ Exactly ONE arc of the circle is ever left over, and that is what
-          // lets the message name one bound and one frame instead of a set: the
-          // refusal means `[lowest, highest]` already runs off one end of
-          // `[0, 360)`, so the part of the circle outside it is a single run.
-          // (Both ends outside means the whole circle reaches — `dead` is 0° wide
-          // — and neither end outside is not a refusal at all.)
-          const dark = reaches ? 360 - (reachHi - reachLo) : 360;
-          const heldAt = intoFrame(timeAt(reachLo > 0 ? 0 : 360));
-          const arc = !reaches
-            ? 'every reading'
-            : reachLo > 0
-              ? `every reading below ${reachLo.toFixed(3)}°`
-              : `every reading above ${reachHi.toFixed(3)}°`;
-          /**
-           * How much of the range is a bone position no reader ever returns:
-           * the WIDTH of `[lowest, highest]` lying outside `[0, 360]` (issue
-           * #434).
-           *
-           * 🚨 `-lowest` / `highest - 360` is the distance from the boundary to
-           * the FAR end, and that equals the dead width only while the range
-           * STRADDLES the boundary. A range lying wholly outside had the gap
-           * between the boundary and its NEAR end counted too: `400°..500°` —
-           * inside one turn and reachable today — was told `140.000°` of it is
-           * dead, wider than the 100° range itself, and `-500°..-300°` was told
-           * `500.000°` against a true 200°. Clamping the near end to the
-           * boundary is the whole of the fix, and it moves ONLY the ranges that
-           * lie wholly outside: measured, a range straddling either boundary, a
-           * range ending exactly on one, and a range hanging off both at once
-           * all print what they printed before. `PS45` is the two that move and
-           * `PS46` is the four that must not.
-           *
-           * ⭐ **Third instance of one shape in this clause.** #417 tested one
-           * end of the range because its fixture only ever left the circle at
-           * that end; #431 wrapped by a single subtraction because every
-           * fixture sat within one turn; this measured to the far end because
-           * `PS42` — the only control that reads this string — straddles 360°,
-           * where the two arithmetics agree to the bit. Every time, a
-           * computation right about the case its fixture happened to be and
-           * silent about the case beside it, with no second fixture standing
-           * anywhere else to say so.
-           *
-           * ⭐ Why it read as a measurement rather than as a bug: the wrong
-           * figure is always a number ALREADY IN THE SENTENCE. Past 360°,
-           * `highest - 360` reproduces `readAs` — `400°..500°` printed the same
-           * `140.000°` twice, once as the reading and once as a width. Below 0°,
-           * `-lowest` reproduces `dead.end` with its sign dropped.
-           *
-           * ⚠️ Each term stays BEHIND the test that says its side is the one
-           * that crossed, and those guards are load-bearing rather than tidy —
-           * measured, not argued. Drop `lowest < 0` and the low term on
-           * `400°..500°` is `Math.min(0, 500) - 400 = -400`, a negative
-           * contribution to a width: the refusal prints `-300.000°`, and
-           * `300°..500°` and `100°..900°` move to `-160.000°` and `440.000°`.
-           * Drop `highest > 360` and `-340°..-305°` prints `-630.000°`. Neither
-           * is a width, and a width is what the sentence says it is.
-           */
-          const outside =
-            (lowest < 0 ? Math.min(0, highest) - lowest : 0) + (highest > 360 ? highest - Math.max(360, lowest) : 0);
-          // ⚠️ WHICH consequence the runtime produces is the slider's own `loop`,
-          // read rather than guessed: `Slider.js:63-66` is
-          // `p.time = duration + (p.time % duration)` when it is true and
-          // `Math.max(0, p.time)` when it is false, so a reading held on one
-          // frame under the second is replayed from elsewhere under the first and
-          // nothing is dead in time at all. Swept through spine-core at 0.1° over
-          // the whole circle before this was written, both ways.
-          const consequence =
-            spec.loop === true
-              ? `Nothing is held: "loop": true wraps the time as \`duration + (time % duration)\`, so the ` +
-                `${outside.toFixed(3)}° of the range ${dead.side} selects nothing a reading inside the circle does ` +
-                'not already select.'
-              : !reaches
-                ? `This dial reaches none of the animation's ${duration}s — the whole circle is held on the frame at ` +
-                  `${heldAt.toFixed(3)}s.`
-                : dark === 0
-                  ? `This dial reaches only ${span} of the animation's ${duration}s, and no reading of the circle ` +
-                    'reaches the rest of it.'
-                  : `This dial reaches only ${span} of the animation's ${duration}s, and ` +
-                    `${((dark / 360) * 100).toFixed(1)}% of the circle — ${arc} — is held on the frame at ` +
-                    `${heldAt.toFixed(3)}s.`;
-          throw new CompileError(
-            `${where}: drives off bone "${String(spec.bone)}" rotate with "local": false, and the driving values ` +
-              `that reach animation "${animation}" (0s..${duration}s) run from ${lowest.toFixed(3)}° to ${highest.toFixed(3)}°. ` +
-              'A world rotation is read through `FromRotate.value`, which ends `if (value < 0) value += 360`, so the bone ' +
-              `at ${dead.end.toFixed(3)}° is read as ${readAs.toFixed(3)}° and maps to time ${lands.toFixed(3)}s. ` +
-              `${consequence} The whole part of the range ${dead.side} is dead and ` +
-              'nothing at runtime reports it. Add `"local": true` to read the bone\'s own rotation signed and unwrapped — ' +
-              `that is the form a face axis wants — or ${dead.repair}.`, 'CE_COMPILE_SLIDER_WORLD_ROTATION_DEAD_RANGE',
-          );
-        }
-      }
-      // ⚠️ `local: false` reads the bone's WORLD scale, and `FromScaleX.value`
-      // / `FromScaleY.value` (`TransformConstraintData.js`) are
-      //
-      //   const a = source.a / skeleton.scaleX, c = source.c / skeleton.scaleY;
-      //   return Math.sqrt(a * a + c * c) + offsets[TransformConstraintData.SCALEX];
-      //
-      // — a MAGNITUDE. The driven field is in both terms, so the reading is
-      // `|value|` and `[0, ∞)` is the whole of what that reader can return. The
-      // floor is REACHED rather than approached (a bone whose own scale, or
-      // whose parent's, is 0 reads exactly 0), which is why a range whose bottom
-      // is exactly 0 stays legal and only one that dips below it is refused.
-      //
-      // 🚨 **Below the floor the axis does not go dead, it FOLDS** (issue #657),
-      // and that is why this is a second clause rather than the circle with
-      // another property name in it. A reading the range cannot reach is one
-      // frame pinned; a reading it reaches TWICE is two dial positions posing
-      // the same face, so the message has to name the mirror rather than a dead
-      // arc. Measured through spine-core on `from: 0, to: 0.5, scale: 0.25` over
-      // a 1 s animation — driving window −2..+2 — the applied time at −2.000,
-      // −1.500, −1.000 and −0.500 is 1.000000s, 0.875000s, 0.750000s and
-      // 0.625000s: the same six decimals the dial at +2.000, +1.500, +1.000 and
-      // +0.500 applies, with the posed bone matching to the digit. The same rig
-      // read `local: true` sweeps −2 → +2 monotonically from 0.000000s, which is
-      // what makes that repair worth naming.
-      //
-      // ⭐ **No loop branch, and that is measured rather than economised.** The
-      // circle's consequence turns on `Slider.loop` because a held frame is held
-      // only under `Math.max(0, time)`; a fold is not a clamp, so `loop: true`
-      // cannot undo it — the same ±1.500 pair applies 1.875000s either way.
-      if ((property === 'scaleX' || property === 'scaleY') && spec.local !== true && lowest < -SLIDER_WRAP_SLACK) {
-        /** What the reader returns for a bone parked at the bottom of the range: the magnitude. */
-        const readAs = Math.abs(lowest);
-        const lands = timeAt(readAs);
-        // The readings that reach the animation are `[0, ∞)` met with the
-        // driving window — the circle's `reachLo`/`reachHi` with the ceiling
-        // taken out, off the same two numbers the message has already printed.
-        const reaches = highest >= 0;
-        /**
-         * How much of the range lies below the floor: the WIDTH of
-         * `[lowest, highest]` under 0, not the distance to its far end.
-         *
-         * 🚨 `-lowest` is that distance, and the two are equal only while the
-         * range STRADDLES the floor — the same trap issue #434 paid for one
-         * reader over, where a range lying wholly outside was told a width wider
-         * than itself. A `-6..-2` window is 4.000 below the floor and `-lowest`
-         * would print 6.000, which is `readAs` again with a different name on it.
-         */
-        const below = Math.min(0, highest) - lowest;
-        // The arc an author writes twice: the part of the range above 0 that the
-        // part below 0 mirrors onto. Both ends are inside `[lowest, highest]` —
-        // 0 because the range straddles it and this is the `reaches` branch, the
-        // top because it is `highest` or less — so both map INTO the animation
-        // and neither needs clamping.
-        const mirrorTop = Math.min(highest, -lowest);
-        const mirrorA = timeAt(0);
-        const mirrorB = timeAt(mirrorTop);
-        const consequence = reaches
-          ? `${below.toFixed(3)} of the range below 0 repeats 0.000..${mirrorTop.toFixed(3)}, which is ` +
-            `${Math.min(mirrorA, mirrorB).toFixed(3)}s..${Math.max(mirrorA, mirrorB).toFixed(3)}s of the animation, in reverse.`
-          : `the whole ${below.toFixed(3)} of this range is below 0, so it reaches none of the animation's ${duration}s — ` +
-            `every value the reader can return maps past it and the pose holds the frame at ${intoFrame(timeAt(0)).toFixed(3)}s.`;
-        throw new CompileError(
-          `${where}: drives off bone "${String(spec.bone)}" ${property} with "local": false, and the driving values ` +
-            `that reach animation "${animation}" (0s..${duration}s) run from ${lowest.toFixed(3)} to ${highest.toFixed(3)}. ` +
-            `A world scale is read through \`From${property === 'scaleX' ? 'ScaleX' : 'ScaleY'}.value\` as ` +
-            `\`Math.sqrt(${property === 'scaleX' ? 'a² + c²' : 'b² + d²'})\`, a magnitude, so the bone at ` +
-            `${lowest.toFixed(3)} is read as ${readAs.toFixed(3)} and maps to time ${lands.toFixed(3)}s — the time the ` +
-            `bone at ${readAs.toFixed(3)} maps to. Positions below 0 read as the mirror of positions above it: ` +
-            `${consequence} Nothing at runtime reports it. Add \`"local": true\` to read the bone's own scale signed and ` +
-            'unfolded — that is the form a squash axis wants — or move the range so it does not dip below 0.', 'CE_COMPILE_SLIDER_WORLD_SCALE_FOLDED',
-        );
-      }
-      for (const field of timeSide) {
-        if (spec[field] !== undefined) {
-          throw new CompileError(
-            `${where}: declares both a "bone" and "${field}". A slider with a bone takes its time from that bone's ` +
-              `property; "${field}" is read only by the bone-less form (\`:361\`), so it would be dropped in silence.`, 'CE_COMPILE_SLIDER_BONELESS_FIELD_WITH_BONE',
-          );
-        }
-      }
-    } else {
-      if (spec.time !== undefined) out.time = f32(needNumber(spec.time, 'time'));
-      for (const field of boneSide) {
-        if (spec[field] !== undefined) {
-          throw new CompileError(
-            `${where}: declares "${field}" but no "bone". Every one of ${boneSide.join('/')} is read only inside the ` +
-              "parser's `if (boneName)` branch (`:350-360`), so it would be dropped in silence. Name the driving bone, " +
-              'or key `slider.<name>.time` in the motion spec instead.', 'CE_COMPILE_SLIDER_BONE_FIELD_WITHOUT_BONE',
-          );
-        }
-      }
-    }
-    copy(['skin']);
-    return made('slider');
-  }
-  if (spec.type === 'physics') {
-    out.bone = needBone(spec.bone, 'bone');
-    // The same `ScaleYMode` enum an ik constraint carries, under the same key
-    // and through the same silent `Utils.enumValue` (`:301`).
-    if (spec.scaleY !== undefined) out.scaleY = needEnum(spec.scaleY, 'scaleY', RIG_SCALE_Y_MODES);
-    copy([
-      'x',
-      'y',
-      'rotate',
-      'scaleX',
-      'shearX',
-      'limit',
-      'fps',
-      'inertia',
-      'strength',
-      'damping',
-      'mass',
-      'wind',
-      'gravity',
-      'mix',
-      'inertiaGlobal',
-      'strengthGlobal',
-      'dampingGlobal',
-      'massGlobal',
-      'windGlobal',
-      'gravityGlobal',
-      'mixGlobal',
-      'skin',
-    ]);
-    return made('physics');
-  }
+  const build = constraintBuilders(spec, ctx, where);
+  if (spec.type === 'ik') return build.ik(spec.scaleY);
+  if (spec.type === 'transform') return build.transform();
+  if (spec.type === 'path') return build.path({
+    positionMode: spec.positionMode,
+    spacingMode: spec.spacingMode,
+    rotateMode: spec.rotateMode,
+  });
+  if (spec.type === 'slider') return build.slider(spec.property);
+  if (spec.type === 'physics') return build.physics(spec.scaleY);
   // Every type 4.3 has is implemented, so this is now only reachable from a typo
   // — and a typo is exactly what the parser drops in silence (no `default:`
   // branch, `:148-367`), which is why the refusal stays.
@@ -4928,996 +3957,6 @@ function buildRigInfo(
     massBone: rig.invariants?.massBone ?? null,
     inwardUnit,
   };
-}
-
-/**
- * The raw-curve escape hatch: absolute (time, value) control points, verbatim.
- *
- * ⭐ Named easings stay the recommended path: a handle set with
- * a name is reusable, reviewable and retargetable, and it is what makes a motion
- * spec readable as intent rather than as numbers. But a named easing can only say
- * "the same shape, everywhere", and an editor export says a different shape per
- * key per channel — rung 3 of the benchmark ladder carries 54 bezier keys and no
- * two of them share handles. Refusing to express that would not make rigc's
- * output better; it would make rigc unable to state what Spine's format holds,
- * which is the same blocker as the bone tree being code, one layer down.
- *
- * So this is the escape hatch, and it is shaped like one: the numbers are the
- * file's own, checked for length and finiteness and passed through. What it is
- * NOT is a second way to write an easing — a key may carry `ease` or `curve`,
- * never both.
- *
- * ⚠️ These are ABSOLUTE (time, value) points, not the normalised graph-view
- * handles an editor shows. Writing the handles here would load without error and
- * produce a different curve, which is exactly the
- * trap `bezierForChannel` exists to keep authors out of.
- */
-function rawCurve(curve: number[] | 'stepped', channels: number, where: string, at: string): number[] | 'stepped' {
-  if (curve === 'stepped') return 'stepped';
-  if (!Array.isArray(curve)) throw new CompileError(`${where} (t=${at}): curve must be an array or "stepped"`, 'CE_COMPILE_CURVE_NOT_ARRAY');
-  if (curve.length !== channels * 4) {
-    // A short array multiplies `undefined` into the cubic and yields NaN with no
-    // error at all — case 6g, and the reason A05 exists.
-    throw new CompileError(
-      `${where} (t=${at}): raw curve has ${curve.length} numbers, this timeline needs ${channels} channel(s) x 4 = ${channels * 4}`, 'CE_COMPILE_CURVE_CHANNEL_COUNT',
-    );
-  }
-  for (const n of curve) {
-    if (typeof n !== 'number' || !Number.isFinite(n)) {
-      throw new CompileError(`${where} (t=${at}): raw curve holds a non-finite value ${JSON.stringify(n)}`, 'CE_COMPILE_CURVE_VALUE_NONFINITE');
-    }
-  }
-  return curve.map(f32);
-}
-
-/**
- * Bone timelines. Same curve rule as the slot tracks — four numbers per value
- * channel, in field order — but the identity value differs per property, so a
- * key that matches setup is still emitted explicitly rather than omitted. An
- * omitted field is not "no change"; it is "the setup value", which is the same
- * thing only by accident.
- */
-function compileValueTrack(
-  track: MotionValueTrack,
-  motion: MotionSpec,
-  animName: string,
-  duration: number,
-  target: string,
-  shift: number,
-  shapes: Record<string, ValueTrackShape>,
-  kind: string,
-): ModelKey[] {
-  const shape = shapes[track.property];
-  if (!shape) throw new CompileError(`animation "${animName}": ${kind} "${target}" has no property "${track.property}"`, 'CE_COMPILE_VALUE_TIMELINE_PROPERTY_UNKNOWN');
-  const where = `animation "${animName}" ${kind} "${target}" ${track.property}`;
-  if (!track.keys.length) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < track.keys.length; i++) {
-    const key = track.keys[i];
-    const next = track.keys[i + 1];
-    const time = keyTime(key.t + shift);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, track.keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-    // A named-value timeline (`inherit`): the key's `v` is one name, stepped by
-    // the format. The name is resolved rather than copied, and what is WRITTEN
-    // is the resolver's spelling — so `NoScale`, which the runtime also reads,
-    // emits as the `noScale` an editor writes, and a spelling the runtime
-    // cannot resolve never reaches the file at all.
-    if (shape.named !== undefined) {
-      if (key.ease !== undefined || key.curve !== undefined) {
-        throw new CompileError(
-          `${where} key at t=${key.t} carries ${key.ease !== undefined ? `an easing ("${key.ease}")` : 'a curve'}, and ` +
-            `this timeline is stepped by the format — its reader builds no curve, so the mode changes AT the key and ` +
-            'holds until the next one. Remove it', 'CE_COMPILE_STEPPED_TIMELINE_EASING',
-        );
-      }
-      const mode = shape.named.resolve(key.v);
-      if (mode === undefined) {
-        throw new CompileError(`${where} key at t=${key.t} names mode ${JSON.stringify(key.v)}; ${shape.named.known}`, 'CE_COMPILE_TIMELINE_MODE_UNKNOWN');
-      }
-      out.push({ time, [shape.named.field]: mode });
-      continue;
-    }
-    // A no-field timeline (`reset`) is an event: the key IS the value, so it
-    // carries none. Anything else must match the field count exactly.
-    if (shape.fields.length === 0) {
-      if (key.v !== null) throw new CompileError(`${where}: this timeline takes no value; use null`, 'CE_COMPILE_VALUELESS_TIMELINE_VALUE');
-      if (key.ease) throw new CompileError(`${where}: an event timeline cannot carry an easing`, 'CE_COMPILE_EVENT_TIMELINE_EASING');
-      out.push({ time });
-      continue;
-    }
-    if (!Array.isArray(key.v) || key.v.length !== shape.fields.length) {
-      throw new CompileError(`${where}: key value must be an array of ${shape.fields.length} number(s)`, 'CE_COMPILE_TIMELINE_VALUE_CHANNEL_COUNT');
-    }
-    const entry: ModelKey = { time };
-    shape.fields.forEach((field, c) => {
-      const v = key.v as number[];
-      if (!Number.isFinite(v[c])) throw new CompileError(`${where}: non-finite value ${String(v[c])}`, 'CE_COMPILE_TIMELINE_VALUE_NONFINITE');
-      // The bound, where the runtime has one. Refused here rather than left to
-      // `A23` because this is a spec somebody wrote and the key is the thing to
-      // change — the same division `compileConstraintTrack`'s `range` makes for
-      // an ik mix, and the same criterion `A23` applies to a file rigc did not
-      // write (issue #610). Note the value is judged BEFORE `f32`: a number
-      // rounding onto a bound would be refused for the rounding rather than for
-      // what the author wrote.
-      const bound = shape.bounds?.[c];
-      if (bound) {
-        const refusal = physicsKeyRefusal(bound, v[c]);
-        // `where` already ends in the property, so the JSON field is named only
-        // on a shape that has more than one of them — otherwise the message
-        // reads "… mass: value is 0", which says the property twice and the
-        // second time under the wrong name.
-        const at = shape.fields.length > 1 ? `${field} at t=${key.t}` : `key at t=${key.t}`;
-        if (refusal !== null) throw new CompileError(`${where} ${at} is ${refusal}`, 'CE_COMPILE_PHYSICS_KEY_RANGE_INVALID');
-      }
-      entry[field] = f32(v[c]);
-    });
-    if (key.ease !== undefined && key.curve !== undefined) {
-      throw new CompileError(`${where}: a key carries both a named easing and a raw curve; pick one`, 'CE_COMPILE_KEY_EASING_AND_CURVE');
-    }
-    if (key.curve !== undefined) {
-      if (!next) throw new CompileError(`${where}: last key carries a curve but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_CURVE');
-      entry.curve = rawCurve(key.curve, shape.fields.length, where, String(key.t));
-    } else if (key.ease && next) {
-      if (key.ease === 'stepped') {
-        entry.curve = 'stepped';
-      } else {
-        const handles = motion.easings?.[key.ease];
-        if (!handles) throw new CompileError(`${where}: unknown easing "${key.ease}"`, 'CE_COMPILE_KEY_EASING_UNKNOWN');
-        if (!Array.isArray(next.v)) throw new CompileError(`${where}: next key value must be an array`, 'CE_COMPILE_NEXT_KEY_VALUE_NOT_ARRAY');
-        const t2 = keyTime(next.t + shift);
-        entry.curve = easingCurve(handles, time, t2, key.v as number[], next.v as number[]);
-      }
-    } else if (key.ease && !next) {
-      throw new CompileError(`${where}: last key carries an easing but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_EASING');
-    }
-    out.push(entry);
-  }
-  return out;
-}
-
-/**
- * The whole-animation draw-order timeline (`animations.<a>.drawOrder`).
- *
- * ⭐ Four refusals here, and three of them exist because `readDrawOrder`
- * (SkeletonJson.ts:1336-1374) rebuilds the permutation with a **forward-only**
- * cursor over the setup order:
- *
- * ```
- * while (originalIndex !== index) unchanged[unchangedIndex++] = originalIndex++;
- * drawOrder[originalIndex + offsetMap.offset] = originalIndex++;
- * ```
- *
- *   1. **Offsets are emitted in slot order.** An entry whose slot sits EARLIER
- *      than the previous entry's can never make `originalIndex` equal `index`
- *      again, so that loop runs away — an artifact that hangs the loader rather
- *      than loading wrong. The author states a set of moves; the array order in
- *      the file is the parser's requirement and not a decision, so rigc sorts
- *      rather than making every caller remember. Deterministic: the key is the
- *      emitted slot index. The model holds the moves as stated and the Spine
- *      emitter sorts them (`emitDrawOrderKey`, issue #921).
- *   2. **One slot per key.** Two entries for the same slot means two writes at
- *      one cursor position; the second silently wins and the first slot's place
- *      is left to the unchanged-fill.
- *   3. **The destination must be inside the array.** `originalIndex + offset`
- *      out of range writes past the end (or at −1), leaves a −1 hole behind, and
- *      the fill loop then reads `unchanged[-1]` = `undefined`. Nothing throws:
- *      the animation simply draws a slot that is not a slot.
- *   4. A slot the skeleton does not have IS caught by the parser (`Draw order
- *      slot not found`) — but in the consumer's process, which is late, so it is
- *      refused here too.
- *
- * `A31_DRAW_ORDER_OFFSETS_RESOLVE` checks the same four properties from the
- * other side, on the emitted file, because a hand-written or foreign skeleton
- * never passed through this function.
- */
-function compileDrawOrder(
-  keys: MotionDrawOrderKey[],
-  animName: string,
-  duration: number,
-  slots: readonly ModelSlot[],
-): ModelKey[] {
-  const where = `animation "${animName}" drawOrder`;
-  if (!keys.length) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-  const indexOf = new Map(slots.map((s, i) => [s.name, i]));
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const time = keyTime(key.t);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-    // No offsets = "back to the setup draw order", which is the parser's own
-    // encoding for it. An empty array means the same thing and is written the
-    // same way, so that two spellings cannot emit two different files.
-    if (!key.offsets?.length) {
-      out.push({ time });
-      continue;
-    }
-    const seen = new Set<string>();
-    const entries: Array<{ slot: string; offset: number }> = [];
-    for (const off of key.offsets) {
-      const index = indexOf.get(off.slot);
-      if (index === undefined) {
-        throw new CompileError(`${where} at t=${key.t}: slot "${off.slot}" is not one this rig emits`, 'CE_COMPILE_DRAW_ORDER_SLOT_UNKNOWN');
-      }
-      if (seen.has(off.slot)) {
-        throw new CompileError(`${where} at t=${key.t}: slot "${off.slot}" is offset twice in one key`, 'CE_COMPILE_DRAW_ORDER_SLOT_DUPLICATE');
-      }
-      if (!Number.isInteger(off.offset)) {
-        throw new CompileError(`${where} at t=${key.t}: slot "${off.slot}" offset ${off.offset} is not a whole number`, 'CE_COMPILE_DRAW_ORDER_OFFSET_NONINTEGER');
-      }
-      const landing = index + off.offset;
-      if (landing < 0 || landing >= slots.length) {
-        throw new CompileError(
-          `${where} at t=${key.t}: slot "${off.slot}" is at index ${index} and offset ${off.offset} puts it at ` +
-            `${landing}, outside the ${slots.length} emitted slots`, 'CE_COMPILE_DRAW_ORDER_OFFSET_OUTSIDE_SLOTS',
-        );
-      }
-      seen.add(off.slot);
-      entries.push({ slot: off.slot, offset: off.offset });
-    }
-    // In the order the spec states the moves: the setup-order sort the parser
-    // needs is the Spine emitter's (`emitDrawOrderKey`, issue #921).
-    out.push({ time, offsets: entries });
-  }
-  return out;
-}
-
-/**
- * The whole-animation event timeline (`animations.<a>.events`).
- *
- * Four refusals, and the reason each one is here is a different failure mode of
- * `readAnimation`'s event branch (SkeletonJson.ts:1238-1261):
- *
- *   1. **The name must be declared.** `skeletonData.findEvent` returns null and
- *      the parser throws `Event not found` — one of the format's few loud
- *      failures, but it throws in the CONSUMER's process, which is late. Refused
- *      here so the message can name the rig spec's `events` block instead.
- *   2. **Key times must not go backwards.** The loop writes frame `i` from key
- *      `i` in ARRAY order and never sorts, so a time that decreases produces an
- *      `EventTimeline` whose frames are out of order. Nothing throws; the
- *      timeline's search simply stops finding the firings behind the fold. Equal
- *      times are legal and deliberate — two different events on the same frame is
- *      an ordinary thing to want — so this is non-decreasing, not the strictly
- *      increasing rule a value track lives under (a value track has one value per
- *      time and two keys at one time is a contradiction; two firings are not).
- *   3. **`volume`/`balance` need the event to carry `audio`.** `:1254-1257` reads
- *      them only inside `if (event.data.audioPath)`, so on a silent event they
- *      are dropped without a word.
- *   4. **A key past the declared duration.** The same `checkKeyTime` every other
- *      timeline goes through: a firing after the end never fires (issue #54 was
- *      exactly this shape on an attachment reveal).
- */
-function compileEvents(
-  keys: MotionEventKey[],
-  animName: string,
-  duration: number,
-  events: Record<string, RigEvent>,
-): ModelKey[] {
-  const where = `animation "${animName}" events`;
-  if (!keys.length) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    if (typeof key.name !== 'string' || key.name.length === 0) {
-      throw new CompileError(`${where}: key ${i} has no "name"; an event key fires an event by name`, 'CE_COMPILE_EVENT_KEY_NAME_MISSING');
-    }
-    const declared = events[key.name];
-    if (declared === undefined) {
-      const known = Object.keys(events);
-      throw new CompileError(
-        `${where} at t=${key.t}: event "${key.name}" is not declared in the rig spec's "events" block; ` +
-          (known.length ? `declared: ${known.join(', ')}` : 'that block is empty or absent'), 'CE_COMPILE_EVENT_KEY_EVENT_UNKNOWN',
-      );
-    }
-    const time = keyTime(key.t);
-    if (i > 0 && time < (out[i - 1].time as number)) {
-      throw new CompileError(
-        `${where}: key times must not go backwards (at t=${key.t}, after t=${String(out[i - 1].time)}) — ` +
-          'the parser writes frames in array order and never sorts them', 'CE_COMPILE_EVENT_KEY_TIMES_BACKWARDS',
-      );
-    }
-    checkKeyTime(where, time, key.t, duration);
-
-    const entry: ModelKey = { time, name: key.name };
-    if (key.int !== undefined) {
-      if (!Number.isInteger(key.int)) {
-        throw new CompileError(`${where} at t=${key.t}: int ${String(key.int)} is not an integer`, 'CE_COMPILE_EVENT_KEY_INT_INVALID');
-      }
-      entry.int = key.int;
-    }
-    if (key.float !== undefined) {
-      if (!Number.isFinite(key.float)) {
-        throw new CompileError(`${where} at t=${key.t}: float ${String(key.float)} is not finite`, 'CE_COMPILE_EVENT_KEY_FLOAT_NONFINITE');
-      }
-      entry.float = f32(key.float);
-    }
-    if (key.string !== undefined) {
-      if (typeof key.string !== 'string') {
-        throw new CompileError(`${where} at t=${key.t}: string ${JSON.stringify(key.string)} is not a string`, 'CE_COMPILE_EVENT_KEY_STRING_INVALID');
-      }
-      entry.string = key.string;
-    }
-    for (const field of ['volume', 'balance'] as const) {
-      const v = key[field];
-      if (v === undefined) continue;
-      if (declared.audio === undefined) {
-        throw new CompileError(
-          `${where} at t=${key.t}: ${field} is set but event "${key.name}" declares no "audio"; ` +
-            `the parser reads ${field} only for an event with an audio path, so it would be dropped in silence`, 'CE_COMPILE_EVENT_AUDIO_OVERRIDE_NO_AUDIO',
-        );
-      }
-      if (!Number.isFinite(v)) throw new CompileError(`${where} at t=${key.t}: ${field} ${String(v)} is not finite`, 'CE_COMPILE_EVENT_AUDIO_NUMBER_NONFINITE');
-      entry[field] = f32(v);
-    }
-    out.push(entry);
-  }
-  return out;
-}
-
-/**
- * An IK or transform constraint keyed over time — `animations.<a>.<group>.<name>`.
- *
- * One function for both because the two differ only in their field table: the
- * group is one unnamed timeline per constraint, every field is optional with a
- * per-key default, and the curve concatenates four numbers per channel in field
- * order. `CONSTRAINT_TIMELINES` holds what differs.
- *
- * 🚨 The refusal that is not obvious is the **uniform field set**. In this format
- * a key does not inherit anything from the key before it: `getValue(keyMap,
- * "softness", 0)` is read fresh per key, so a track written as
- *
- * ```
- * { "t": 0, "mix": 1, "softness": 20 },  { "t": 1, "mix": 0 }
- * ```
- *
- * does not hold softness at 20 and fade the mix out — it snaps softness to 0 at
- * t=1 and interpolates from 20 down to 0 on the way, which is a thing the author
- * did not write and cannot see. It loads, it plays, and it is wrong. So every key
- * of a track has to name the same fields; stating the default explicitly is the
- * way to opt in.
- *
- * ⚠️ The values a curve is built between are the **effective** ones — the
- * author's number where there is one, the parser's default where there is not.
- * That is reading the format, not inventing a value: it is exactly what the
- * runtime will interpolate, and a bezier built against anything else would
- * describe a curve the player does not play.
- *
- * 🚨 `rigFlags` is the same reading applied one level up, for the three ik
- * booleans (issue #273). The parser reads them per KEY as well as on the
- * constraint, with the same defaults in both places, so an ik timeline whose keys
- * omit `bendPositive` does not inherit the rig's — it asserts `true`, and a rig
- * that declared `false` bends the other way for the whole animation with the
- * field still sitting in the file. Every key therefore carries the EFFECTIVE
- * direction: the motion's where the motion states one, and the rig's where it
- * does not.
- *
- * **A motion key may still override.** The format keys these per key on purpose
- * — they are stepped by nature, and a bend that flips partway through an
- * animation is a real thing to write — so a track that states a flag on every key
- * is honoured as written, whatever the rig says. That is also what the editor's
- * own export does: spineboy-pro declares `bendPositive: false` on both leg chains
- * and restates it on every key of all six ik timelines that touch them. What
- * changes here is only the silent case.
- */
-function compileConstraintTrack(
-  group: 'ik' | 'transform',
-  track: MotionIkTrack | MotionTransformTrack,
-  motion: MotionSpec,
-  animName: string,
-  duration: number,
-  /** The ik constraint's three booleans in effect, by field. Empty for `transform`. */
-  rigFlags: Record<string, boolean>,
-): ModelKey[] {
-  const shape = CONSTRAINT_TIMELINES[group];
-  const article = group === 'ik' ? 'an' : 'a';
-  const where = `animation "${animName}" ${group} constraint "${track.constraint}"`;
-  const keys = track.keys;
-  // An array by the time this runs (`parseMotionSpec`); an EMPTY one is a
-  // format rule rather than a shape — the parser reads key 0, finds nothing and
-  // skips the timeline, which is assertion A34's silent case.
-  if (keys.length === 0) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-
-  const read = (key: MotionIkTrack['keys'][number] | MotionTransformTrack['keys'][number], field: string): unknown =>
-    (key as unknown as Record<string, unknown>)[field];
-  const named = (key: MotionIkTrack['keys'][number] | MotionTransformTrack['keys'][number]): string[] =>
-    [...shape.channels, ...shape.flags].map((c) => c.field).filter((field) => read(key, field) !== undefined);
-
-  // The uniform-field-set rule, checked against key 0 so the message can name the
-  // key that differs rather than "some key".
-  const first = named(keys[0]);
-  const firstSet = new Set(first);
-  keys.forEach((key, i) => {
-    if (i === 0) return;
-    const here = named(key);
-    for (const field of here) {
-      if (firstSet.has(field)) continue;
-      throw new CompileError(
-        `${where}: key ${i} (t=${key.t}) names "${field}" and key 0 does not. Every key of ${article} ${group} timeline ` +
-          'is read with its own default, so a field stated on some keys and not others snaps to the default on ' +
-          'the rest — state it on every key or on none.', 'CE_COMPILE_CONSTRAINT_KEY_FIELD_ADDED',
-      );
-    }
-    for (const field of first) {
-      if (here.includes(field)) continue;
-      throw new CompileError(
-        `${where}: key 0 names "${field}" and key ${i} (t=${key.t}) does not. Every key of ${article} ${group} timeline ` +
-          `is read with its own default, so "${field}" would snap to ` +
-          `${JSON.stringify(defaultOf(shape, field))} at t=${key.t} — state it on every key or on none.`, 'CE_COMPILE_CONSTRAINT_KEY_FIELD_OMITTED',
-      );
-    }
-  });
-
-  /** The value the runtime will see for `field` on this key: authored, or default. */
-  const effective = (key: MotionIkTrack['keys'][number] | MotionTransformTrack['keys'][number], channel: ConstraintChannel): number => {
-    const v = read(key, channel.field);
-    if (v !== undefined) return v as number;
-    if (channel.inheritsFrom === undefined) return channel.dflt;
-    const inherited = read(key, channel.inheritsFrom);
-    return inherited === undefined ? channel.dflt : (inherited as number);
-  };
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const next = keys[i + 1];
-    const time = keyTime(key.t);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-
-    const entry: ModelKey = { time };
-    for (const channel of shape.channels) {
-      const v = read(key, channel.field);
-      if (v === undefined) continue;
-      if (typeof v !== 'number' || !Number.isFinite(v)) {
-        throw new CompileError(`${where} (t=${key.t}): ${channel.field} is ${JSON.stringify(v)}, not a finite number`, 'CE_COMPILE_CONSTRAINT_KEY_NUMBER_NONFINITE');
-      }
-      const bounds = shape.range[channel.field];
-      if (bounds && (v < bounds[0] || v > bounds[1])) {
-        throw new CompileError(
-          `${where} (t=${key.t}): ${channel.field} is ${v}, outside ${bounds[0]}..${
-            bounds[1] === Infinity ? '∞' : bounds[1]
-          } — the runtime documents it as ${channel.field === 'mix' ? 'a percentage 0-1' : 'a distance'}`, 'CE_COMPILE_CONSTRAINT_KEY_RANGE_INVALID',
-        );
-      }
-      entry[channel.field] = f32(v);
-    }
-    for (const flag of shape.flags) {
-      const v = read(key, flag.field);
-      if (v === undefined) {
-        // The constraint's flag in effect, held on this key because the parser
-        // reads the flag per key and does not inherit it. The model key holds
-        // every flag in effect; the Spine emitter writes one only where it
-        // differs from the per-key default (`emitAnimations`, issue #921).
-        const carried = rigFlags[flag.field];
-        if (carried !== undefined) entry[flag.field] = carried;
-        continue;
-      }
-      if (typeof v !== 'boolean') {
-        throw new CompileError(`${where} (t=${key.t}): ${flag.field} is ${JSON.stringify(v)}, not true or false`, 'CE_COMPILE_CONSTRAINT_KEY_FLAG_NOT_BOOLEAN');
-      }
-      entry[flag.field] = v;
-    }
-
-    if (key.ease !== undefined && key.curve !== undefined) {
-      throw new CompileError(`${where}: a key carries both a named easing and a raw curve; pick one`, 'CE_COMPILE_KEY_EASING_AND_CURVE');
-    }
-    if (key.curve !== undefined) {
-      if (!next) throw new CompileError(`${where}: last key carries a curve but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_CURVE');
-      entry.curve = rawCurve(key.curve, shape.channels.length, where, String(key.t));
-    } else if (key.ease !== undefined && next) {
-      if (key.ease === 'stepped') {
-        entry.curve = 'stepped';
-      } else {
-        const handles = motion.easings?.[key.ease];
-        if (!handles) throw new CompileError(`${where}: unknown easing "${key.ease}"`, 'CE_COMPILE_KEY_EASING_UNKNOWN');
-        const t2 = keyTime(next.t);
-        entry.curve = easingCurve(
-          handles,
-          time,
-          t2,
-          shape.channels.map((channel) => effective(key, channel)),
-          shape.channels.map((channel) => effective(next, channel)),
-        );
-      }
-    } else if (key.ease !== undefined && !next) {
-      throw new CompileError(`${where}: last key carries an easing but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_EASING');
-    }
-    out.push(entry);
-  }
-  return out;
-}
-
-/** The parser default for one field of a constraint timeline, for a message. */
-function defaultOf(shape: ConstraintTimelineShape, field: string): number | boolean {
-  const channel = shape.channels.find((c) => c.field === field);
-  if (channel) return channel.dflt;
-  return shape.flags.find((f) => f.field === field)?.dflt ?? 0;
-}
-
-/**
- * One attachment's geometry keyed over time —
- * `animations.<a>.attachments.<skin>.<slot>.<attachment>.deform`.
- *
- * ⭐ Every refusal below is a silent failure of the parser's own deform branch,
- * and the first is the one that matters most:
- *
- *   1. **A run that does not fit.** The parser copies with
- *      `Utils.arrayCopy(vertices, 0, deform, start, vertices.length)` into a
- *      `Float32Array` sized from the attachment. Writing past the end of a typed
- *      array is a **no-op in JavaScript** — no throw, no warning — so a run one
- *      pair too long, or aimed at the wrong attachment, loses its tail and
- *      deforms part of the mesh correctly. That is the worst possible failure
- *      shape: it looks almost right.
- *   2. **`fromVertex` where a vertex is not one pair.** See below.
- *   3. **A key that carries both a run and no room for one**, or a non-finite
- *      offset — a NaN in the deform array propagates into world vertices.
- *
- * ⛔ What is **not** refused, and was until issue #576: an odd `offset` or an odd
- * run length. Both are raw copies at raw indices in both readers, both are what a
- * trimmed editor delta looks like, and neither has a second spelling — see the
- * clause in the loop below and the one in `deformStart`.
- *
- * `fromVertex` is rigc's own field and the reason it exists is issue #89's
- * observation: a deform key is the only key in the format whose meaning depends
- * on the attachment it is attached to, and an author reasons in vertices while
- * the array is indexed in influences. On an **unweighted** attachment the two
- * coincide, so the translation is exact. On a **weighted** one it is exact only
- * where each vertex the run covers has exactly ONE bone on it; with two bones a
- * vertex occupies two pairs and "move vertex 3 by (dx, dy)" is not a statement
- * the array can hold — the world offset would be
- * `Σ weightᵦ · Mᵦ · (dx, dy)`, which equals `(dx, dy)` only if every influencing
- * bone happens to share one world matrix. So that case is refused by name and
- * `offset` stays available for an author who really is writing bind-space
- * offsets per influence.
- *
- * ⭐ **A `transform` key is not in that bind, and since issue #389 it is not
- * refused for it.** The difference is where the numbers come from: `fromVertex`
- * hands rigc a pair the AUTHOR wrote, in a space only the author knows, and
- * rigc will not guess which. A model states a displacement rigc evaluates
- * itself, so it can put that displacement in world and push it into each
- * influence through that bone's own inverse — `Σ wᵢ · Mᵢ · Mᵢ⁻¹ · D = D`, with
- * nothing guessed. What survives is the one case the identity does not cover: a
- * vertex whose weights do not close at 1.
- */
-/**
- * One sequence timeline — `animations.<a>.attachments.<skin>.<slot>.<attachment>.sequence`
- * — keyed on an attachment that carries a numbered series (issue #729).
- *
- * The key's own shape (`mode` among the seven, a whole `index`, a delay the
- * parser will not divide by zero) is `parseMotionSpec`'s; what is refused here
- * needs the emitted attachment:
- *
- *   - an attachment with no `sequence` block. The parser gives every region and
- *     mesh a one-region series (`readSequence(null)` is `new Sequence(1,
- *     false)`), so the timeline loads and every mode shows that one region —
- *     measured: a `loop` key on a plain region showed it at every time.
- *   - an `index` at or past the series' `count`. `Sequence.resolveIndex` clamps
- *     it to the last frame (measured: `hold` at index 5 of 4 showed frame 4).
- *   - a linked mesh that plays its source's timelines (`timelines` absent or
- *     true). Its `timelineAttachment` is the SOURCE (`SkeletonJson.js:437-448`),
- *     and `SequenceTimeline.applyToSlot` returns unless the slot's attachment's
- *     `timelineAttachment` is the one the timeline was built for — so a key
- *     aimed at the link itself is applied to nothing.
- *
- * Fields are emitted exactly as stated: an omitted `mode` is the parser's
- * `"hold"`, an omitted `index` its 0, an omitted `delay` the previous key's —
- * none of which the compiler writes for the spec.
- */
-function compileSequenceTrack(
-  track: MotionSequenceTrack,
-  duration: number,
-  attachment: SkinTableEntry,
-  where: string,
-): ModelKey[] {
-  const series =
-    attachment.kind === 'region' || attachment.kind === 'mesh' || attachment.kind === 'linkedmesh' ? attachment.sequence : undefined;
-  if (series === undefined) {
-    throw new CompileError(
-      `${where}: attachment "${track.attachment}" carries no "sequence" block, so there is no series to step. The ` +
-        'parser gives every region and mesh a series of ONE region (`readSequence(null)` is `new Sequence(1, ' +
-        'false)`), so this timeline would load and show that region under every mode at every time. Give the ' +
-        'attachment a "sequence" in the rig spec, or remove the track.', 'CE_COMPILE_SEQUENCE_ATTACHMENT_NO_SERIES',
-    );
-  }
-  if (attachment.kind === 'linkedmesh' && attachment.timelines) {
-    const source = attachment.source;
-    throw new CompileError(
-      `${where}: attachment "${track.attachment}" is a linked mesh that plays its source's timelines ("timelines" ` +
-        `is not false), so its \`timelineAttachment\` is "${source}" (\`SkeletonJson.js:437-448\`) and ` +
-        '`SequenceTimeline` applies only where the slot\'s attachment\'s `timelineAttachment` is the one it was ' +
-        `built for — a key aimed at the link is applied to nothing. Key "${source}" instead (the link steps its own ` +
-        'series by it), or set "timelines": false on the link.', 'CE_COMPILE_SEQUENCE_LINK_TIMELINE_INERT',
-    );
-  }
-  if (track.keys.length === 0) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-  const out: ModelKey[] = [];
-  for (let i = 0; i < track.keys.length; i++) {
-    const key = track.keys[i];
-    const time = keyTime(key.t);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, track.keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-    if (key.index !== undefined && key.index >= series.count) {
-      throw new CompileError(
-        `${where} (t=${key.t}): index ${key.index} is past the end of a ${series.count}-frame series (frames 0 to ` +
-          `${series.count - 1}). \`Sequence.resolveIndex\` clamps it to the last frame, so the key would start on a ` +
-          'frame it does not name. `index` is 0-based.', 'CE_COMPILE_SEQUENCE_KEY_INDEX_OUTSIDE_SERIES',
-      );
-    }
-    const entry: ModelKey = { time };
-    if (key.mode !== undefined) entry.mode = key.mode;
-    if (key.index !== undefined) entry.index = key.index;
-    if (key.delay !== undefined) entry.delay = f32(key.delay);
-    out.push(entry);
-  }
-  return out;
-}
-
-function compileDeformTrack(
-  track: MotionDeformTrack,
-  motion: MotionSpec,
-  animName: string,
-  duration: number,
-  geometry: DeformGeometry,
-  generated: CompileResult['deformTransforms'],
-  depthWorld: DeformGeometry | null = null,
-): ModelKey[] {
-  const skin = track.skin ?? 'default';
-  const where = `animation "${animName}" deform ${skin}/${track.slot}/${track.attachment}`;
-  const keys = track.keys;
-  // An array by the time this runs (`parseMotionSpec`); an EMPTY one is a
-  // format rule rather than a shape — the parser reads key 0, finds nothing and
-  // skips the timeline, which is assertion A34's silent case.
-  if (keys.length === 0) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const time = keyTime(key.t);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-    // -- a key that states a MODEL rather than a run (issue #294) ------------
-    //
-    // Handled before everything below, because a transform key carries no
-    // `vertices` and would otherwise be read as the format's "back to the setup
-    // pose". The three refusals are the bounds the issue drew: a key states one
-    // or the other, never both; a model covers every vertex, so a start index
-    // has nothing to mean; and a model has to land each vertex somewhere
-    // definite, which the arithmetic does for any weighting that closes at 1 and
-    // for no weighting that does not (issue #389).
-    if (key.transform !== undefined) {
-      const evaluated = ('depth' in key.transform && key.transform.depth === true ? depthWorld : null) ?? geometry;
-      if (key.vertices !== undefined && key.vertices !== null) {
-        throw new CompileError(
-          `${where} (t=${key.t}): the key carries both a "transform" and a "vertices" run, and they are two answers to ` +
-            'one question. Authored offsets and a stated model do not combine, for the same reason a mesh cannot carry ' +
-            'both a "generator" and authored geometry — drop one.', 'CE_COMPILE_DEFORM_TRANSFORM_AND_VERTICES',
-        );
-      }
-      if (key.offset !== undefined || key.fromVertex !== undefined) {
-        throw new CompileError(
-          `${where} (t=${key.t}): the key states a "transform" and a start index. A transform is a model of the whole ` +
-            `attachment and is evaluated over all ${evaluated.vertexCount} of its vertices, so it always starts at deform ` +
-            'index 0. A model applied to part of a run leaves a step at the run\'s edge — write the partial run by hand ' +
-            'if that is what you mean.', 'CE_COMPILE_DEFORM_TRANSFORM_START_INDEX',
-        );
-      }
-      if (evaluated.setup === null) {
-        throw new CompileError(
-          `${where} (t=${key.t}): a "transform" states where every vertex of this attachment goes, and this one has a ` +
-            `vertex the arithmetic cannot place — ${evaluated.setupWhy}. Fix the weights, or write the bind-space pairs ` +
-            'yourself and start the run with "offset".', 'CE_COMPILE_DEFORM_TRANSFORM_SETUP_UNRESOLVED',
-        );
-      }
-      const report = evaluateDeformTransform(
-        key.transform,
-        evaluated.setup,
-        onModelGrid,
-        `${where} (t=${key.t})`,
-        evaluated.depth,
-        evaluated.soft,
-      );
-      if (report.offsets.length !== evaluated.vertexCount * 2) {
-        // Unreachable while `setup` is one pair per vertex, which is the whole
-        // reason both are derived from the same walk. Stated rather than
-        // assumed: a silent mismatch here is the overrun A35 exists for.
-        throw new CompileError(
-          `${where} (t=${key.t}): the transform produced ${report.offsets.length} numbers for ` +
-            `${evaluated.vertexCount} vertices`, 'CE_COMPILE_DEFORM_TRANSFORM_OFFSET_COUNT',
-        );
-      }
-      // -- one displacement per vertex -> one pair per influence (issue #389) -
-      //
-      // On a single-space attachment the two are the same array and this is a
-      // no-op by construction. On a multi-influence one the model's output is a
-      // WORLD displacement, and it reaches the deform array through each
-      // influencing bone's own inverse: `Σ wᵢ · Mᵢ · Mᵢ⁻¹ · D = D`. The
-      // displacement it expands is the ROUNDED one the report prints, so a
-      // reader can reproduce every emitted pair from the audit rather than from
-      // a second evaluation.
-      const run = expandDeformToInfluences(report.offsets, evaluated);
-      if (run.length !== evaluated.deformLength) {
-        throw new CompileError(
-          `${where} (t=${key.t}): the transform expanded to ${run.length} numbers and this attachment's deform ` +
-            `array is ${evaluated.deformLength} long`, 'CE_COMPILE_DEFORM_TRANSFORM_RUN_LENGTH',
-        );
-      }
-      generated.push({
-        animation: animName,
-        skin,
-        slot: track.slot,
-        attachment: track.attachment,
-        time,
-        ...report,
-        // ⚠️ Which space the model was read in is not a detail: `radius`,
-        // `about`, `from` and `to` all mean something different in world
-        // coordinates, and a reader comparing two keys on two attachments has no
-        // other way to know they were not evaluated alike. Said only on the path
-        // where it is not the attachment's own space, so every existing report
-        // prints exactly the lines it printed before.
-        ...(evaluated.influenceBones === null
-          ? {}
-          : {
-              expanded: run,
-              derived: [
-                ...report.derived,
-                `evaluated at setup WORLD positions, because ${evaluated.vertexCount} vertices carry ` +
-                  `${evaluated.deformLength / 2} influences; each displacement D is written into every influence as ` +
-                  'Mᵢ⁻¹·D, so the runtime composes Σwᵢ·Mᵢ·Mᵢ⁻¹·D = D',
-              ],
-            }),
-      });
-      out.push({ time, vertices: run });
-      continue;
-    }
-    if (key.offset !== undefined && key.fromVertex !== undefined) {
-      throw new CompileError(
-        `${where} (t=${key.t}): a key gives its start as "offset" (an index into the deform array) or as ` +
-          '"fromVertex" (a vertex index rigc translates), never both', 'CE_COMPILE_DEFORM_START_SOURCES_CONFLICT',
-      );
-    }
-    const run = key.vertices ?? null;
-    if (run === null) {
-      // The parser's own encoding for "no edit": with no `vertices` the deform is
-      // the setup pose. `offset`/`fromVertex` would be pointing into nothing, and
-      // two spellings of one key must not emit two different files.
-      if (key.offset !== undefined || key.fromVertex !== undefined) {
-        throw new CompileError(
-          `${where} (t=${key.t}): the key has no "vertices", which is the format's way of saying "back to the ` +
-            'setup pose" — so there is nothing for a start index to point at. Drop the offset, or give it a run.', 'CE_COMPILE_DEFORM_SETUP_KEY_START_INDEX',
-        );
-      }
-      out.push({ time });
-      continue;
-    }
-    if (!Array.isArray(run) || run.length === 0) {
-      throw new CompileError(
-        `${where} (t=${key.t}): "vertices" is ${JSON.stringify(key.vertices)}; give an array of x, y offsets, ` +
-          'or omit it entirely for "back to the setup pose"', 'CE_COMPILE_DEFORM_VERTICES_NOT_ARRAY',
-      );
-    }
-    // ⛔ No parity clause here, and its absence is the rule (issue #576).
-    //
-    // A run is copied, not decoded. `SkeletonJson`'s deform branch does
-    // `Utils.arrayCopy(verticesValue, 0, deform, start, verticesValue.length)`
-    // with `start` the key's own `offset`, and `SkeletonBinary` reads a count and
-    // a start and fills `for (let v = start; v < end; v++) deform[v] = ...`.
-    // Neither has any pair arithmetic to be misaligned against, so an ODD run is
-    // legal, deterministic data: it writes the x and y of one vertex and the x of
-    // the next, and that next y stays at its setup value.
-    //
-    // 🔒 The reason this cannot be "refused in THIS spec anyway" is that there is
-    // no other spelling of it. Padding a `0` to make the run even is a different
-    // animation wherever the setup y it lands on is non-zero, so a spec that
-    // refuses an odd run is a spec no transcription of such a file can be written
-    // in — and one is in this repository's own example corpus (`spineboy-pro`,
-    // `hoverboard` / `hoverboard-board`: `offset: 1` and 147 numbers into a
-    // 148-long array, the whole delta minus the leading zero the editor trimmed).
-    //
-    // What replaces it is the bound the runtime really has, below: the run has to
-    // FIT. That one is the quiet defect — a copy past the end of a `Float32Array`
-    // is a no-op in JavaScript — and it is unaffected by where a run starts or
-    // how long it is. `A35_DEFORM_KEYS_FIT_THE_ATTACHMENT` measures the same
-    // bound on the emitted file and has had no parity clause since issue #262;
-    // until this was removed the two halves of rigc disagreed about what the
-    // format holds, and the half that refused was the authoring half.
-    for (const n of run) {
-      if (typeof n !== 'number' || !Number.isFinite(n)) {
-        throw new CompileError(`${where} (t=${key.t}): "vertices" holds a non-finite value ${JSON.stringify(n)}`, 'CE_COMPILE_DEFORM_VERTEX_VALUE_NONFINITE');
-      }
-    }
-    const start = deformStart(key, run.length, geometry, where);
-    if (start + run.length > geometry.deformLength) {
-      throw new CompileError(
-        `${where} (t=${key.t}): the run starts at deform index ${start} and is ${run.length} long, which ends at ` +
-          `${start + run.length}; this attachment's deform array is ${geometry.deformLength} long ` +
-          `(${geometry.weighted ? `${geometry.deformLength / 2} bone influences` : `${geometry.vertexCount} vertices`}). ` +
-          'The parser copies into a Float32Array, so everything past the end is dropped without a word.', 'CE_COMPILE_DEFORM_RUN_OUTSIDE_ATTACHMENT',
-      );
-    }
-    const entry: ModelKey = { time };
-    // `offset` defaults to 0 in the parser and the editor omits it there, so an
-    // authored 0, an authored `fromVertex: 0` and an absent start all emit the
-    // same bytes — one meaning, one file.
-    if (start !== 0) entry.offset = start;
-    entry.vertices = run.map(f32);
-    out.push(entry);
-  }
-  // Curves go on in a second pass because a key's curve depends on the NEXT key's
-  // emitted geometry — a named easing over a hold is `stepped` — and that
-  // geometry is only known once the next key has been through the checks above.
-  for (let i = 0; i < out.length; i++) deformKeyCurve(out[i], keys[i], keys, i, motion, where, out[i + 1]);
-  return out;
-}
-
-/**
- * A stated model's per-vertex displacement, as the deform array holds it.
- *
- * Two encodings once more, and the caller does not choose between them —
- * `influenceBones` does, because it is null exactly when `setup` was already the
- * array's own space:
- *
- *   one space  — the displacements ARE the array, returned untouched. This is
- *                every `transform` key that compiled before issue #389, and
- *                returning the same array object is what makes that visibly
- *                true rather than arithmetically true.
- *   several    — `D` is in world, and influence `i` of a vertex gets
- *                `Mᵢ⁻¹ · D` (rotation and scale, no translation), which the
- *                runtime sums back to `D · Σ wᵢ = D`.
- *
- * ⚠️ `toBoneLocalVector` and not `toBoneLocal`: a displacement has no origin to
- * subtract, and subtracting one would move the vertex by the bone's own
- * position. The coordinate contract lives in `src/transform.ts` and this reads
- * it rather than restating it.
- */
-function expandDeformToInfluences(displacements: number[], geometry: DeformGeometry): number[] {
-  const perInfluence = geometry.influenceBones;
-  if (perInfluence === null) return displacements;
-  const counts = geometry.boneCounts ?? [];
-  const out: number[] = [];
-  for (let v = 0, k = 0; v < counts.length; v++) {
-    const dx = displacements[2 * v];
-    const dy = displacements[2 * v + 1];
-    for (let n = 0; n < counts[v]; n++, k++) {
-      const [bx, by] = toBoneLocalVector(perInfluence[k], dx, dy);
-      out.push(f32(bx), f32(by));
-    }
-  }
-  return out;
-}
-
-/**
- * Where in the deform array this key's run begins.
- *
- * `offset` is that index outright — any index the array holds, odd ones included
- * (issue #576). `fromVertex` is a vertex index, and turning one into the other is
- * exact only where a vertex occupies exactly one pair — which is every vertex of
- * an unweighted attachment and only the single-bone vertices of a weighted one.
- */
-function deformStart(
-  key: MotionDeformTrack['keys'][number],
-  runLength: number,
-  geometry: DeformGeometry,
-  where: string,
-): number {
-  if (key.offset !== undefined) {
-    if (!Number.isInteger(key.offset) || key.offset < 0) {
-      throw new CompileError(
-        `${where} (t=${key.t}): offset is ${JSON.stringify(key.offset)}; it is an index into the deform array, so a whole number ≥ 0`, 'CE_COMPILE_DEFORM_OFFSET_INVALID',
-      );
-    }
-    // ⛔ An odd `offset` is not refused either, and it went the same way as the
-    // run's own length (issue #576). The refusal that stood here read an odd
-    // start as a `fromVertex` typed into the wrong field — a real mistake, but
-    // this caught exactly the half of it whose index happens to be odd:
-    // `offset: 4` meant as vertex 4 is the same mistake, lands on vertex 2, and
-    // was always accepted. What it did refuse was every faithful transcription of
-    // a trimmed editor run, one of which ships in `examples/` — `spineboy-pro`'s
-    // `hoverboard-board` starts at 1. A rule that filters one parity of a
-    // confusion it cannot see, at the price of a construct the format holds, is
-    // the wrong instrument; `A35` dropped the same clause in issue #262.
-    return key.offset;
-  }
-  if (key.fromVertex === undefined) return 0;
-  const from = key.fromVertex;
-  if (!Number.isInteger(from) || from < 0) {
-    throw new CompileError(`${where} (t=${key.t}): fromVertex is ${JSON.stringify(from)}; it is a vertex index, so a whole number ≥ 0`, 'CE_COMPILE_DEFORM_FROM_VERTEX_INVALID');
-  }
-  // ⌈⌉ rather than ÷, because an odd run REACHES a last vertex without covering
-  // it: its final number is that vertex's x and the y beside it stays at setup
-  // (issue #576). The bound below is about which vertices the run reaches, so the
-  // half-reached one counts — and on a weighted attachment its influence count is
-  // checked with the rest.
-  const covered = Math.ceil(runLength / 2);
-  if (from + covered > geometry.vertexCount) {
-    throw new CompileError(
-      `${where} (t=${key.t}): fromVertex ${from} plus ${covered} vertex offset(s) runs to vertex ${from + covered}, ` +
-        `and the attachment has ${geometry.vertexCount}`, 'CE_COMPILE_DEFORM_FROM_VERTEX_OUTSIDE_ATTACHMENT',
-    );
-  }
-  if (!geometry.weighted) return from * 2;
-  const counts = geometry.boneCounts!;
-  for (let v = from; v < from + covered; v++) {
-    if (counts[v] === 1) continue;
-    throw new CompileError(
-      `${where} (t=${key.t}): "fromVertex" counts VERTICES, and this attachment is weighted — its deform array ` +
-        `holds one x, y pair per bone INFLUENCE, and vertex ${v} has ${counts[v]} of them. One offset per vertex ` +
-        'is not a thing that array can hold: the world offset of a multi-bone vertex is the weighted sum of a ' +
-        'per-bone offset in each bone\'s own bind space, so rigc will not guess one for you. Either key the ' +
-        'control bone instead, or write the bind-space pairs yourself and start the run with "offset" ' +
-        `(vertex ${from} starts at deform index ${2 * counts.slice(0, from).reduce((a, b) => a + b, 0)}).`, 'CE_COMPILE_DEFORM_WEIGHTED_FROM_VERTEX_AMBIGUOUS',
-    );
-  }
-  let start = 0;
-  for (let v = 0; v < from; v++) start += counts[v];
-  return start * 2;
-}
-
-/**
- * A deform key's curve.
- *
- * One channel, and it is not any value in `vertices`: `readCurve(curve, timeline,
- * bezier, frame, 0, time, time2, 0, 1, 1)` builds the cubic between **0 and 1**,
- * the fraction of the way from this key's geometry to the next one's. So a named
- * easing here is the same shape it would be anywhere, applied to the blend rather
- * than to a coordinate, and a raw curve is four numbers whose value axis is 0..1.
- */
-function deformKeyCurve(
-  entry: ModelKey,
-  key: MotionDeformTrack['keys'][number],
-  keys: MotionDeformTrack['keys'],
-  index: number,
-  motion: MotionSpec,
-  where: string,
-  /** The next key AS EMITTED, or undefined on the last key. */
-  next: ModelKey | undefined,
-): ModelKey {
-  if (key.ease !== undefined && key.curve !== undefined) {
-    throw new CompileError(`${where}: a key carries both a named easing and a raw curve; pick one`, 'CE_COMPILE_KEY_EASING_AND_CURVE');
-  }
-  if (key.curve !== undefined) {
-    if (next === undefined) throw new CompileError(`${where}: last key carries a curve but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_CURVE');
-    entry.curve = rawCurve(key.curve, 1, where, String(key.t));
-    return entry;
-  }
-  if (key.ease === undefined) return entry;
-  if (next === undefined) throw new CompileError(`${where}: last key carries an easing but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_EASING');
-  if (key.ease === 'stepped') {
-    entry.curve = 'stepped';
-    return entry;
-  }
-  const handles = motion.easings?.[key.ease];
-  if (!handles) throw new CompileError(`${where}: unknown easing "${key.ease}"`, 'CE_COMPILE_KEY_EASING_UNKNOWN');
-  // The one channel runs 0 -> 1; the VALUE being held is the geometry, so the
-  // hold test compares the two keys' runs rather than those two constants.
-  entry.curve = easingCurve(handles, entry.time as number, keyTime(keys[index + 1].t), [0], [1], sameDeform(entry, next));
-  return entry;
-}
-
-/**
- * True when two deform keys, AS EMITTED, describe one geometry.
- *
- * A deform key's value is its run — `vertices` starting at `offset` — and the
- * parser reads everything outside the run, and a key with no `vertices` at all,
- * as zero offset from the setup pose. So a run of zeros, a shorter run and no run
- * are three spellings of one geometry, and the comparison expands both keys onto
- * the same index range before reading them. The runs are already `f32`'d.
- */
-function sameDeform(a: ModelKey, b: ModelKey): boolean {
-  const runOf = (k: ModelKey): { start: number; run: number[] } => ({
-    start: typeof k.offset === 'number' ? k.offset : 0,
-    run: Array.isArray(k.vertices) ? (k.vertices as number[]) : [],
-  });
-  const at = (r: { start: number; run: number[] }, i: number): number =>
-    i >= r.start && i < r.start + r.run.length ? r.run[i - r.start] : 0;
-  const ra = runOf(a);
-  const rb = runOf(b);
-  const end = Math.max(ra.start + ra.run.length, rb.start + rb.run.length);
-  for (let i = 0; i < end; i++) if (at(ra, i) !== at(rb, i)) return false;
-  return true;
 }
 
 /**

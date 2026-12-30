@@ -62,12 +62,26 @@
  * `slots` below for the join rule) and leaves `skins` empty. A foreign skeleton
  * with no manifest at all declares them here.
  */
-import { ikShapeFault } from './assertions/bodies/a47.ts';
 import { CompileError, NotImplementedError } from './errors.ts';
 import { expandStops } from './stop.ts';
-import { dottedPath, refuseNumbersTheFileCannotCarry, refuseUnknownKeys, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet, type ShapeVisit, type SpecEnumTable, type SpecValueType } from './keys.ts';
+import { refuseNumbersTheFileCannotCarry, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet, type ShapeVisit, type SpecEnumTable, type SpecValueType } from './keys.ts';
 import type { DeformSliderCombination } from './types.ts';
+import { checkActivation } from './rig/activation.ts';
+import { checkConstraints, constraintAt } from './rig/constraints.ts';
+import { checkEvents } from './rig/events.ts';
+import { checkFoldExemptions, checkInvariants, deformSliderCombinationProblem } from './rig/invariants.ts';
+import { BONE_INHERIT_KNOWN, checkBoneName, isRigSlotBlend, registerSlot, resolveBoneInherit, RIG_SLOT_BLEND } from './rig/names.ts';
+import { isObj } from './rig/object.ts';
+import { visitRigShapes, rigPlace } from './rig/shapes.ts';
+import { RIG_SKIN_KEYS, type RigSkinConstraintKey } from './rig/skin.ts';
+import { checkStage } from './rig/stage.ts';
 
+export { constraintAt } from './rig/constraints.ts';
+export { deformSliderCombinationProblem };
+export { BONE_INHERIT_KNOWN, isRigSlotBlend, resolveBoneInherit, RIG_BONE_INHERIT, RIG_SLOT_BLEND } from './rig/names.ts';
+export { SEQUENCE_ATTACHMENT_TYPES } from './rig/shapes.ts';
+export { RIG_SKIN_CONSTRAINT_KEYS, RIG_SKIN_KEYS, splitRigSkin, type RigSkinConstraintKey } from './rig/skin.ts';
+export { declaresNoStage } from './rig/stage.ts';
 export { CompileError, NotImplementedError };
 
 /** The only version this compiler reads. */
@@ -206,18 +220,6 @@ export interface RigStageBox {
   attachment: string;
 }
 
-/**
- * Does this header state that the skeleton has no stage?
- *
- * One reading of the spelling, exported so that the compiler, the emitter and
- * anything that grows a third opinion later read it the same way. `parseRigSpec`
- * has already refused the half-stated shapes by the time this is asked, so the
- * two `null`s travel together.
- */
-export function declaresNoStage(header: RigSkeletonHeader | undefined): boolean {
-  return header !== undefined && header.width === null && header.height === null;
-}
-
 // ---------------------------------------------------------------------------
 // bones — `root.bones[]` (SkeletonJson.ts:90-118)
 // ---------------------------------------------------------------------------
@@ -231,46 +233,6 @@ export function declaresNoStage(header: RigSkeletonHeader | undefined): boolean 
  * the inheritance silently falls back to Normal — assertion `A02`.
  */
 export type RigBoneInherit = 'normal' | 'onlyTranslation' | 'noRotationOrReflection' | 'noScale' | 'noScaleOrReflection';
-
-export const RIG_BONE_INHERIT: readonly RigBoneInherit[] = [
-  'normal',
-  'onlyTranslation',
-  'noRotationOrReflection',
-  'noScale',
-  'noScaleOrReflection',
-];
-
-/**
- * The mode a spelling of `inherit` resolves to, in the table's own spelling —
- * or `undefined` for one the runtime cannot resolve.
- *
- * ⭐ **One rule for both places the format spells a mode**: a bone's setup
- * `inherit` and an `inherit` timeline key are read by the same call,
- * `Utils.enumValue(Inherit, name)`, which is `Inherit[name[0].toUpperCase() +
- * name.slice(1)]` — the FIRST letter is folded and nothing else. So `noScale`
- * and `NoScale` resolve and `NOSCALE` or `noscale` do not, and a spelling that
- * misses loads as `undefined`: the setup pose holds no mode at all and a
- * timeline frame holds NaN, and in both cases `updateWorldTransform`'s switch
- * matches no case and leaves the world matrix where it was. Nothing throws.
- *
- * 🚨 The setup check was **case-insensitive** until issue #733, which is wider
- * than the runtime's rule by exactly that silence: `"inherit": "NOSCALE"`
- * compiled, gated green on all 45 assertions, and loaded `setupPose.inherit ===
- * undefined`. Measured, not argued — and a key read through the same wide rule
- * would have shipped the same spelling into a timeline.
- */
-export function resolveBoneInherit(value: unknown): RigBoneInherit | undefined {
-  if (typeof value !== 'string' || value.length === 0) return undefined;
-  const folded = value[0].toLowerCase() + value.slice(1);
-  return RIG_BONE_INHERIT.find((mode) => mode === folded);
-}
-
-/**
- * The value REQUIRED, as both refusals of an unresolvable mode print it: the
- * five, and the one liberty the runtime's lookup allows.
- */
-export const BONE_INHERIT_KNOWN =
-  `known: ${RIG_BONE_INHERIT.join(', ')} — the runtime folds the case of the first letter and of nothing else`;
 
 /**
  * Take a bone's setup transform from the cut manifest rather than from a literal.
@@ -379,14 +341,6 @@ export type RigSlotBlend =
   | 'Additive'
   | 'Multiply'
   | 'Screen';
-
-/** The four modes, as a refusal names them; each also reads with its first letter upper-cased. */
-export const RIG_SLOT_BLEND: readonly RigSlotBlend[] = ['normal', 'additive', 'multiply', 'screen'];
-
-/** Whether the runtime resolves a stated blend to a mode: its first letter folded, the rest exactly one of the four. */
-export function isRigSlotBlend(value: unknown): value is RigSlotBlend {
-  return typeof value === 'string' && (RIG_SLOT_BLEND as readonly string[]).includes(value.charAt(0).toLowerCase() + value.slice(1));
-}
 
 /**
  * One slot. **The array order IS the draw order** — there is no separate setup
@@ -790,9 +744,6 @@ export type RigMeshGenerator =
   | RigContourGenerator
   | RigGridGenerator
   | RigSegmentsGenerator;
-
-/** The five `kind` names a generator may carry, and the order `RIG_KEYS` takes them in. */
-export const RIG_GENERATOR_KINDS = ['ring', 'ribbon', 'contour', 'grid', 'segments'] as const;
 
 /**
  * The attachment's own NAME, as distinct from the placeholder key it is filed
@@ -1251,20 +1202,6 @@ export type RigAttachment =
 /** `slotName -> placeholderName -> attachment` (`SkeletonJson.ts:431-439`). */
 export type RigSkinAttachments = Record<string, Record<string, RigAttachment>>;
 
-/** The five per-type constraint lists a skin entry can carry (`:386-429`). */
-export const RIG_SKIN_CONSTRAINT_KEYS = ['ik', 'transform', 'path', 'physics', 'slider'] as const;
-
-export type RigSkinConstraintKey = (typeof RIG_SKIN_CONSTRAINT_KEYS)[number];
-
-/**
- * Every key the long form of a skin entry owns.
- *
- * ⚠️ Which is exactly the set of names a SLOT may not have, because these are
- * the keys that tell the two forms apart — see `splitRigSkin`. `parseRigSpec`
- * refuses such a slot by name rather than letting one form be read as the other.
- */
-export const RIG_SKIN_KEYS = ['attachments', 'bones', ...RIG_SKIN_CONSTRAINT_KEYS] as const;
-
 /**
  * A skin's full 4.3 shape: attachments, plus the bones and constraints this skin
  * **activates** (`SkeletonJson.ts:377-429`).
@@ -1313,88 +1250,9 @@ export interface RigSkinParts {
   explicit: boolean;
 }
 
-/**
- * Normalise one skin entry.
- *
- * ⚠️ The two spellings are told apart by the keys in `RIG_SKIN_KEYS`: a skin
- * that uses any of them is the long form. That is the one thing here that could
- * ever be ambiguous, and it is ambiguous in exactly one case — a rig with a SLOT
- * of one of those names — so rigc does not guess: `parseRigSpec` refuses such a
- * slot by name, because the alternative is a member list read as a slot's
- * placeholder table or the other way round.
- *
- * In the long form EVERY key must be one of them. A key outside the set is
- * almost always a slot name left behind by a half-finished conversion from the
- * short form, so it is refused with that as the message rather than ignored — an
- * ignored slot is an attachment that vanishes.
- */
-export function splitRigSkin(skin: RigSkin, where: string): RigSkinParts {
-  const empty = (): Record<RigSkinConstraintKey, string[]> => ({
-    ik: [],
-    transform: [],
-    path: [],
-    physics: [],
-    slider: [],
-  });
-  if (!isObj(skin)) throw new CompileError(`${where}: a skin must be an object`, 'CE_RIG_SKIN_OBJECT');
-  const known = new Set<string>(RIG_SKIN_KEYS);
-  const keys = Object.keys(skin);
-  if (!keys.some((key) => known.has(key))) {
-    return { attachments: skin as RigSkinAttachments, bones: [], constraints: empty(), explicit: false };
-  }
-  const entry = skin as RigSkinEntry;
-  if (entry.attachments !== undefined && !isObj(entry.attachments)) {
-    throw new CompileError(`${where}: "attachments" is \`slotName -> placeholderName -> attachment\`, not ${JSON.stringify(entry.attachments)}`, 'CE_RIG_SKIN_ATTACHMENTS_SHAPE');
-  }
-  for (const key of keys) {
-    if (known.has(key)) continue;
-    throw new CompileError(
-      `${where}: uses the long form (it declares ${keys.filter((k) => known.has(k)).map((k) => `"${k}"`).join(', ')}) ` +
-        `and also has a key "${key}". In that form every key is one of ${RIG_SKIN_KEYS.join(', ')} — so "${key}" reads ` +
-        'as neither a member list nor a slot, and a slot left outside the block is an attachment that vanishes. ' +
-        'Move it inside "attachments".', 'CE_RIG_SKIN_LONG_FORM_STRAY_SLOT',
-    );
-  }
-  const nameList = (value: unknown, field: string): string[] => {
-    if (value === undefined) return [];
-    if (!Array.isArray(value)) throw new CompileError(`${where}: "${field}" must be an array of names, not ${JSON.stringify(value)}`, 'CE_RIG_SKIN_MEMBERS_ARRAY');
-    return value.map((name, i) => {
-      if (typeof name !== 'string' || name.length === 0) {
-        throw new CompileError(`${where}: ${field}[${i}] is ${JSON.stringify(name)}; a skin lists bones and constraints BY NAME`, 'CE_RIG_SKIN_MEMBER_NAME');
-      }
-      return name;
-    });
-  };
-  const constraints = empty();
-  for (const key of RIG_SKIN_CONSTRAINT_KEYS) constraints[key] = nameList(entry[key], key);
-  return {
-    attachments: entry.attachments ?? {},
-    bones: nameList(entry.bones, 'bones'),
-    constraints,
-    explicit: true,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // constraints — `root.constraints[]` (SkeletonJson.ts:144-369), the 4.3 shape
 // ---------------------------------------------------------------------------
-
-/**
- * A constraint's identity in this format: its KIND and its name, never the name
- * alone (issue #692).
- *
- * `SkeletonData.findConstraint(name, type)` tests `constraint instanceof type`
- * before it compares the name, so `ik` `leg` and `transform` `leg` are two
- * objects and every resolution in the format — a timeline group, a skin's member
- * list, a slider's animation pass — reaches exactly one of them. It doubles as
- * the phrase a refusal uses, so the key a lookup misses on and the words the
- * message says it missed on cannot drift apart.
- *
- * @internal
- */
-export function constraintAt(type: string, name: string): string {
-  return `${type} constraint "${name}"`;
-}
 
 /**
  * 4.3 folds every constraint into ONE array with a `type` discriminator. The
@@ -2034,10 +1892,6 @@ export interface RigSpec {
 // reading
 // ---------------------------------------------------------------------------
 
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
 /**
  * Every key each shape of this format owns, keyed by the interface above that
  * declares it — the runtime shadow of the types, which TypeScript erases.
@@ -2334,30 +2188,8 @@ export const RIG_ENUMS = {
   RigDepthMap: { near: { owner: 'sampleMeshDepth' } },
 } as const satisfies SpecEnumTable<typeof RIG_TYPES>;
 
-/**
- * The five constraint `type` names, and the shape each one's keys come from.
- *
- * `satisfies` over `RigSkinConstraintKey` is what makes the five exhaustive: a
- * sixth constraint type added to that union without an entry here is a type
- * error rather than a shape whose keys go unchecked.
- */
-const CONSTRAINT_SHAPE: Record<string, keyof typeof RIG_KEYS> = {
-  ik: 'RigIkConstraint',
-  transform: 'RigTransformConstraint',
-  path: 'RigPathConstraint',
-  physics: 'RigPhysicsConstraint',
-  slider: 'RigSliderConstraint',
-} satisfies Record<RigSkinConstraintKey, keyof typeof RIG_KEYS>;
-
-/** The attachment `type` names, and the shape each one's keys come from. */
-const ATTACHMENT_SHAPE: Record<string, keyof typeof RIG_KEYS> = {
-  region: 'RigRegionAttachment',
-  mesh: 'RigMeshAttachment',
-  linkedmesh: 'RigLinkedMeshAttachment',
-  boundingbox: 'RigBoundingBoxAttachment',
-  clipping: 'RigClippingAttachment',
-  path: 'RigPathAttachment',
-};
+/** The five `kind` names a generator may carry, and the order `RIG_KEYS` takes them in. */
+export const RIG_GENERATOR_KINDS = ['ring', 'ribbon', 'contour', 'grid', 'segments'] as const;
 
 /** The generator `kind` names, and the shape each one's keys come from. */
 const GENERATOR_SHAPE: Record<(typeof RIG_GENERATOR_KINDS)[number], keyof typeof RIG_KEYS> = {
@@ -2368,327 +2200,46 @@ const GENERATOR_SHAPE: Record<(typeof RIG_GENERATOR_KINDS)[number], keyof typeof
   segments: 'RigSegmentsGenerator',
 };
 
-/**
- * The attachment kinds that carry a `sequence` — the three `readAttachment`
- * branches that call `readSequence` (`SkeletonJson.js:530`, `:561`; `mesh` and
- * `linkedmesh` share the second).
- */
-export const SEQUENCE_ATTACHMENT_TYPES = ['region', 'mesh', 'linkedmesh'] as const;
-
-/**
- * One attachment's `sequence` block, refused by name where the parser would read
- * it into a series that is not the one the spec states.
- *
- * Every refusal here is a silence measured on spine-core 4.3.13 (issue #729):
- *
- *   - no `count` — the parser's default is 0, and the attachment loads holding
- *     no region at all;
- *   - a `setup` at or past `count` — `Sequence.resolveIndex` clamps it to the
- *     last frame (`setup: 7` on a four-frame series showed frame 4), and a
- *     negative one indexes `regions[-1]`;
- *   - a fractional `count`, `start`, `digits` or `setup` — `start: 1.5` makes
- *     `Sequence.getPath` ask the atlas for `stem1.5`;
- *   - an `image` beside it — one file names one region, and the series names
- *     `count` of them;
- *   - a `generator` beside it — a generator traces one plate, and which frame it
- *     should trace is not something the spec says.
- */
-function checkRigSequence(att: Record<string, unknown>, who: string, where: string): void {
-  const seq = att.sequence;
-  const at = `${who} "sequence"`;
-  if (!isObj(seq)) {
-    throw new CompileError(
-      `${where}: ${at} is ${JSON.stringify(seq) ?? String(seq)}, and a sequence is an object: ` +
-        '`{ "count": <frames>, "start"?: <first number>, "digits"?: <zero padding>, "setup"?: <setup frame> }`', 'CE_RIG_SEQUENCE_OBJECT',
-    );
-  }
-  const whole = (field: string, min: number): void => {
-    const value = seq[field];
-    if (value === undefined) return;
-    // A number the file cannot carry is `refuseNumbersTheFileCannotCarry`'s,
-    // one sentence for the whole family. This check runs inside the key scan,
-    // before that walk, and printed a stated 1e309 as `null` (issue #881).
-    if (typeof value === 'number' && !Number.isFinite(Math.fround(value))) return;
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < min) {
+function checkRigSpecKeys(raw: Record<string, unknown>, where: string) {
+  return visitRigShapes(raw, where, RIG_KEYS, (gen, who) => {
+    const kind = RIG_GENERATOR_KINDS.find((k) => k === gen.kind);
+    const genShape = kind === undefined ? undefined : GENERATOR_SHAPE[kind];
+    // 🚨 An unknown `kind` used to be skipped here as "the mesh builder's
+    // refusal", and the mesh builder had none: `buildGeneratedMesh` fell
+    // through to the ring branch and threw a TypeError reading
+    // `generator.size` (issue #900). `kind` chooses the row every other key
+    // of the generator is checked against, so this dispatch is the one
+    // place that can refuse it — before any of those keys is judged.
+    if (genShape === undefined) {
+      const stated = gen.kind === undefined ? 'absent' : (JSON.stringify(gen.kind) ?? String(gen.kind));
       throw new CompileError(
-        `${where}: ${at}.${field} is ${JSON.stringify(value) ?? String(value)}; it is a whole number` +
-          (min > 0 ? ` of at least ${min}` : min === 0 ? ' of at least 0' : '') +
-          ' — `Sequence.getPath` writes `start + i` into the region name digit for digit, so a fraction names a ' +
-          'region like `stem1.5` and a non-number names none', 'CE_RIG_SEQUENCE_INTEGER_FIELD',
+        `${where}: ${who} generator.kind is ${stated}; one of ${RIG_GENERATOR_KINDS.map((k) => JSON.stringify(k)).join(', ')} — ` +
+          'the kind names the builder, and each builder reads its own keys, so nothing about the mesh can be checked or built without one', 'CE_RIG_GENERATOR_KIND',
       );
     }
-  };
-  if (seq.count === undefined) {
-    throw new CompileError(
-      `${where}: ${at} states no "count". The parser reads \`getValue(map, "count", 0)\` ` +
-        '(`SkeletonJson.js:644`), so an omitted count is a series of NO frames: the attachment loads holding no ' +
-        'region and draws nothing, without an error. State how many frames the series has.', 'CE_RIG_SEQUENCE_COUNT_REQUIRED',
-    );
-  }
-  whole('count', 1);
-  whole('start', 0);
-  whole('digits', 0);
-  whole('setup', 0);
-  const count = seq.count as number;
-  if (typeof seq.setup === 'number' && Number.isFinite(Math.fround(seq.setup)) && Number.isFinite(Math.fround(count)) && seq.setup >= count) {
-    throw new CompileError(
-      `${where}: ${at}.setup is ${seq.setup}, and a ${count}-frame series has frames 0 to ${count - 1}. ` +
-        '`Sequence.resolveIndex` clamps an index at or past the end to the LAST frame (measured: `setup: 7` on ' +
-        'four frames showed frame 4), so this would show a frame the spec does not name. `setup` is 0-based.', 'CE_RIG_SEQUENCE_SETUP_RANGE',
-    );
-  }
-  for (const [field, why] of [
-    ['image', 'an image names ONE region and a sequence names `count` of them — the frames are the regions ' +
-      '`<path><number>`, and on the loose route each is the PNG of that name in the images directory'],
-    ['generator', 'a generator traces one plate, and which frame of the series it should trace is not something ' +
-      'the spec says — author the geometry, which every frame shares'],
-  ] as const) {
-    if (att[field] !== undefined) {
-      throw new CompileError(`${where}: ${who} states "${field}" beside "sequence"; ${why}. Remove "${field}".`, 'CE_RIG_SEQUENCE_CONFLICTING_FIELD');
-    }
-  }
+    return genShape;
+  });
 }
 
-/**
- * Refuse every key of this rig spec that no shape above declares.
- *
- * ⭐ It walks the file rather than the emitter's route, and that is the whole
- * design. `compile` reaches an attachment only through a slot it is going to
- * draw and a `setup` entry only through a slot that has attachments, so a check
- * riding along with the emitter inherits its blind spots — which is how issue
- * #293's refusal sat green for three weeks on exactly the half-finished rigs it
- * was written for. Every node of the document is visited here, whether or not
- * anything downstream would have looked at it.
- *
- * A node that is not an object is left alone: its shape is somebody else's
- * refusal, and naming its keys would be a second opinion on a fault already
- * reported (see the note at the head of `parseMotionSpec`).
- */
-function checkRigSpecKeys(raw: Record<string, unknown>, where: string): Array<{ node: Record<string, unknown>; shape: keyof typeof RIG_KEYS; path: Array<string | number> }> {
-  const visits: Array<{ node: Record<string, unknown>; shape: keyof typeof RIG_KEYS; path: Array<string | number> }> = [];
-  const at = (node: unknown, shape: keyof typeof RIG_KEYS, what: string, path: Array<string | number>): void => {
-    if (!isObj(node)) return;
-    refuseUnknownKeys(node, RIG_KEYS[shape], where, what);
-    visits.push({ node, shape, path });
-  };
-
-  at(raw, 'RigSpec', 'this rig spec', []);
-  at(raw.skeleton, 'RigSkeletonHeader', '"skeleton"', ['skeleton']);
-  if (isObj(raw.skeleton)) at(raw.skeleton.stageBox, 'RigStageBox', 'skeleton.stageBox', ['skeleton', 'stageBox']);
-
-  for (const [i, bone] of (Array.isArray(raw.bones) ? raw.bones : []).entries()) {
-    const who = isObj(bone) && typeof bone.name === 'string' ? `bone "${bone.name}"` : `bones[${i}]`;
-    at(bone, 'RigBone', who, ['bones', i]);
-    if (isObj(bone)) at(bone.from, 'RigBoneFrom', `${who}'s "from"`, ['bones', i, 'from']);
-  }
-
-  for (const [i, slot] of (Array.isArray(raw.slots) ? raw.slots : []).entries()) {
-    at(slot, 'RigSlot', isObj(slot) && typeof slot.name === 'string' ? `slot "${slot.name}"` : `slots[${i}]`, ['slots', i]);
-  }
-
-  for (const [i, constraint] of (Array.isArray(raw.constraints) ? raw.constraints : []).entries()) {
-    if (!isObj(constraint)) continue;
-    const named = typeof constraint.name === 'string' ? `constraint "${constraint.name}"` : `constraints[${i}]`;
-    const shape = CONSTRAINT_SHAPE[String(constraint.type)];
-    // An unknown `type` is `buildRigConstraint`'s refusal and names the five
-    // that exist; there is no key set to check it against and no honest one to
-    // guess, so it goes past here to the message that can say something.
-    if (shape === undefined) continue;
-    at(constraint, shape, `${named} (${String(constraint.type)})`, ['constraints', i]);
-    for (const [from, entry] of Object.entries(isObj(constraint.properties) ? constraint.properties : {})) {
-      at(entry, 'RigTransformProperty', `${named} properties."${from}"`, ['constraints', i, 'properties', from]);
-      if (!isObj(entry)) continue;
-      for (const [to, driven] of Object.entries(isObj(entry.to) ? entry.to : {})) {
-        at(driven, 'RigTransformTo', `${named} properties."${from}".to."${to}"`, ['constraints', i, 'properties', from, 'to', to]);
-      }
+function checkBoneSource(bone: RigBone, where: string): void {
+  const from = bone.from;
+  if (from !== undefined) {
+    const sources = ['anchor', 'slotWindow', 'meshCenter'].filter((k) => from[k as keyof RigBoneFrom] !== undefined);
+    if (sources.length > 1) {
+      throw new CompileError(
+        `${where}: bone "${bone.name}" takes its position from more than one source (${sources.join(', ')}); name exactly one`, 'CE_RIG_BONE_POSITION_SOURCES',
+      );
     }
-  }
-
-  for (const [name, event] of Object.entries(isObj(raw.events) ? raw.events : {})) {
-    at(event, 'RigEvent', `event "${name}"`, ['events', name]);
-  }
-
-  for (const [i, stop] of (Array.isArray(raw.stops) ? raw.stops : []).entries()) {
-    const who = isObj(stop) && typeof stop.chain === 'string' ? `stop "${stop.chain}"` : `stops[${i}]`;
-    at(stop, 'RigStop', who, ['stops', i]);
-    if (isObj(stop)) at(stop.lower, 'RigStopLower', `${who}'s "lower"`, ['stops', i, 'lower']);
-  }
-
-  if (isObj(raw.invariants)) {
-    at(raw.invariants, 'RigInvariants', '"invariants"', ['invariants']);
-    for (const [i, rule] of (Array.isArray(raw.invariants.detached) ? raw.invariants.detached : []).entries()) {
-      at(rule, 'RigDetachedRule', `invariants.detached[${i}]`, ['invariants', 'detached', i]);
+    if ((bone.x !== undefined || bone.y !== undefined) && sources.length === 1) {
+      throw new CompileError(
+        `${where}: bone "${bone.name}" declares both a literal x/y and from.${sources[0]}; the two would disagree the first time the art moved`, 'CE_RIG_BONE_POSITION_CONFLICT',
+      );
     }
-    for (const [i, rule] of (Array.isArray(raw.invariants.deformMayFold) ? raw.invariants.deformMayFold : []).entries()) {
-      at(rule, 'RigDeformFoldExemption', `invariants.deformMayFold[${i}]`, ['invariants', 'deformMayFold', i]);
+    if (from.rotation !== undefined && bone.rotation !== undefined) {
+      throw new CompileError(`${where}: bone "${bone.name}" declares both a literal rotation and from.rotation`, 'CE_RIG_BONE_ROTATION_CONFLICT');
     }
-    for (const [i, rule] of (Array.isArray(raw.invariants.consumerDrivenMix) ? raw.invariants.consumerDrivenMix : []).entries()) {
-      at(rule, 'RigConsumerDrivenMix', `invariants.consumerDrivenMix[${i}]`, ['invariants', 'consumerDrivenMix', i]);
-    }
-    at(raw.invariants.idleDrivesMeshes, 'RigIdleDrivesMeshes', 'invariants.idleDrivesMeshes', ['invariants', 'idleDrivesMeshes']);
-    for (const [i, rule] of (Array.isArray(raw.invariants.axes) ? raw.invariants.axes : []).entries()) {
-      at(rule, 'RigAxis', `invariants.axes[${i}]`, ['invariants', 'axes', i]);
-    }
-  }
-
-  for (const [skinName, skin] of Object.entries(isObj(raw.skins) ? raw.skins : {})) {
-    if (!isObj(skin)) continue;
-    // The long form's own key check is `splitRigSkin`'s and it already names the
-    // likeliest cause (a slot left outside `attachments`), so it is reused
-    // rather than restated — one refusal per fault.
-    const parts = splitRigSkin(skin as RigSkin, `${where}: skin "${skinName}"`);
-    // The long form's own lists are typed too; `splitRigSkin` has just refused
-    // a key outside them, so the row's keys are the node's keys.
-    if (parts.explicit) visits.push({ node: skin, shape: 'RigSkinEntry', path: ['skins', skinName] });
-    const base: Array<string | number> = parts.explicit ? ['skins', skinName, 'attachments'] : ['skins', skinName];
-    for (const [slot, placeholders] of Object.entries(parts.attachments)) {
-      if (!isObj(placeholders)) continue;
-      for (const [placeholder, att] of Object.entries(placeholders)) {
-        if (!isObj(att)) continue;
-        const who = `skin "${skinName}" slot "${slot}" attachment "${placeholder}"`;
-        // `type` absent means `region` — the parser's own default (`:539`).
-        // A mesh carrying `source` is a LINKED mesh — `type: "mesh"` and
-        // `type: "linkedmesh"` share one parser branch and the `source` key is
-        // what decides (`:568-569`, `:582`; SPEC_COVERAGE part 1-6). So its keys
-        // are checked against the LINK's shape whichever of the two spellings it
-        // used: against a mesh's the fault came out as *2 keys this compiler does
-        // not read: "source", "skin" … fix the spelling or remove it*, where
-        // removing `source` is what unmakes the linked mesh. Until issue #691
-        // this branch skipped the check entirely, because the construct had no
-        // key set of its own to check against.
-        const stated = att.type === undefined ? 'region' : String(att.type);
-        const type = stated === 'mesh' && att.source !== undefined ? 'linkedmesh' : stated;
-        const shape = ATTACHMENT_SHAPE[type];
-        if (shape === undefined) continue;
-        // Before the key check, so a `sequence` on a kind that has no texture is
-        // named as that — "a key this compiler does not read … fix the spelling"
-        // would send the author hunting for a typo in a word spelled right.
-        if (att.sequence !== undefined && !(SEQUENCE_ATTACHMENT_TYPES as readonly string[]).includes(type)) {
-          throw new CompileError(
-            `${where}: ${who} is a ${type} and states a "sequence". A sequence is a numbered series of atlas ` +
-              `regions, and only the ${SEQUENCE_ATTACHMENT_TYPES.length} kinds that draw a region carry one — ` +
-              `${SEQUENCE_ATTACHMENT_TYPES.join(', ')} (\`readAttachment\` calls \`readSequence\` in exactly those ` +
-              `branches, \`SkeletonJson.js:530\` and \`:561\`); on a ${type} the parser never reads the key, so the ` +
-              'series would be dropped in silence. Remove it, or put it on a region or a mesh.', 'CE_RIG_SEQUENCE_ATTACHMENT_KIND',
-          );
-        }
-        const here = [...base, slot, placeholder];
-        at(att, shape, `${who} (${type})`, here);
-        if (type === 'clipping') at(att.alphaClip, 'RigAlphaClip', `${who} alphaClip`, [...here, 'alphaClip']);
-        if (att.sequence !== undefined) {
-          at(att.sequence, 'RigSequence', `${who} "sequence"`, [...here, 'sequence']);
-          checkRigSequence(att, who, where);
-        }
-        for (const [i, vertex] of (Array.isArray(att.weights) ? att.weights : []).entries()) {
-          for (const [j, binding] of (Array.isArray(vertex) ? vertex : []).entries()) {
-            at(binding, 'RigMeshBinding', `${who} weights[${i}][${j}]`, [...here, 'weights', i, j]);
-          }
-        }
-        at(att.depth, 'RigDepthMap', `${who} depth`, [...here, 'depth']);
-        if (!isObj(att.generator)) continue;
-        const gen = att.generator;
-        const kind = RIG_GENERATOR_KINDS.find((k) => k === gen.kind);
-        const genShape = kind === undefined ? undefined : GENERATOR_SHAPE[kind];
-        // 🚨 An unknown `kind` used to be skipped here as "the mesh builder's
-        // refusal", and the mesh builder had none: `buildGeneratedMesh` fell
-        // through to the ring branch and threw a TypeError reading
-        // `generator.size` (issue #900). `kind` chooses the row every other key
-        // of the generator is checked against, so this dispatch is the one
-        // place that can refuse it — before any of those keys is judged.
-        if (genShape === undefined) {
-          const stated = gen.kind === undefined ? 'absent' : (JSON.stringify(gen.kind) ?? String(gen.kind));
-          throw new CompileError(
-            `${where}: ${who} generator.kind is ${stated}; one of ${RIG_GENERATOR_KINDS.map((k) => JSON.stringify(k)).join(', ')} — ` +
-              'the kind names the builder, and each builder reads its own keys, so nothing about the mesh can be checked or built without one', 'CE_RIG_GENERATOR_KIND',
-          );
-        }
-        at(gen, genShape, `${who} generator (${String(gen.kind)})`, [...here, 'generator']);
-        at(gen.bias, 'RigMeshBias', `${who} generator.bias`, [...here, 'generator', 'bias']);
-        at(gen.depth, 'RigDepthMap', `${who} generator.depth`, [...here, 'generator', 'depth']);
-        at(gen.soft, 'RigSoftRegion', `${who} generator.soft`, [...here, 'generator', 'soft']);
-        at(gen.falloff, 'RigSegmentsFalloff', `${who} generator.falloff`, [...here, 'generator', 'falloff']);
-        at(gen.influence, 'RigSegmentsInfluence', `${who} generator.influence`, [...here, 'generator', 'influence']);
-        for (const [i, entry] of (Array.isArray(gen.bones) ? gen.bones : []).entries()) {
-          at(entry, 'RigSegmentSpan', `${who} generator.bones[${i}]`, [...here, 'generator', 'bones', i]);
-        }
-      }
-    }
-  }
-  return visits;
-}
-
-
-/**
- * A rig-spec path in the words the other refusals in this file use for it:
- * `bone "hip" x`, `constraint "aim" mixRotate`, `skin "default" slot "tail"
- * attachment "tail" weights[0][1].x`, `event "step" float`. Anything else is
- * the dotted path, which names every number exactly.
- */
-function rigPlace(raw: Record<string, unknown>): (path: ReadonlyArray<string | number>) => string {
-  const named = (list: unknown, i: number, kind: string, plural: string): string => {
-    const node = Array.isArray(list) ? list[i] : undefined;
-    return isObj(node) && typeof node.name === 'string' ? `${kind} ${JSON.stringify(node.name)}` : `${plural}[${i}]`;
-  };
-  const rest = (path: ReadonlyArray<string | number>): string => {
-    const tail = dottedPath(path);
-    return tail === '' ? '' : ` ${tail}`;
-  };
-  return (path) => {
-    const [head, second] = path;
-    if (typeof second === 'number') {
-      if (head === 'bones') return `${named(raw.bones, second, 'bone', 'bones')}${rest(path.slice(2))}`;
-      if (head === 'slots') return `${named(raw.slots, second, 'slot', 'slots')}${rest(path.slice(2))}`;
-      if (head === 'constraints') return `${named(raw.constraints, second, 'constraint', 'constraints')}${rest(path.slice(2))}`;
-      if (head === 'stops') {
-        const node = Array.isArray(raw.stops) ? raw.stops[second] : undefined;
-        const who = isObj(node) && typeof node.chain === 'string' ? `stop ${JSON.stringify(node.chain)}` : `stops[${second}]`;
-        return `${who}${rest(path.slice(2))}`;
-      }
-    }
-    if (head === 'events' && typeof second === 'string') return `event ${JSON.stringify(second)}${rest(path.slice(2))}`;
-    if (head === 'skins' && typeof second === 'string') {
-      const inner = path[2] === 'attachments' ? path.slice(3) : path.slice(2);
-      const [slot, attachment] = inner;
-      if (typeof slot === 'string' && typeof attachment === 'string') {
-        return `skin ${JSON.stringify(second)} slot ${JSON.stringify(slot)} attachment ${JSON.stringify(attachment)}${rest(inner.slice(2))}`;
-      }
-      return `skin ${JSON.stringify(second)}${rest(path.slice(2))}`;
-    }
-    return dottedPath(path);
-  };
-}
-
-/** Read the optional declaration identically in the authoring spec and compiled model. */
-export function deformSliderCombinationProblem(
-  value: unknown,
-  at: string,
-  kindsOf?: (name: string) => readonly string[],
-): string | undefined {
-  if (value === undefined) return;
-  if (!Array.isArray(value)) return `${at} is ${JSON.stringify(value)}, expected an array of combinations`;
-  for (const [i, entry] of value.entries()) {
-    const combination = `${at}[${i}]`;
-    if (!isObj(entry) || !Array.isArray(entry.inputs) || entry.inputs.length < 2) {
-      return `${combination} is ${JSON.stringify(entry)}, expected an object with at least two inputs`;
-    }
-    const extra = Object.keys(entry).find((key) => key !== 'inputs');
-    if (extra !== undefined) return `${combination} has unknown field ${JSON.stringify(extra)}`;
-    const seen = new Set<string>();
-    for (const [j, input] of entry.inputs.entries()) {
-      const path = `${combination}.inputs[${j}]`;
-      if (!isObj(input) || typeof input.slider !== 'string' || input.slider.length === 0) {
-        return `${path} is ${JSON.stringify(input)}, expected an input with a non-empty slider name and finite value`;
-      }
-      const extra = Object.keys(input).find((key) => key !== 'slider' && key !== 'value');
-      if (extra !== undefined) return `${path} has unknown field ${JSON.stringify(extra)}`;
-      const dial = `${path} slider ${JSON.stringify(input.slider)} with value ${typeof input.value === 'number' ? String(input.value) : JSON.stringify(input.value) ?? 'absent'}`;
-      if (typeof input.value !== 'number' || !Number.isFinite(input.value)) return `${dial}, expected a finite number`;
-      if (seen.has(input.slider)) return `${dial} repeats a slider in this combination`;
-      seen.add(input.slider);
-      const kinds = kindsOf?.(input.slider);
-      if (kinds !== undefined && !kinds.includes('slider')) {
-        return kinds.length === 0 ? `${dial} names an unknown slider` : `${dial} names ${kinds.join('/')} constraints, expected a slider`;
-      }
+    if (from.rotation === 'anchor' && from.anchor === undefined) {
+      throw new CompileError(`${where}: bone "${bone.name}" wants its rotation from an anchor but names no from.anchor`, 'CE_RIG_BONE_ROTATION_ANCHOR_REQUIRED');
     }
   }
 }
@@ -2777,68 +2328,13 @@ export function parseRigSpec(raw: unknown, where: string): RigSpec {
   // ordinary bones and constraints (`src/stop.ts`).
   const spec = expandStops(raw as unknown as RigSpec, where);
 
-  // The stage, stated or stated absent. Half a statement is refused here rather
-  // than resolved in `compile`, because which half was meant is not derivable
-  // and a compiler that picks one is inventing a number (issue #578).
-  const header = spec.skeleton;
-  if (header !== undefined) {
-    if (header.audio !== undefined && header.audio !== null && typeof header.audio !== 'string') {
-      throw new CompileError(
-        `${where}: "skeleton" states audio ${JSON.stringify(header.audio)}; it is a path from the skeleton file to ` +
-          'its audio folder, or null for none — a string or null', 'CE_RIG_SKELETON_AUDIO_TYPE',
-      );
-    }
-    const noWidth = header.width === null;
-    const noHeight = header.height === null;
-    if (noWidth !== noHeight) {
-      const stated = noWidth ? 'height' : 'width';
-      const absent = noWidth ? 'width' : 'height';
-      throw new CompileError(
-        `${where}: "skeleton" states ${absent}: null and a ${stated} of ` +
-          `${JSON.stringify(noWidth ? header.height : header.width)}. A stage has both extents or neither: ` +
-          'write both as null for "this skeleton declares no stage", or give both a number', 'CE_RIG_STAGE_EXTENTS_PAIR',
-      );
-    }
-    if (noWidth && noHeight && (header.x !== undefined || header.y !== undefined)) {
-      const origin = [header.x !== undefined ? 'x' : null, header.y !== undefined ? 'y' : null].filter((k) => k !== null);
-      throw new CompileError(
-        `${where}: "skeleton" declares no stage (width: null, height: null) and still states ${origin.join(' and ')}. ` +
-          `${origin.length === 1 ? 'That is an origin' : 'Those are an origin'} for a box that is not there: ` +
-          'drop them, or state a width and a height', 'CE_RIG_ABSENT_STAGE_ORIGIN',
-      );
-    }
-    // The stage's box (issue #1168): both names stated, and a stage to draw it from.
-    const box = header.stageBox;
-    if (box !== undefined) {
-      const missing = (['slot', 'attachment'] as const).filter((key) => typeof box[key] !== 'string' || box[key].length === 0);
-      if (missing.length > 0) {
-        throw new CompileError(
-          `${where}: skeleton.stageBox states no ${missing.map((key) => `"${key}"`).join(' and ')}. It names the slot the ` +
-            'stage box goes in and the attachment name it carries — `{ "slot": "stage", "attachment": "stage" }` — ' +
-            'and both are required: rigc writes the box\'s numbers from the stage and names nothing on its own', 'CE_RIG_STAGE_BOX_NAMES_REQUIRED',
-        );
-      }
-      if (noWidth && noHeight) {
-        throw new CompileError(
-          `${where}: skeleton.stageBox asks for the stage as a bounding box in slot "${box.slot}", and "skeleton" ` +
-            'declares no stage (width: null, height: null) — a box around nothing. State a width and a height, or ' +
-            'drop stageBox', 'CE_RIG_STAGE_BOX_WITHOUT_STAGE',
-        );
-      }
-    }
-  }
-
+  checkStage(spec, where);
   const seen = new Set<string>();
   for (const bone of spec.bones) {
-    if (!isObj(bone) || typeof bone.name !== 'string' || bone.name.length === 0) {
-      throw new CompileError(`${where}: every bone needs a "name"`, 'CE_RIG_BONE_NAME_REQUIRED');
-    }
-    if (seen.has(bone.name)) {
-      throw new CompileError(`${where}: two bones are called "${bone.name}"; bone names are the join key for slots, meshes and timelines`, 'CE_RIG_BONE_NAME_DUPLICATE');
-    }
-    seen.add(bone.name);
-    if (bone.parent === undefined) continue;
-    if (typeof bone.parent !== 'string' || !seen.has(bone.parent)) {
+    checkBoneName(bone, seen, where);
+    // The installed ./rig probe checks this refusal against ./errors by class.
+    // Resolve before registration so the current bone cannot be its own parent.
+    if (bone.parent !== undefined && (typeof bone.parent !== 'string' || !seen.has(bone.parent))) {
       // The parser resolves `parent` against the bones it has already read, so a
       // forward reference is not a rigc restriction — it is a bone with no parent
       // in the loaded skeleton, which loads as a second root.
@@ -2846,45 +2342,18 @@ export function parseRigSpec(raw: unknown, where: string): RigSpec {
         `${where}: bone "${bone.name}" names parent ${JSON.stringify(bone.parent)}, which is not declared before it`, 'CE_RIG_BONE_PARENT_ORDER',
       );
     }
+    seen.add(bone.name);
     if (bone.inherit !== undefined && resolveBoneInherit(bone.inherit) === undefined) {
       throw new CompileError(
         `${where}: bone "${bone.name}" has inherit ${JSON.stringify(bone.inherit)}; ${BONE_INHERIT_KNOWN}`, 'CE_RIG_BONE_INHERIT_MODE',
       );
     }
-    const from = bone.from;
-    if (from !== undefined) {
-      const sources = ['anchor', 'slotWindow', 'meshCenter'].filter((k) => from[k as keyof RigBoneFrom] !== undefined);
-      if (sources.length > 1) {
-        throw new CompileError(
-          `${where}: bone "${bone.name}" takes its position from more than one source (${sources.join(', ')}); name exactly one`, 'CE_RIG_BONE_POSITION_SOURCES',
-        );
-      }
-      if ((bone.x !== undefined || bone.y !== undefined) && sources.length === 1) {
-        throw new CompileError(
-          `${where}: bone "${bone.name}" declares both a literal x/y and from.${sources[0]}; the two would disagree the first time the art moved`, 'CE_RIG_BONE_POSITION_CONFLICT',
-        );
-      }
-      if (from.rotation !== undefined && bone.rotation !== undefined) {
-        throw new CompileError(`${where}: bone "${bone.name}" declares both a literal rotation and from.rotation`, 'CE_RIG_BONE_ROTATION_CONFLICT');
-      }
-      if (from.rotation === 'anchor' && from.anchor === undefined) {
-        throw new CompileError(`${where}: bone "${bone.name}" wants its rotation from an anchor but names no from.anchor`, 'CE_RIG_BONE_ROTATION_ANCHOR_REQUIRED');
-      }
-    }
+    checkBoneSource(bone, where);
   }
 
   const slotNames = new Set<string>();
   for (const slot of spec.slots) {
-    if (!isObj(slot) || typeof slot.name !== 'string' || slot.name.length === 0) {
-      throw new CompileError(`${where}: every slot needs a "name"`, 'CE_RIG_SLOT_NAME_REQUIRED');
-    }
-    if (slotNames.has(slot.name)) throw new CompileError(`${where}: two slots are called "${slot.name}"`, 'CE_RIG_SLOT_NAME_DUPLICATE');
-    slotNames.add(slot.name);
-    if (typeof slot.bone !== 'string' || !seen.has(slot.bone)) {
-      throw new CompileError(
-        `${where}: slot "${slot.name}" names bone ${JSON.stringify(slot.bone)}, which this rig does not declare`, 'CE_RIG_SLOT_BONE_UNKNOWN',
-      );
-    }
+    registerSlot(slot, seen, slotNames, where);
     // Issue #946: this used to compare case-insensitively, so `ADDITIVE` built
     // green and the runtime read the slot as no mode at all. The rule is now the
     // runtime's own, the one `buildRigConstraint`'s enums state.
@@ -2896,89 +2365,9 @@ export function parseRigSpec(raw: unknown, where: string): RigSpec {
       );
     }
   }
-
-  // `invariants.deformMayFold` — one of the three fields in this file that TURN
-  // A CHECK OFF (`consumerDrivenMix` and `idleDrivesMeshes`, below, are the
-  // others), so its own shape is checked harder than the fields that turn one on. A
-  // typo in a slot name here would silently exempt nothing and gate everything,
-  // which reads exactly like the check working; and an exemption with no reason
-  // is unreviewable six months later. Both are refused by name.
-  const mayFold = spec.invariants?.deformMayFold;
-  if (mayFold !== undefined) {
-    if (!Array.isArray(mayFold)) {
-      throw new CompileError(
-        `${where}: invariants.deformMayFold is ${JSON.stringify(mayFold)}, expected an array of { "slot": …, "why": … }`, 'CE_RIG_DEFORM_FOLD_EXEMPTIONS_SHAPE',
-      );
-    }
-    const declared = new Set<string>();
-    for (const entry of mayFold) {
-      if (!isObj(entry) || typeof entry.slot !== 'string' || entry.slot.length === 0) {
-        throw new CompileError(`${where}: every invariants.deformMayFold entry needs a "slot"`, 'CE_RIG_DEFORM_FOLD_SLOT_REQUIRED');
-      }
-      if (!slotNames.has(entry.slot)) {
-        throw new CompileError(
-          `${where}: invariants.deformMayFold exempts slot "${entry.slot}", which this rig does not declare — ` +
-            'a name that resolves to nothing exempts nothing, and reads like the exemption worked', 'CE_RIG_DEFORM_FOLD_SLOT_UNKNOWN',
-        );
-      }
-      if (declared.has(entry.slot)) {
-        throw new CompileError(`${where}: invariants.deformMayFold names slot "${entry.slot}" twice`, 'CE_RIG_DEFORM_FOLD_SLOT_DUPLICATE');
-      }
-      declared.add(entry.slot);
-      if (typeof entry.why !== 'string' || entry.why.trim().length === 0) {
-        throw new CompileError(
-          `${where}: invariants.deformMayFold entry for slot "${entry.slot}" needs a "why" — this field switches ` +
-            'A39_DEFORM_KEEPS_TRIANGLE_WINDING off for that slot, and an exemption nobody can date or justify is ' +
-            'how a defect ships as a decision', 'CE_RIG_DEFORM_FOLD_REASON_REQUIRED',
-        );
-      }
-    }
-  }
-
-  // A constraint's namespace is its KIND, not the array (issue #692).
-  // `SkeletonData.findConstraint(name, type)` tests `constraint instanceof type`
-  // BEFORE it compares the name, and every resolution in the format goes through
-  // it: a timeline group, a skin's member list, a slider's own second pass. So an
-  // ik constraint and a transform constraint called `leg` are two objects nothing
-  // can confuse, and the rig spec refusing them was stricter than the file it
-  // emits — a shape four skeletons of a production corpus have, where the chain
-  // and the transform constraint that follows it carry the chain's name.
-  /** Every constraint, in declaration order, so the refusals below read in file order. */
-  const constraintsDeclared: Array<{ type: string; name: string; skinRequired: boolean }> = [];
-  /** `<kind> constraint "<name>"` -> that constraint. The key IS the namespace. */
-  const constraintFacts = new Map<string, { type: string; name: string; skinRequired: boolean }>();
-  /** name -> the kinds that declare it, for the message that has to say which. */
-  const constraintKinds = new Map<string, string[]>();
-  for (const constraint of spec.constraints ?? []) {
-    if (!isObj(constraint) || typeof constraint.name !== 'string' || constraint.name.length === 0) {
-      throw new CompileError(`${where}: every constraint needs a "name"`, 'CE_RIG_CONSTRAINT_NAME_REQUIRED');
-    }
-    const declared = { type: String(constraint.type), name: constraint.name, skinRequired: constraint.skin === true };
-    if (constraintFacts.has(constraintAt(declared.type, declared.name))) {
-      throw new CompileError(
-        `${where}: two ${declared.type} constraints are called "${declared.name}" — a constraint resolves by name ` +
-          'AND type (`SkeletonData.findConstraint`), so names are unique PER KIND: an ik and a transform constraint ' +
-          'may share one, two of a kind may not', 'CE_RIG_CONSTRAINT_NAME_DUPLICATE',
-      );
-    }
-    constraintsDeclared.push(declared);
-    constraintFacts.set(constraintAt(declared.type, declared.name), declared);
-    constraintKinds.set(declared.name, [...(constraintKinds.get(declared.name) ?? []), declared.type]);
-    // An ik's `bones` as a shape (issue #1205): more than two, or a pair that is
-    // not a parent and its child, both load and build green and the solver then
-    // moves nothing or solves a triangle nobody drew — `ikShapeFault` says which.
-    // Read only once every name resolves to a declared bone, so a misspelling is
-    // still the compiler's refusal by name rather than a shape it does not have.
-    const ikBones = constraint.type === 'ik' ? constraint.bones : undefined;
-    if (Array.isArray(ikBones) && ikBones.every((b): b is string => typeof b === 'string' && seen.has(b))) {
-      const secondAncestors: string[] = [];
-      if (ikBones.length === 2) {
-        for (let at = spec.bones.find((b) => b.name === ikBones[1])?.parent; at !== undefined; at = spec.bones.find((b) => b.name === at)?.parent) secondAncestors.push(at);
-      }
-      const fault = ikShapeFault(constraint.name, ikBones, secondAncestors);
-      if (fault !== null) throw new CompileError(`${where}: ${fault}`, 'CE_RIG_IK_BONES_SHAPE');
-    }
-  }
+  checkFoldExemptions(spec, where, slotNames);
+  const constraints = checkConstraints(spec, where, seen);
+  const { constraintFacts, constraintKinds } = constraints;
 
   // `invariants.consumerDrivenMix` — the second field in `invariants` that TURNS
   // A CHECK OFF, so it is held to `deformMayFold`'s standard above: every way an
@@ -3029,240 +2418,8 @@ export function parseRigSpec(raw: unknown, where: string): RigSpec {
     }
   }
 
-  // `invariants.idleDrivesMeshes` — the third field that TURNS A CHECK OFF
-  // (issues #855, #858), so it is held to the same standard: the one shape it
-  // accepts is `{ "why": … }`, and a `why` that is missing, blank or not a
-  // string is refused by name. `true` is refused too, even though it reads like
-  // the obvious spelling — a switch with no reason attached is exactly the
-  // exemption nobody can review later. Whether the declaration switches off
-  // anything is a question about the emitted `idle`, so it is the gate's (A15
-  // refuses a stale one), not this parser's.
-  const idleDrives = spec.invariants?.idleDrivesMeshes;
-  if (idleDrives !== undefined) {
-    const shape = '{ "why": "<why this idle deforms meshes on purpose>" }';
-    if (!isObj(idleDrives)) {
-      throw new CompileError(`${where}: invariants.idleDrivesMeshes is ${JSON.stringify(idleDrives)}, expected ${shape}`, 'CE_RIG_IDLE_MESH_EXEMPTION_SHAPE');
-    }
-    if (typeof idleDrives.why !== 'string' || idleDrives.why.trim().length === 0) {
-      throw new CompileError(
-        `${where}: invariants.idleDrivesMeshes needs a "why" (a non-blank string), got ` +
-          `${idleDrives.why === undefined ? 'none' : JSON.stringify(idleDrives.why)} — expected ${shape}. This field switches ` +
-          'A15_IDLE_NO_MESH_BONE_KEYS off, and an exemption nobody can date or justify is how a defect ships as a decision', 'CE_RIG_IDLE_MESH_REASON_REQUIRED',
-      );
-    }
-  }
-
-  // `invariants.axes` (issue #1351) — a field that TURNS A CHECK ON, and every
-  // way an entry could check nothing while reading like it did is refused by
-  // name: a bone that resolves to nothing, a line through one bone, a repeated
-  // name, a tolerance that is missing or admits every orientation. What it
-  // cannot refuse is two `through` bones landing on one world origin: that is
-  // a fact about the posed setup pose, constraints included, which this parser
-  // does not pose — `A51_BONES_LIE_ALONG_THEIR_DECLARED_AXIS` refuses it by the
-  // entry's name.
-  const axes = spec.invariants?.axes;
-  if (axes !== undefined) {
-    const shape = 'an array of { "name": …, "through": [<bone>, <bone>], "bones": [<bone>, …], "tolerance": <degrees> }';
-    if (!Array.isArray(axes)) throw new CompileError(`${where}: invariants.axes is ${JSON.stringify(axes)}, expected ${shape}`, 'CE_RIG_AXES_SHAPE');
-    const named = new Set<string>();
-    for (const [i, entry] of axes.entries()) {
-      const field = `invariants.axes[${i}]`;
-      if (!isObj(entry) || typeof entry.name !== 'string' || entry.name.length === 0) {
-        throw new CompileError(`${where}: ${field} needs a "name" — ${shape}`, 'CE_RIG_AXIS_NAME_REQUIRED');
-      }
-      const axis = `${field} "${entry.name}"`;
-      if (named.has(entry.name)) throw new CompileError(`${where}: ${field}: invariants.axes names "${entry.name}" twice — a failure names its entry, and two entries of one name could not be told apart`, 'CE_RIG_AXIS_NAME_DUPLICATE');
-      named.add(entry.name);
-      const through: unknown = entry.through;
-      if (!Array.isArray(through) || through.length !== 2 || !through.every((b): b is string => typeof b === 'string')) {
-        throw new CompileError(`${where}: ${axis}: "through" is ${JSON.stringify(through)}, expected two bone names — the line is drawn through their setup-pose world origins`, 'CE_RIG_AXIS_THROUGH_PAIR');
-      }
-      for (const [k, bone] of through.entries()) {
-        if (!seen.has(bone)) throw new CompileError(`${where}: ${axis}: through[${k}] names bone "${bone}", which this rig does not declare — a line through nothing holds nothing`, 'CE_RIG_AXIS_THROUGH_BONE_UNKNOWN');
-      }
-      if (through[0] === through[1]) {
-        throw new CompileError(`${where}: ${axis}: "through" names bone "${through[0]}" twice — one bone's origin is a point, and a point draws no line`, 'CE_RIG_AXIS_THROUGH_BONE_DUPLICATE');
-      }
-      const bones: unknown = entry.bones;
-      if (!Array.isArray(bones) || bones.length === 0 || !bones.every((b): b is string => typeof b === 'string')) {
-        throw new CompileError(`${where}: ${axis}: "bones" is ${JSON.stringify(bones)}, expected a non-empty array of bone names — the bones held to the line`, 'CE_RIG_AXIS_BONES_ARRAY');
-      }
-      const held = new Set<string>();
-      for (const [k, bone] of bones.entries()) {
-        if (!seen.has(bone)) throw new CompileError(`${where}: ${axis}: bones[${k}] names bone "${bone}", which this rig does not declare — a name that resolves to nothing is held to nothing, and reads like it was`, 'CE_RIG_AXIS_HELD_BONE_UNKNOWN');
-        if (held.has(bone)) throw new CompileError(`${where}: ${axis}: "bones" names bone "${bone}" twice`, 'CE_RIG_AXIS_HELD_BONE_DUPLICATE');
-        held.add(bone);
-      }
-      const tolerance: unknown = entry.tolerance;
-      if (typeof tolerance !== 'number' || !Number.isFinite(tolerance) || !(tolerance > 0) || !(tolerance < 90)) {
-        throw new CompileError(
-          `${where}: ${axis}: "tolerance" is ${tolerance === undefined ? 'absent' : JSON.stringify(tolerance)}; it must be a number of degrees above 0 and below 90, ` +
-            'and there is no default — two lines meet at 0° to 90°, so 90 or more admits every orientation and can never fail, ' +
-            'and 0 refuses a bone rotated exactly onto the line whenever the posed arithmetic rounds', 'CE_RIG_AXIS_TOLERANCE_RANGE',
-        );
-      }
-    }
-  }
-
-  // --- skins: the attachment table, and what the skin ACTIVATES --------------
-  //
-  // The lists resolve by name like everything else in this format, and the
-  // parser is loud about a miss (`Couldn't find bone X for skin Y`) — but in the
-  // consumer's process, so they are refused here where the message can name the
-  // rig spec. What the parser does NOT check is the pairing with `skin: true`,
-  // and that half is silent in both directions (see `RigSkinEntry`).
-  //
-  // ⭐ **Sets rather than "which skin owns this", because a name may be in
-  // several lists.** Until issue #725 these were `name -> the skin that claimed
-  // it first`, and a second skin naming the same bone or constraint was refused
-  // with *"a bone belongs to one skin"*. The rule was never the parser's and the
-  // comment above it said so; what it rested on was that "which skin am I for"
-  // has no answer for a name in two lists. It has one, and the runtime gives it:
-  // `Skeleton.updateCache` activates the bones of the skin being WORN, so a bone
-  // two mutually exclusive variants both list is active under either — measured
-  // on a hand-forged file the refusal used to prevent, `bone.active` true under
-  // each of the two skins, false under a third that lists nothing and false with
-  // no skin set. `Skin.addSkin` deduplicates by object identity, so even a
-  // consumer combining both variants gets the bone once. The format is a
-  // per-skin SET and rigc now says the same thing.
-  //
-  // ⚠️ **The worn skin, and only the worn skin.** `updateCache` reads
-  // `this.skin` and never `SkeletonData.defaultSkin` — the default-skin fallback
-  // is `getAttachment`'s and covers art alone — so a `skin: true` bone that only
-  // the `default` skin lists is measured INACTIVE under every other skin and
-  // with no skin set. That is why nothing here is a union, and it is the one
-  // shape an author is most likely to write expecting "always on".
-  //
-  // What the rule was really guarding — a second list that was meant to name a
-  // different bone — is not derivable from the file, so it is not refused. Every
-  // refusal that IS derivable stays: a name the rig does not declare, a name
-  // declared under another constraint kind, and both halves of the `skin: true`
-  // switch, each of which the rig suite now measures on a shared member.
-  const skinBoneUse = new Set<string>();
-  const skinConstraintUse = new Set<string>();
-  if (spec.skins !== undefined) {
-    if (!isObj(spec.skins)) throw new CompileError(`${where}: "skins" is an object keyed by skin name`, 'CE_RIG_SKINS_TABLE');
-    const collision = RIG_SKIN_KEYS.find((key) => slotNames.has(key));
-    if (collision !== undefined) {
-      // The long form is recognised by these keys, so a slot of one of those
-      // names is genuinely ambiguous in the short form. Guessing either way
-      // loses an attachment table or a member list in silence.
-      throw new CompileError(
-        `${where}: a slot is called "${collision}", which is one of the keys that tell a skin's long form ` +
-          '(`{ "attachments": {…}, "bones": [...] }`) from its short one (`slotName -> placeholder -> attachment`): ' +
-          `${RIG_SKIN_KEYS.join(', ')}. Rename the slot.`, 'CE_RIG_SLOT_SKIN_KEY_COLLISION',
-      );
-    }
-    for (const [skinName, skin] of Object.entries(spec.skins)) {
-      const at = `${where}: skin "${skinName}"`;
-      const parts = splitRigSkin(skin, at);
-      for (const bone of parts.bones) {
-        if (!seen.has(bone)) {
-          throw new CompileError(`${at} activates bone "${bone}", which this rig does not declare`, 'CE_RIG_SKIN_BONE_UNKNOWN');
-        }
-        skinBoneUse.add(bone);
-        const declared = spec.bones.find((b) => b.name === bone);
-        if (declared?.skin !== true) {
-          throw new CompileError(
-            `${at} activates bone "${bone}", but that bone does not declare \`"skin": true\`. ` +
-              'Skeleton.updateCache starts a bone active unless it is skinRequired, so this list changes nothing — ' +
-              'the bone poses under every skin.', 'CE_RIG_SKIN_BONE_NOT_REQUIRED',
-          );
-        }
-      }
-      for (const type of RIG_SKIN_CONSTRAINT_KEYS) {
-        for (const name of parts.constraints[type]) {
-          const facts = constraintFacts.get(constraintAt(type, name));
-          if (facts === undefined) {
-            // The lookup is by name AND type here for the same reason the parser's
-            // is, so "no constraint of this kind" and "no constraint at all" are
-            // two different misses and say so.
-            const kinds = constraintKinds.get(name) ?? [];
-            if (kinds.length === 0) {
-              throw new CompileError(`${at} activates ${type} constraint "${name}", which this rig does not declare`, 'CE_RIG_SKIN_CONSTRAINT_UNKNOWN');
-            }
-            // `findConstraint(name, IkConstraintData)` resolves by name AND type,
-            // and the parser throws on the miss.
-            throw new CompileError(
-              `${at} lists "${name}" under "${type}", but the rig declares it as a "${kinds.join('", "')}" constraint — ` +
-                'a skin looks its constraints up by name AND type, so this one is a miss and the loader throws', 'CE_RIG_SKIN_CONSTRAINT_KIND',
-            );
-          }
-          skinConstraintUse.add(constraintAt(type, name));
-          if (!facts.skinRequired) {
-            throw new CompileError(
-              `${at} activates ${type} constraint "${name}", but that constraint does not declare \`"skin": true\`. ` +
-                'A constraint is active unless it is skinRequired, so this list changes nothing.', 'CE_RIG_SKIN_CONSTRAINT_NOT_REQUIRED',
-            );
-          }
-        }
-      }
-    }
-  }
-  // The other direction, and the silent one that costs a pose: an object that
-  // declared `skin: true` and appears in no list is switched off under every skin
-  // there is. Outside the block above on purpose — a rig with no `skins` at all
-  // is the strongest case of it. A listed bone activates its ancestors too
-  // (`Skeleton.ts:198-205`), so a parent reachable only that way is not dead.
-  const activated = new Set(skinBoneUse);
-  const parentOf = new Map(spec.bones.map((b) => [b.name, b.parent]));
-  for (const bone of [...activated]) {
-    for (let cursor = parentOf.get(bone); cursor; cursor = parentOf.get(cursor)) activated.add(cursor);
-  }
-  for (const bone of spec.bones) {
-    if (bone.skin === true && !activated.has(bone.name)) {
-      throw new CompileError(
-        `${where}: bone "${bone.name}" declares \`"skin": true\` but no skin activates it, so it is never active — ` +
-          'list it in the skin it belongs to, or drop the flag', 'CE_RIG_BONE_SKIN_NEVER_ACTIVE',
-      );
-    }
-  }
-  for (const { type, name, skinRequired } of constraintsDeclared) {
-    if (skinRequired && !skinConstraintUse.has(constraintAt(type, name))) {
-      throw new CompileError(
-        `${where}: ${type} constraint "${name}" declares \`"skin": true\` but no skin activates it, so it never runs — ` +
-          `list it in that skin's "${type}" array, or drop the flag`, 'CE_RIG_CONSTRAINT_SKIN_NEVER_ACTIVE',
-      );
-    }
-  }
-
-  if (raw.events !== undefined) {
-    if (!isObj(raw.events)) {
-      throw new CompileError(
-        `${where}: "events" is an object keyed by event name (\`{ "footstep": {} }\`), not an array — the format's own shape`, 'CE_RIG_EVENTS_TABLE',
-      );
-    }
-    for (const [name, def] of Object.entries(raw.events)) {
-      if (name.length === 0) throw new CompileError(`${where}: an event has an empty name`, 'CE_RIG_EVENT_NAME_EMPTY');
-      if (!isObj(def)) {
-        throw new CompileError(`${where}: event "${name}" must be an object of payload defaults (use {} for none)`, 'CE_RIG_EVENT_DEFAULTS_OBJECT');
-      }
-      for (const field of ['int', 'float', 'volume', 'balance'] as const) {
-        const v = def[field];
-        if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) {
-          throw new CompileError(`${where}: event "${name}" has ${field} ${JSON.stringify(v)}, which is not a finite number`, 'CE_RIG_EVENT_NUMBER_FINITE');
-        }
-      }
-      if (def.int !== undefined && !Number.isInteger(def.int)) {
-        throw new CompileError(`${where}: event "${name}" has int ${JSON.stringify(def.int)}; the payload is an integer`, 'CE_RIG_EVENT_INT_WHOLE');
-      }
-      for (const field of ['string', 'audio'] as const) {
-        if (def[field] !== undefined && typeof def[field] !== 'string') {
-          throw new CompileError(`${where}: event "${name}" has ${field} ${JSON.stringify(def[field])}, which is not a string`, 'CE_RIG_EVENT_STRING_TYPE');
-        }
-      }
-      // SkeletonJson.ts:478-481 reads these two ONLY inside `if (data.audioPath)`.
-      // Without an audio path they are dropped with no error, so a spec that
-      // wrote them down would carry a number no runtime ever reads.
-      for (const field of ['volume', 'balance'] as const) {
-        if (def[field] !== undefined && def.audio === undefined) {
-          throw new CompileError(
-            `${where}: event "${name}" declares ${field} but no "audio"; the parser reads ${field} only when an audio path is set, so it would be dropped in silence`, 'CE_RIG_EVENT_AUDIO_REQUIRED',
-          );
-        }
-      }
-    }
-  }
-
+  checkInvariants(spec, where, seen);
+  checkActivation(spec, where, seen, slotNames, constraints);
+  checkEvents(raw, where);
   return spec;
 }

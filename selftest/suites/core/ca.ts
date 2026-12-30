@@ -191,8 +191,6 @@ export function runCa(
     const tr = (d: Doc): Array<Record<string, unknown>> => d.animations[0].bones[0].timelines[0].keys;
     const plants: Array<[string, string, string[]]> = [
       ['negative declared duration', plant((d) => (d.animations[0].duration = -1)), ['duration is -1, not a time at or above 0']],
-      ['a repeated bone target', plant((d) => d.animations[0].bones.push(d.animations[0].bones[0])), ['bones[1] "b": target is declared twice in bones']],
-      ['a repeated slot target', plant((d) => d.animations[0].slots.push(d.animations[0].slots[0])), ['slots[2] "s": target is declared twice in slots']],
       ['a bone timeline no construct reads', plant((d) => (d.animations[0].bones[0].timelines[0].name = 'rotation')), ['"rotation" is not a bone timeline this core reads']],
       ['a key missing a channel', plant((d) => delete tr(d)[1].y), ['y is undefined, not a finite number']],
       ['a curve of the wrong length', plant((d) => (tr(d)[0].curve = [0.1, 1, 0.2, 3])), ['not "stepped" nor 8 finite numbers']],

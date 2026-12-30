@@ -181,7 +181,6 @@ export function readAnimationTimelines(
       problems.push(`${label}: ${group} is not a list`);
       return out;
     }
-    const seen = new Set<string>();
     value.forEach((entry, i) => {
       const at = `${label}.${group}[${i}]`;
       if (!isRecord(entry) || typeof entry.name !== 'string') {
@@ -189,9 +188,7 @@ export function readAnimationTimelines(
         return;
       }
       const where = `${at} "${entry.name}"`;
-      // A writer's target map has one entry per name. A second entry would shadow the first during posing.
-      if (seen.has(entry.name)) problems.push(`${where}: target is declared twice in ${group}; list its timelines together`);
-      seen.add(entry.name);
+      // Duplicate targets in bones and slots are legal model input: sliders compose all entries while tracks keep the last (RP29).
       const miss = known(entry.name);
       if (miss !== null) problems.push(`${where}: ${miss}`);
       if (!Array.isArray(entry.timelines)) {

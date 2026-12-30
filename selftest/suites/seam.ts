@@ -29,6 +29,8 @@ import {
   SEAM_FILE,
   carry,
   readSeamPairs,
+  seamGridOf,
+  setupCellReader,
   SeamError,
 } from '../../src/seam.ts';
 import { Plate } from '../../tools/plate.ts';
@@ -288,6 +290,69 @@ function runSeamCoverageControls(work: string): number {
   const pages = new Map([['a', plate(4)], ['b', plate(4)], ['cover', plate(2)]]);
   const frameOf = (pieces: Piece[], index = 0): Frame => ({ index, time: index / PROTOCOL_FPS, pieces, attachments: pieces.map((p) => ({ slot: p.slot, attachment: p.slot, vertices: p.world, color: p.tint })) });
   const read = (pieces: Piece[], plant: SeamPlant = {}, art = pages): SeamPairReading => seamsOf([{ a: 'a', b: 'b' }], rest, [{ ...frameOf(pieces), attachments: frameOf(pieces).attachments ?? [] }], art, plant)[0];
+  // A missing array element is different from selecting nonconsecutive frame indices.
+  const pair = { a: 'a', b: 'b' };
+  const frame = { ...frameOf([a, b]), attachments: frameOf([a, b]).attachments ?? [] };
+  const refused = (name: string, cases: [string, () => unknown][]): void => {
+    const faults: string[] = [];
+    for (const [needle, run] of cases) {
+      try {
+        run();
+        faults.push(`accepted malformed input requiring "${needle}"`);
+      } catch (err) {
+        if (!(err instanceof SeamError) || !err.message.includes(needle)) faults.push(`expected SeamError naming "${needle}", got ${String(err)}`);
+      }
+    }
+    bad += reportCase(name, !faults.length, probeDetail(!faults.length, faults, cases.map(([key]) => key).join(', ')), 'issue #1950: malformed evidence must be refused before reporting a seam');
+  };
+  refused('SE64_DIRECT_PAIRS_REQUIRE_TWO_DISTINCT_SLOTS_ONCE', [
+    ['first slot', () => seamsOf([{ ...pair, a: '' }], rest, [frame], pages)],
+    ['itself', () => seamGridOf({ ...pair, b: 'a' }, rest, frame, pages)],
+    ['again', () => seamsOf([pair, { a: 'b', b: 'a' }], rest, [frame], pages)],
+    ['entry 0', () => seamsOf(new Array<SeamPair>(1), rest, [frame], pages)],
+  ]);
+  refused('SE65_MISSING_FRAME_OR_REST_EVIDENCE_IS_NAMED', [
+    ['frames[0]', () => seamsOf([pair], rest, new Array<typeof frame>(1), pages)],
+    ['rest[0]', () => seamsOf([pair], new Array<typeof rest[number]>(1), [frame], pages)],
+    ['pieces[0]', () => seamsOf([pair], rest, [{ ...frame, pieces: new Array<Piece>(1) }], pages)],
+    ['attachments[0]', () => seamGridOf(pair, rest, { ...frame, attachments: new Array<typeof frame.attachments[number]>(1) }, pages)],
+    ['time', () => seamsOf([pair], rest, [{ ...frame, time: NaN }], pages)],
+    ['index', () => seamsOf([pair], rest, [{ ...frame, index: Infinity }], pages)],
+    ['no entry', () => seamsOf([pair], [], [frame], pages)],
+    ['repeats', () => seamsOf([pair], [...rest, rest[0]], [frame], pages)],
+  ]);
+  refused('SE66_FRAME_AND_REST_MUST_DESCRIBE_THE_SAME_TRIANGLES', [
+    ['triangles', () => seamsOf([pair], [{ ...rest[0], triangles: [] }, rest[1]], [frame], pages)],
+    ['triangles', () => seamGridOf(pair, [{ ...rest[0], triangles: [0, 1, 2, 0, 1, 2] }, rest[1]], frame, pages)],
+    ['vertices', () => seamGridOf(pair, [{ ...rest[0], vertices: a.world.slice(2) }, rest[1]], frame, pages)],
+    ['no area', () => seamsOf([pair], [{ ...rest[0], vertices: a.world.map(() => 0) }, rest[1]], [frame], pages)],
+    ['world[0]', () => seamGridOf(pair, rest, { ...frame, pieces: [{ ...a, world: [Infinity, ...a.world.slice(1)] }, b] }, pages)],
+    ['uvs[1]', () => read([a, b, { ...cover, uvs: [0, NaN, ...Array.from(cover.uvs).slice(2)] }])],
+  ]);
+  const tri = [0, 1, 2], xy = a.world.slice(0, 6);
+  refused('SE67_CARRY_REQUIRES_FINITE_CORRESPONDING_POINTS', [
+    ['query', () => carry(tri, xy, xy, 0, NaN, 1)],
+    ['mapped', () => carry(tri, xy, [Number.MAX_VALUE, 0, 0, 4, -Number.MAX_VALUE, 4], 0, 1, 1)],
+    ['to[0]', () => carry(tri, xy, [Infinity, ...xy.slice(1)], 0, 1, 1)],
+    ['to', () => carry(tri, xy, xy.slice(2), 0, 1, 1)],
+    ['triangles[0]', () => carry(new Array<number>(3), xy, xy, 0, 1, 1)],
+    ['triangles[2]', () => carry([0, 1, 3], xy, xy, 0, 1, 1)],
+    ['id', () => carry(tri, xy, xy, 1, 1, 1)],
+  ]);
+  const layers = setupCellReader(() => [a], pages);
+  const point = { x: 0.5, y: 0.5, setupTop: null, setupUnder: null };
+  refused('SE68_SETUP_CELLS_REQUIRE_A_FINITE_POSITIVE_GRID', [
+    ['side', () => layers([{ ...point }], NaN)],
+    ['side', () => layers([{ ...point }], 0)],
+    ['cells[0]', () => layers([{ ...point, x: Infinity }], 1)],
+  ]);
+  const collapsed = carry(tri, [0, 0, 0, 0, 4, 4], xy, 0, 1, 1);
+  const identity = carry(tri, xy, xy, -1, 1, 1);
+  bad += reportCase('SE69_COLLAPSED_CARRY_STAYS_UNAVAILABLE', collapsed === null && identity?.[0] === 1 && identity[1] === 1,
+    `collapsed=${JSON.stringify(collapsed)}, identity=${JSON.stringify(identity)}`, 'a complete but collapsed triangle has no inverse, and a valid triangle still carries the point');
+  const clipped: Piece = { ...cover, kind: 'mesh', world: [], uvs: [], triangles: [], source: { world: [], uvs: [] } };
+  bad += reportCase('SE70_FULLY_CLIPPED_COVER_CONTRIBUTES_NOTHING', JSON.stringify(read([a, b, clipped])) === JSON.stringify(read([a, b])),
+    'compared the complete reading with and without an empty clip result', 'a fully clipped third slot leaves the seam unchanged');
   const viewport: Viewport = { minX: 0, minY: 0, maxX: 10, maxY: 4, width: 10, height: 4, scale: 1 };
   // Independent geometry: A=[0,4], B(rest)=[2,6], B(frame)=[6,10]; the carried band spans x=2.5..7.5.
   const expected = (p: SeamPairReading, open: number, covered: number): string[] => {

@@ -53,7 +53,7 @@ import {
 } from './compile.ts';
 import { CompileError } from './errors.ts';
 import { guidePointer } from './guide.ts';
-import { CHANNELS_BY_KIND } from './timelines.ts';
+import { CHANNELS_BY_KIND, walkTimelines } from './timelines.ts';
 import {
   LEGACY_BONE_INHERIT_KEY,
   PHYSICS_FIELDS_WHOSE_DEFAULT_MOVED,
@@ -566,6 +566,28 @@ export function ingest(skeleton: unknown, opts: IngestOptions): IngestResult {
   }
 
   // -- animations -----------------------------------------------------------
+  // Read the source before transcription. An absent time means zero, but an
+  // explicit null would become the same zero and escape the motion parser.
+  // Event keys may fire together. Other timelines need distinct ordered keys.
+  walkTimelines(root, (path, kind, _name, keys) => {
+    let previous = -Infinity;
+    for (const [index, raw] of keys.entries()) {
+      const stated = obj(raw).time;
+      const time = stated === undefined ? 0 : stated;
+      const where = `${path}[${index}].time`;
+      if (typeof time !== 'number' || !Number.isFinite(Math.fround(time)) || time < 0) {
+        const found = typeof time === 'number' ? String(time) : JSON.stringify(time);
+        note('blocker', 'TIMELINE_FIELD', where, `time is ${found}, expected a finite float32 time at or after 0`);
+        continue;
+      }
+      if (time < previous || (kind !== 'event' && time === previous)) {
+        const order = kind === 'event' ? 'at or after' : 'strictly after';
+        note('blocker', 'TIMELINE_FIELD', where, `time is ${time}, expected a time ${order} the previous key at ${previous}`);
+      }
+      previous = time;
+    }
+  });
+
   const animations: JsonObject = {};
   for (const [animName, raw] of objEntries(root.animations)) {
     animations[animName] = ingestAnimation(animName, raw, root, note, inert, (name, property, lastKey) => {

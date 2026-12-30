@@ -51,9 +51,9 @@ export interface ConstraintContext {
 /** Each builder receives the enum values for its kind from the rig dispatcher. */
 export function constraintBuilders(spec: RigConstraintInput, ctx: ConstraintContext, where: string) {
   const boneNames = ctx.boneNames;
-  const needBone = (name: unknown, field: string): string => {
+  const needBone = (name: unknown, key: string): string => {
     if (typeof name !== 'string' || !boneNames.has(name)) {
-      throw new CompileError(`${where}: ${field} names ${JSON.stringify(name)}, which the rig does not declare as a bone`, 'CE_COMPILE_CONSTRAINT_BONE_UNKNOWN');
+      throw new CompileError(`${where}: ${key} names ${JSON.stringify(name)}, which the rig does not declare as a bone`, 'CE_COMPILE_CONSTRAINT_BONE_UNKNOWN');
     }
     return name;
   };
@@ -65,19 +65,19 @@ export function constraintBuilders(spec: RigConstraintInput, ctx: ConstraintCont
    * `undefined` and is assigned without a word, and the constraint then runs a
    * mode nobody chose — see `RIG_PATH_POSITION_MODES`.
    */
-  const needEnum = (value: unknown, field: string, allowed: readonly string[]): string => {
+  const needEnum = (value: unknown, key: string, allowed: readonly string[]): string => {
     if (typeof value !== 'string' || !allowed.includes(value.charAt(0).toUpperCase() + value.slice(1))) {
       throw new CompileError(
-        `${where}: ${field} is ${JSON.stringify(value)}; known: ${allowed.join(', ')} (only the first letter's case is ` +
+        `${where}: ${key} is ${JSON.stringify(value)}; known: ${allowed.join(', ')} (only the first letter's case is ` +
           "free — the parser's enumValue uppercases that one character and nothing else, and an unresolved name " +
           'becomes undefined without an error)', 'CE_COMPILE_CONSTRAINT_ENUM_UNKNOWN',
       );
     }
     return value;
   };
-  const needNumber = (value: unknown, field: string): number => {
+  const needNumber = (value: unknown, key: string): number => {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
-      throw new CompileError(`${where}: ${field} is ${JSON.stringify(value)}, which is not a finite number`, 'CE_COMPILE_CONSTRAINT_NUMBER_NONFINITE');
+      throw new CompileError(`${where}: ${key} is ${JSON.stringify(value)}, which is not a finite number`, 'CE_COMPILE_CONSTRAINT_NUMBER_NONFINITE');
     }
     return value;
   };

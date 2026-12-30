@@ -17,42 +17,35 @@
  * Determinism is a contract, not a habit: `validate` re-runs this and compares
  * the two emits byte for byte (assertion A18).
  */
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import {
-  DEPTH_TONE_IDENTITY,
-  DepthError,
-  checkTone,
-  checkZScale,
-  depthDigest,
-  sampleLevel,
-  toneLevel,
-  turnCeiling,
-  type DepthMap,
-  type DepthNear,
-  type DepthTone,
-} from './depth.ts';
+import { DEPTH_TONE_IDENTITY, DepthError, checkTone, checkZScale, type DepthTone } from './depth.ts';
 import { CompileError, NotImplementedError } from './errors.ts';
 import { f32 } from './core/float32.ts';
 import { parseJsonWithPosition } from './json-position.ts';
 // The "did you mean" list on a missing atlas region, from the one implementation
 // of it — the same search serves `refuseUnknownKeys`, and a second copy here with
 // a threshold edited is how such a pair drifts apart.
-import { dottedPath, nearMisses, refuseNumbersTheFileCannotCarry, refuseValuesOfTheWrongType, refuseValuesOutsideTheirSet, type ShapeVisit } from './keys.ts';
+import {
+  dottedPath,
+  nearMisses,
+  refuseNumbersTheFileCannotCarry,
+  refuseValuesOfTheWrongType,
+  refuseValuesOutsideTheirSet,
+  type ShapeVisit,
+} from './keys.ts';
 import {
   MANIFEST_ENUMS,
   MANIFEST_TYPES,
   type CompileResult,
-  type CompiledImage,
   type DroppedState,
   type FaceManifest,
+  type MotionSpec,
   type MotionDeformTrack,
   type MotionIkTrack,
   type MotionSequenceTrack,
-  type MotionSpec,
   type MotionTransformTrack,
   type MotionValueTrack,
-  type RigInfo,
 } from './types.ts';
 import { EVERY_GLOBAL_PHYSICS, parseMotionSpec } from './motion.ts';
 import {
@@ -60,37 +53,25 @@ import {
   declaresNoStage,
   deformSliderCombinationProblem,
   parseRigSpec,
-  RIG_SKIN_CONSTRAINT_KEYS,
-  splitRigSkin,
+  RIG_SKIN_CONSTRAINT_KEYS, RIG_INFLUENCE_SHAPES,
+  type RigDepthMap,
   type RigAttachment,
   type RigBoundingBoxAttachment,
   type RigClippingAttachment,
   type RigLinkedMeshAttachment,
   type RigMeshAttachment,
-  RIG_INFLUENCE_SHAPES,
   type RigPathAttachment,
   type RigRegionAttachment,
-  type RigSequence,
-  type RigSpec,
   type RigVertexGeometry,
-  type RigDepthMap,
-  type RigSoftRegion,
 } from './rig.ts';
 import {
-  buildContourMesh,
-  buildGridMesh,
   buildRibbonMesh,
   buildRingMesh,
   bindWeightedVertices,
   MeshError,
   ringControlAngles,
-  buildSegmentsLattice,
-  type MeshBoneRef,
-  type SegmentsInfluence,
-  type MeshVertexWeight,
+  type MeshBoneRef, type SegmentsInfluence,
 } from './mesh.ts';
-import { Plate, readPlate } from '../tools/plate.ts';
-import { canonicalAtlasShape, rewritePageNames } from './atlas.ts';
 import { float32Step, SLOT_COLOR_CHANNELS } from './timelines.ts';
 import { type DeformSoftMask } from './deformgen.ts';
 import {
@@ -135,33 +116,21 @@ import {
   headerBoxNumber,
   keyTime,
   checkKeyTime,
+  slotTrackShape,
   rgbaHex,
-  COLOUR_KEYS,
-  colourKey,
   CHANNEL_WORDS,
   BONE_TRACKS,
-  slotTrackShape,
   CONSTRAINT_TRACK_FAMILIES,
   type ConstraintTrackFamily,
   constraintFamilyOf,
   CONSTRAINT_TIMELINES,
   PHYSICS_COMPONENTS,
-  easingCurve,
 } from './compile/keys-colour.ts';
 export { headerBoxNumber, SLOT_TRACKS, PHYSICS_COMPONENTS, bezierForChannel } from './compile/keys-colour.ts';
-import {
-  skeletonImagesPath,
-  buildAtlasText,
-  fromLoosePng,
-  readAtlasIn,
-  resolveFromAtlas,
-  partPlate,
-  plateAlpha,
-} from './compile/atlas-source.ts';
+import { skeletonImagesPath, partPlate, plateAlpha } from './compile/atlas-source.ts';
 export { relativeImagesPath, buildAtlasText } from './compile/atlas-source.ts';
 
 import {
-  sequenceFrameRegion,
   resolveLinkedMeshes,
   buildRigLinkedMesh,
   buildRigRegion,
@@ -171,27 +140,29 @@ import {
   sequenceFrames,
   buildSequence,
 } from './compile/texture-attachments.ts';
-import { rigSlotOf, isBasePlate, meshControlBones, checkAxisSelfConsistency, buildMesh, placeRegion } from './compile/manifest-attachments.ts';
-import { partWindow, buildBone } from './compile/bones.ts';
-import { refuseDefaultSkinContests, withStatedName } from './compile/skin-names.ts';
+import { meshControlBones, checkAxisSelfConsistency, buildMesh, placeRegion } from './compile/manifest-attachments.ts';
+import { buildBone } from './compile/bones.ts';
+import { withStatedName } from './compile/skin-names.ts';
 import { type PendingLink, type PendingAlphaClip, type AttachmentContext } from './compile/attachment-context.ts';
-import {
-  resolveStageBox,
-  resolveAlphaClips,
-  oneBoneOrderPerAttachment,
-  bindNamedWeights,
-  bindingsOnF32,
-} from './compile/vertex-attachments.ts';
+import { resolveStageBox, resolveAlphaClips, oneBoneOrderPerAttachment, bindNamedWeights, bindingsOnF32 } from './compile/vertex-attachments.ts';
 import { type DeformGeometry, deformGeometryOf } from './compile/deform-geometry.ts';
 import { checkMotionGroups, resolveTargets, resolveMemberTrack } from './compile/motion-groups.ts';
 import { authoredHullAndEdges, measureAuthoredFit, drawingOvershoot, generatedHullAndEdges } from './compile/mesh-geometry.ts';
 import { buildRigPath } from './compile/path-attachment.ts';
 import { constraintBuilders, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
-import { segmentsGeometry, segmentsOptions } from './compile/segments.ts';
 import {
-  compileConstraintTrack, compileDeformTrack, compileDrawOrder, compileEvents,
-  compileSequenceTrack, compileValueTrack, rawCurve,
+  compileConstraintTrack,
+  compileDeformTrack,
+  compileDrawOrder,
+  compileEvents,
+  compileSequenceTrack,
+  compileValueTrack,
 } from './compile/motion-tracks.ts';
+import { gatherImages } from './compile/image-inventory.ts';
+import { buildRigInfo } from './compile/rig-info.ts';
+import { sampleDepthSheet, sheetGridOf, type DepthInputs } from './compile/mesh-sheets.ts';
+import { buildContourAttachment, buildGridAttachment, buildSegmentsAttachment, type InfluenceInput } from './compile/plate-meshes.ts';
+import { indexSlotAttachments, compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
 
 export { pathChain, pathCurveLengths } from './compile/vertex-attachments.ts';
 export { sequenceFrameRegion } from './compile/texture-attachments.ts';
@@ -940,394 +911,22 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
   const cropH = manifest?.crop.h ?? stageHeight ?? Number.NaN;
   const imagesDir = opts.imagesDir !== undefined ? resolve(opts.imagesDir) : resolve(dirname(rigPath), rig.images ?? '.');
 
-  // -- 1. gather images ------------------------------------------------------
-  // Region name = attachment name = PNG basename.
-  const images: CompiledImage[] = [];
-  // `droppedStates` is the caller's array rather than a local one, so a refusal
-  // raised further down still leaves the drops somewhere `compile` can read.
-  const seenRegions = new Set<string>();
-  /**
-   * Region name -> the absolute path of the file whose pixels that region holds.
-   *
-   * ⭐ A region is named by its PNG's **basename**, so two files in two
-   * directories can want one name, and the loser draws the winner's art with
-   * nothing said (issue #555). `seenRegions` answers "is this name taken"; this
-   * answers "by what", which is the half a refusal has to name — and it is the
-   * same record that lets one PNG legitimately serve two skins.
-   */
-  const regionSource = new Map<string, string>();
-  /**
-   * Every directory the spec names a part PNG in — `skeletonImagesPath` reads it.
-   * Recorded from the spec's own path whether or not the pixels came from there:
-   * `--atlas-in` changes the pixel source, not where the rig says its parts are,
-   * and the skeleton has to stay byte-identical between the two (PK11).
-   */
-  const partDirs = new Set<string>();
-
-  /** The pre-packed atlas `--atlas-in` named, parsed once, or null. */
-  const atlasIn = opts.atlasInPath === undefined ? null : readAtlasIn(resolve(opts.atlasInPath));
-
-  const addImage = (
-    relPath: string,
-    baseDir: string,
-    isBase: boolean,
-    region: string = basename(relPath, '.png'),
-    /**
-     * The directory this part counts as named in, for `skeletonImagesPath`, or
-     * `null` for none. Default: the file's own directory, as it always was.
-     */
-    partDir: string | null = dirname(resolve(baseDir, relPath)),
-  ): CompiledImage => {
-    if (seenRegions.has(region)) {
-      throw new CompileError(`duplicate region name "${region}" (${relPath})`, 'CE_COMPILE_REGION_NAME_DUPLICATE');
-    }
-    const loosePath = resolve(baseDir, relPath);
-    const img =
-      atlasIn === null
-        ? fromLoosePng(relPath, loosePath, region, isBase, outDir)
-        : resolveFromAtlas(relPath, region, isBase, outDir, atlasIn);
-    seenRegions.add(region);
-    regionSource.set(region, loosePath);
-    if (partDir !== null) partDirs.add(partDir);
-    images.push(img);
-    return img;
-  };
-
-  /**
-   * Measure and atlas the art ONE skin attachment names — once per file, not
-   * once per placeholder (issue #555).
-   *
-   * 🚨 The defect this replaces. The gather loop below deduplicated the slot's
-   * attachment NAMES, and the call to `addImage` stood behind that `continue`,
-   * so a placeholder two skins fill reached the atlas with the FIRST skin's art
-   * and every later skin's PNG was never opened. Measured on a two-skin rig
-   * before the repair: without stated sizes the compile refused with *a region
-   * needs width and height — give them, or give an "image" and rigc will measure
-   * the PNG*, which is the message telling the author to give the image they
-   * gave; with sizes stated it built and `A00_ROUNDTRIP_PARSE` refused the
-   * skeleton with *Region not found in atlas: patch_b*. Neither names the cause,
-   * and both are the doctrine's own second bullet inverted — a miss refused
-   * under somebody else's name.
-   *
-   * ⚠️ Two skins may legitimately share one PNG, which is why this is not simply
-   * `addImage` unguarded: `addImage` refuses any repeat of a region name, and a
-   * placeholder both skins point at the SAME file is one region on purpose. The
-   * distinction is the FILE, so that is what is compared — and two different
-   * files whose basenames collide are refused here by name rather than aliased,
-   * because the loser silently draws the winner's pixels at the winner's size
-   * and the whole gate stays green (measured: 15 assertions passed on exactly
-   * that rig).
-   */
-  const addSkinImage = (relPath: string, where: string): void => {
-    const region = basename(relPath, '.png');
-    const already = regionSource.get(region);
-    if (already === undefined) {
-      addImage(relPath, imagesDir, false);
-      return;
-    }
-    const wanted = resolve(imagesDir, relPath);
-    if (already === wanted) return; // one file, two attachments: one region, deliberately
-    throw new CompileError(
-      `${where}: "${relPath}" and the art already atlased as region "${region}" are two different files — ` +
-        `${wanted} and ${already}. An atlas region is named by its PNG's basename, so only one of the two can ` +
-        'hold that name and this attachment would draw the other file\'s pixels. Rename one of the PNGs.', 'CE_COMPILE_REGION_FILE_CONFLICT',
-    );
-  };
-
-  /**
-   * Measure and atlas every frame of one attachment's `sequence` — by NAME, the
-   * way the loader will ask for them (issue #729).
-   *
-   * Frame `i` is the region `sequenceFrameRegion(stem, …, i)`; on the loose
-   * route its pixels are the PNG of that name under the images directory, and
-   * under `--atlas-in` they are the pack's region of that name. A frame that is
-   * not there is refused with its number and the name looked for: the loader's
-   * own miss is `Region not found in atlas: <name> (attachment: <name>)`, which
-   * says neither that the region was frame 3 of a series nor which series.
-   *
-   * ⚠️ The region is the frame's FULL name, not a basename — an editor names a
-   * series in an images subfolder `fx/flame_0001`, and that string is what the
-   * loader looks up. A frame another attachment already atlased from the same
-   * file is the same region on purpose, as `addSkinImage` allows for one PNG.
-   */
-  const addSequenceFrames = (stem: string, seq: RigSequence, where: string): void => {
-    for (let i = 0; i < seq.count; i++) {
-      const region = sequenceFrameRegion(stem, seq, i);
-      const relPath = `${region}.png`;
-      const wanted = resolve(imagesDir, relPath);
-      const frame = `frame ${i} of ${seq.count} (number ${(seq.start ?? 1) + i})`;
-      if (atlasIn === null && !existsSync(wanted)) {
-        throw new CompileError(
-          `${where}: sequence ${frame} is the region "${region}", and there is no PNG for it at ${wanted}. A ` +
-            `sequence's frames are the regions "<stem><start + i>", zero-padded to "digits" — here stem ` +
-            `${JSON.stringify(stem)}, start ${seq.start ?? 1}, digits ${seq.digits ?? 0} — and the compiler draws ` +
-            'no frame in place of another. Add the file, or state the "count" the series really has.', 'CE_COMPILE_SEQUENCE_FRAME_PNG_MISSING',
-        );
-      }
-      if (atlasIn !== null && !atlasIn.byName.has(region)) {
-        const near = nearMisses(region, atlasIn.byName.keys());
-        throw new CompileError(
-          `${where}: sequence ${frame} is the region "${region}", which the atlas at ${atlasIn.path} does not have. ` +
-            (near.length ? `Did you mean ${near.map((n) => JSON.stringify(n)).join(', ')}? ` : '') +
-            `A sequence's frames are the regions "<stem><start + i>", zero-padded to "digits" — here stem ` +
-            `${JSON.stringify(stem)}, start ${seq.start ?? 1}, digits ${seq.digits ?? 0} — and the compiler draws ` +
-            'no frame in place of another.', 'CE_COMPILE_SEQUENCE_FRAME_REGION_MISSING',
-        );
-      }
-      const already = regionSource.get(region);
-      if (already === wanted) continue;
-      if (already !== undefined) {
-        throw new CompileError(
-          `${where}: sequence ${frame} is the region "${region}", and the art already atlased under that name is ` +
-            `${already}, not ${wanted}. One region name is one set of pixels, so this frame would draw the other ` +
-            "file's. Rename one of them.", 'CE_COMPILE_SEQUENCE_FRAME_FILE_CONFLICT',
-        );
-      }
-      // The directory the frame NAMES are relative to — the images root, not
-      // the frame's own subfolder, because the region name carries the folder —
-      // and only on the loose route: under `--atlas-in` the spec names no file
-      // for a frame, where an `image` is still a file the spec names.
-      addImage(relPath, imagesDir, false, region, atlasIn === null ? imagesDir : null);
-    }
-  };
-
-  // A manifest may name a part the cut does not carry. A formation can declare
-  // more slots than any one cut fills, and a cut that shares a sprite with the
-  // scene around it has no plate of its own to point at — the manifest then
-  // records the part as `image: null` with no window at all. That entry is a
-  // documented ABSENCE, not a part — and it used to crash the compiler on its
-  // missing `offset` rather than being tolerated, so "the optional slots are
-  // optional" needed this line to actually be true.
-  const absentParts: CompileResult['absentParts'] = [];
-  const declaredParts = (manifest?.parts ?? []).filter((part) => {
-    if (part.image === null && !part.states) {
-      absentParts.push({ slot: rigSlotOf(part), why: 'manifest declares `image: null` and no states' });
-      return false;
-    }
-    return true;
-  });
-  // ⚠️ `rig_slot` is the join key, not `slot`. A cut manifest that doubles as the
-  // art pipeline's record carries slot names of its own and that pipeline's
-  // scripts select on them; the rig's slot table is what the runtime, the tooling
-  // and the viewer join on. So the mapping is manifest data, and the rig's table
-  // stays single-valued — one name per slot, which is the only way A26 and a
-  // "hide this slot" probe can mean the same thing on every cut.
-  const parts = declaredParts
-    .map((part) => (part.rig_slot && part.rig_slot !== part.slot ? { ...part, slot: part.rig_slot } : part))
-    .sort((a, b) => a.draw_order - b.draw_order);
-
-  const rigSlotIndex = new Map(rig.slots.map((slot, i) => [slot.name, i]));
-  for (const part of parts) {
-    if (!rigSlotIndex.has(part.slot)) {
-      throw new CompileError(
-        `the manifest binds a part to slot "${part.slot}" (via rig_slot), which the rig "${rig.name}" does not declare — add the slot to the rig rather than inventing one here`, 'CE_COMPILE_MANIFEST_SLOT_UNKNOWN',
-      );
-    }
-  }
-  // 🔑 Two files now state a draw order — the manifest's `draw_order` numbers and
-  // the rig's slot array — and two sources for one fact is how they come to
-  // disagree. The rig's array wins (it IS the emitted order, which is Spine's own
-  // semantics), and a manifest that orders its parts differently is refused here
-  // rather than silently overruled.
-  let orderCursor = -1;
-  for (const part of parts) {
-    const at = rigSlotIndex.get(part.slot)!;
-    if (at < orderCursor) {
-      throw new CompileError(
-        `the manifest draws "${part.slot}" (draw_order ${part.draw_order}) out of the rig's slot order; the rig's slots array IS the draw order`, 'CE_COMPILE_MANIFEST_DRAW_ORDER_MISMATCH',
-      );
-    }
-    orderCursor = at;
-  }
-
-  /** slot -> [attachment names], in the order the manifest lists the states. */
-  const slotAttachments = new Map<string, string[]>();
-
-  // Mesh parts, checked against the rig's budget before any geometry runs.
-  const meshBudget = rig.invariants?.meshSlots ?? 0;
-  const meshParts = parts.filter((part) => part.mesh);
-  if (meshParts.length > meshBudget) {
-    throw new CompileError(
-      `${meshParts.length} mesh slot(s) declared but the rig "${rig.name}" allows ${meshBudget}` +
-        ' — raise `invariants.meshSlots` in the rig spec if that budget is the thing being changed', 'CE_COMPILE_MANIFEST_MESH_SLOT_BUDGET',
-    );
-  }
-  for (const part of meshParts) {
-    if (isBasePlate(part, manifest!)) {
-      // A base plate mesh is a full-frame canvas every frame.
-      throw new CompileError(`slot "${part.slot}" is the base plate; it must never be a mesh`, 'CE_COMPILE_BASE_PLATE_MESH');
-    }
+  // -- 1–2. gather images and build the atlas
+  const {
+    images, atlasIn, atlasText, partDirs, parts, absentParts, meshBudget,
+    slotAttachments, rigAttachmentNames, skinNames, skinParts,
+  } = gatherImages(rig, manifest, manifestDir, imagesDir, outDir, opts, droppedStates, (part) => {
     const spec = part.mesh!;
-    const kind = spec.kind ?? 'ring';
-    if (kind === 'ring') {
-      if (!part.polygon?.length) {
-        throw new CompileError(`slot "${part.slot}" declares a ring mesh but has no polygon to use as its rim`, 'CE_COMPILE_RING_POLYGON_MISSING');
-      }
-      if (spec.hull !== 'polygon') {
-        throw new CompileError(`slot "${part.slot}": mesh.hull must be "polygon", got ${JSON.stringify(spec.hull)}`, 'CE_COMPILE_RING_HULL_INVALID');
-      }
-      if (!spec.center || spec.inner === undefined) {
-        throw new CompileError(`slot "${part.slot}": a ring mesh needs mesh.center and mesh.inner`, 'CE_COMPILE_RING_PARAMETERS_MISSING');
-      }
-    } else {
-      if (!spec.rows || !spec.chain?.length) {
-        throw new CompileError(`slot "${part.slot}": a ribbon mesh needs mesh.rows and a mesh.chain`, 'CE_COMPILE_RIBBON_PARAMETERS_MISSING');
-      }
+    if (!part.polygon?.length) {
+      throw new CompileError(`slot "${part.slot}" declares a ring mesh but has no polygon to use as its rim`, 'CE_COMPILE_RING_POLYGON_MISSING');
     }
-    if (!meshControlBones(part).length) {
-      throw new CompileError(`slot "${part.slot}": a mesh with no control bone deforms nothing`, 'CE_COMPILE_MESH_CONTROL_BONE_MISSING');
+    if (spec.hull !== 'polygon') {
+      throw new CompileError(`slot "${part.slot}": mesh.hull must be "polygon", got ${JSON.stringify(spec.hull)}`, 'CE_COMPILE_RING_HULL_INVALID');
     }
-  }
-
-  /**
-   * How to name the thing whose size disagreed with the spec.
-   *
-   * ⭐ The message has to say which of the two it MEASURED, because the remedy is
-   * different: a loose PNG is re-exported, an atlas region is repacked or the
-   * spec is wrong about which region it wanted. Reading "torso.png is 40x80 but
-   * the window is 40x81" while no torso.png was ever opened is the sort of
-   * message that sends an author to the wrong file.
-   */
-  const measuredFrom = (img: CompiledImage, relPath: string): string =>
-    img.atlas === undefined
-      ? relPath
-      : `region "${img.region}" of ${opts.atlasInPath!} (declared ${img.atlas.originalWidth}x${img.atlas.originalHeight} ` +
-        `by its offsets${img.atlasScale === undefined ? '' : `, at scale: ${img.atlasScale}`})`;
-
-  for (const part of parts) {
-    const win = partWindow(part, manifest!);
-    if (part.image) {
-      // One unconditional attachment: the base plate, and every joint part.
-      const img = addImage(part.image, manifestDir!, isBasePlate(part, manifest!));
-      if (img.width !== win.w || img.height !== win.h) {
-        throw new CompileError(
-          `${measuredFrom(img, part.image)} is ${img.width}x${img.height} but the manifest window for "${part.slot}" is ${win.w}x${win.h}`, 'CE_COMPILE_MANIFEST_WINDOW_SIZE_MISMATCH',
-        );
-      }
-      slotAttachments.set(part.slot, [img.region]);
-      continue;
+    if (!spec.center || spec.inner === undefined) {
+      throw new CompileError(`slot "${part.slot}": a ring mesh needs mesh.center and mesh.inner`, 'CE_COMPILE_RING_PARAMETERS_MISSING');
     }
-    const names: string[] = [];
-    for (const [state, relPath] of Object.entries(part.states ?? {})) {
-      if (relPath === null) continue; // base pixels show through; nothing to emit
-      // A manifest can outlive a state whose art was dropped. It still lists
-      // it, so the compiler reports the gap rather than pretending either way —
-      // and under `--atlas-in` the same question is asked of the atlas, because
-      // there the pack IS where the art either is or is not. An OPTIONAL state
-      // absent from the pack is that same documented gap; the unconditional
-      // `part.image` above is the one that refuses by name (`resolveFromAtlas`).
-      const absPath = resolve(manifestDir!, relPath);
-      const present = atlasIn === null ? existsSync(absPath) : atlasIn.byName.has(basename(relPath, '.png'));
-      if (!present) {
-        droppedStates.push({
-          slot: part.slot,
-          state,
-          path: relPath,
-          // The DROP line has to name what was CONSULTED. "no PNG at
-          // parts/iris_open.png" is a lie about an `--atlas-in` build, which
-          // opened no such file, and it sends the reader to a directory instead
-          // of to the pack that is missing the region.
-          ...(atlasIn === null
-            ? {}
-            : { why: `no region "${basename(relPath, '.png')}" in ${atlasIn.path}` }),
-        });
-        continue;
-      }
-      const img = addImage(relPath, manifestDir!, false);
-      if (img.width !== win.w || img.height !== win.h) {
-        throw new CompileError(
-          `${measuredFrom(img, relPath)} is ${img.width}x${img.height} but slot "${part.slot}" declares ${win.w}x${win.h}`, 'CE_COMPILE_SLOT_IMAGE_SIZE_MISMATCH',
-        );
-      }
-      names.push(img.region);
-    }
-    slotAttachments.set(part.slot, names);
-  }
-
-  // Attachments the RIG declares. A cut with a manifest leaves `skins` empty and
-  // gets its attachments from the parts above; a foreign skeleton has no manifest
-  // and states them here. A slot filled from both is a compile error, because the
-  // two would then be two records of one thing.
-  const skinNames = Object.keys(rig.skins ?? {});
-  // The two spellings of a skin entry, normalised once — every reader below takes
-  // its attachments and its member lists from here rather than re-deciding which
-  // form the spec used.
-  const skinParts = new Map(
-    skinNames.map((skinName) => [skinName, splitRigSkin(rig.skins![skinName], `rig skin "${skinName}"`)] as const),
-  );
-  const rigAttachmentNames = new Map<string, string[]>();
-  for (const skinName of skinNames) {
-    for (const [slotName, placeholders] of Object.entries(skinParts.get(skinName)!.attachments)) {
-      if (!rigSlotIndex.has(slotName)) {
-        throw new CompileError(`rig skin "${skinName}" gives attachments to slot "${slotName}", which the rig does not declare`, 'CE_COMPILE_SKIN_SLOT_UNKNOWN');
-      }
-      if (slotAttachments.has(slotName)) {
-        throw new CompileError(
-          `slot "${slotName}" is filled by a manifest part AND by rig skin "${skinName}"; one slot, one source of attachments`, 'CE_COMPILE_SLOT_ATTACHMENT_SOURCES_CONFLICT',
-        );
-      }
-      const names = rigAttachmentNames.get(slotName) ?? [];
-      for (const [placeholder, att] of Object.entries(placeholders)) {
-        // Two concerns, two conditions. The list is the slot's PLACEHOLDER list
-        // and a placeholder several skins fill belongs in it once; the art is
-        // per ATTACHMENT, and there are as many of those as there are skins
-        // filling it. Standing behind one `continue`, the second was the first's
-        // arithmetic (issue #555).
-        if (!names.includes(placeholder)) names.push(placeholder);
-        const image = (att as RigRegionAttachment).image;
-        if (typeof image === 'string') {
-          addSkinImage(image, `skin "${skinName}" slot "${slotName}" attachment "${placeholder}"`);
-        }
-        // `parseRigSpec` has refused a sequence on any kind but these three and
-        // proved its shape, so what is left is whether its frames exist. The stem
-        // is the region `path` the attachment resolves through, which with no
-        // `path` stated is the attachment's NAME — its stated `name`, else the
-        // placeholder (`path = getValue(map, "path", name)`, issue #796).
-        const sequence = (att as RigRegionAttachment).sequence;
-        if (sequence !== undefined) {
-          addSequenceFrames(
-            (att as RigRegionAttachment).path ?? (att as RigRegionAttachment).name ?? placeholder,
-            sequence,
-            `skin "${skinName}" slot "${slotName}" attachment "${placeholder}"`,
-          );
-        }
-      }
-      rigAttachmentNames.set(slotName, names);
-    }
-  }
-  // The one contested shape the editor cannot hold — a placeholder the default
-  // skin shares with a named skin — refused here, off the normalised skin
-  // table, before anything is built. Every other contested placeholder is
-  // emitted exactly as the spec states it (issue #796).
-  refuseDefaultSkinContests(skinNames, skinParts);
-
-  // -- 2. atlas --------------------------------------------------------------
-  //
-  // Two shapes. The default builds one page per part out of what was measured.
-  // `--atlas-in` emits the imported atlas itself, verbatim except for its page
-  // NAMES, which are paths and have to be re-anchored to `outDir`. Re-serialising
-  // it from the parse would silently drop every field this compiler has no reader
-  // for — `scale:` most expensively — so the text passes through by line and only
-  // the name lines are replaced (`rewritePageNames`).
-  //
-  // 🔸 Its BLANK lines are the one thing put into rigc's shape
-  // (`canonicalAtlasShape`, issue #803): none before the first entry, one between
-  // blocks, one trailing newline. The runtime reads any run of blank lines as
-  // one, and a 3.8-era packer opens every file with one, which `A07` read at
-  // `line 1` and refused — the gate refusing a whitespace choice of a packer
-  // rigc re-anchored, on a pack every 4.x runtime loads. Non-blank lines are
-  // untouched, so a pack already in that shape is emitted byte for byte as before.
-  //
-  // ⚠️ Regions the rig does not use stay in the emitted atlas. They are not a
-  // defect: a real pack is shared between cuts, an unused region costs a consumer
-  // nothing, and dropping them would make `--out` disagree with the pack it was
-  // built from — which is the one thing an importer must not do.
-  const atlasText =
-    atlasIn === null
-      ? buildAtlasText(images)
-      : canonicalAtlasShape(
-          rewritePageNames(atlasIn.parsed, (name) => relative(outDir, resolve(atlasIn.dir, name)).split('\\').join('/')),
-        );
+  });
 
   // -- 3. bones --------------------------------------------------------------
   //
@@ -1850,37 +1449,7 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
   if (combinationProblem !== undefined) throw new CompileError(`${rigPath}: ${combinationProblem}`, 'CE_RIG_DEFORM_SLIDER_COMBINATIONS');
 
   // -- 5. animations ---------------------------------------------------------
-  //
-  // 🔑 What an attachment key is allowed to name, per slot: the UNION of every
-  // emitted skin's placeholders for it. An attachment timeline is not keyed on a
-  // skin — the format gives it a slot and a name, and `Skeleton.getAttachment`
-  // resolves that name through the skin the skeleton is WEARING and then through
-  // `defaultSkin` (spine-core 4.3.13 `Skeleton.js:335-346`). So the set a key can
-  // legally draw from is every skin's, and which of them is showing is the
-  // consumer's to decide by dressing the skeleton.
-  //
-  // ⚠️ A name some skins hold and others do not is therefore ACCEPTED, and that
-  // is the format's own semantics rather than a gap in the check: under a skin
-  // that lacks it the slot shows nothing, which is the same thing a `null` key
-  // says and a thing a rig may well mean.
-  //
-  // Derived from `skinTables` rather than re-read off the rig spec, because what
-  // a key can resolve to at runtime is what was EMITTED — a manifest state whose
-  // art was dropped is in the spec and in no skin, and a key naming it has to
-  // stay refused (issue #695).
-  const attachmentsBySlot = new Map<string, Set<string>>();
-  for (const table of skinTables.values()) {
-    for (const [slotName, perSlot] of Object.entries(table)) {
-      let known = attachmentsBySlot.get(slotName);
-      if (!known) attachmentsBySlot.set(slotName, (known = new Set<string>()));
-      for (const placeholder of Object.keys(perSlot)) known.add(placeholder);
-    }
-  }
-  // `default` first, then the rig's own order — `skinTables`' insertion order,
-  // which is the order the tables were made in (`:1990` and `:1994`). It is what
-  // the refusal below reports as the skins it looked in, so it is read from the
-  // map rather than restated.
-  const attachmentIndex: SlotAttachmentIndex = { bySlot: attachmentsBySlot, searched: [...skinTables.keys()] };
+  const attachmentIndex = indexSlotAttachments(skinTables);
   // The model's animations, in the motion spec's order; `emitAnimations` keys
   // them in the editor's at assembly.
   const animations = new Map<string, CompiledAnimation>();
@@ -2336,7 +1905,11 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
     physics: physicsReport,
     deformTransforms,
     trackDerivations,
-    rig: buildRigInfo(rig, bones, meshes, manifest, images),
+    rig: buildRigInfo(rig, bones, meshes, manifest, images, {
+      axisBone: rig.invariants?.axisBone ?? null,
+      massBone: rig.invariants?.massBone ?? null,
+      detached: (rig.invariants?.detached ?? []).map((d) => [d.bone, d.notUnder]),
+    }),
   };
   return {
     model: { referenceScale, stage, bones, setupWorld: transforms, slots, skins, constraints, events, animations, editorOrder, ...carried },
@@ -2816,10 +2389,10 @@ function buildRigMesh(
       points.push([(world[v] - anchor.worldX + img.width / 2) / toArt,
         (img.height / 2 - (world[v + 1] - anchor.worldY)) / toArt]);
     }
-    depth = sampleMeshDepth(att.depth, 'authored', points, att.triangles,
+    depth = sampleMeshDepth(att.depth, where, 'authored', points, att.triangles,
       (px, py) => [anchor.worldX + px * toArt - img.width / 2, anchor.worldY + img.height / 2 - py * toArt],
       img.pageGrid === undefined ? plateAlpha(plate) : { unlocated: img.pageGrid.said },
-      sheetGridOf(img, plate), where, ctx,
+      sheetGridOf(img, plate), ctx,
       Array.from({ length: world.length / 2 }, (_, v) => [world[2 * v], world[2 * v + 1]]));
     geometry.depth = depth.z;
     ctx.depths.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, { z: depth.z, geometry });
@@ -2861,9 +2434,9 @@ function buildGeneratedMesh(
   where: string,
   ctx: AttachmentContext,
 ): ModelMeshAttachment {
-  if (generator.kind === 'contour') return buildContourAttachment(att, generator, placeholder, where, ctx);
-  if (generator.kind === 'grid') return buildGridAttachment(att, generator, placeholder, where, ctx);
-  if (generator.kind === 'segments') return buildSegmentsAttachment(att, generator, placeholder, where, ctx);
+  if (generator.kind === 'contour') return buildContourAttachment(meshPolicy, att, generator, placeholder, where, ctx);
+  if (generator.kind === 'grid') return buildGridAttachment(meshPolicy, att, generator, placeholder, where, ctx);
+  if (generator.kind === 'segments') return buildSegmentsAttachment(meshPolicy, att, generator, placeholder, where, ctx);
   const controls = generator.kind === 'ring' ? generator.controls : generator.chain;
   // Resolving the bone and its setup transform is one step with two named
   // refusals, because the ring's control angles need the transform and the bind
@@ -2947,115 +2520,7 @@ function buildGeneratedMesh(
   return out;
 }
 
-/**
- * Read a depth map, check it against the part it claims to describe, and put a
- * `z` on every vertex.
- *
- * ## The three refusals, and why each one is a refusal
- *
- * **A size that is not the part's.** The map is sampled in part-local pixels,
- * so a sheet of a different size is a different coordinate system; sampling it
- * anyway would read the right shape from the wrong place and produce a turn
- * that is subtly, plausibly wrong everywhere.
- *
- * **A colour image.** A depth map is one channel. Silently taking red from an
- * RGB file works right up until somebody hands over a normal map or a tinted
- * preview, and then the part turns by whatever the red channel happened to say.
- *
- * **A vertex the map does not cover.** This is the one that is easy to miss and
- * ruins the result. A `contour` mesh's vertices are ALL on the silhouette, and
- * the outline is pushed `margin` pixels OUTSIDE it — while a depth sheet is
- * usually cut to the art's own alpha. Sample naively and every vertex reads the
- * sheet's transparent background, the whole rim takes the background depth, and
- * the silhouette folds away from the turn. Nothing about that is detectable
- * downstream: the arithmetic is correct and the numbers are plausible. So a
- * sheet that carries an alpha channel is held to it, and the fix — dilate the
- * sheet past the mesh margin — is named in the message.
- *
- * ## The count beside the third refusal, and why it is a count (issue #449)
- *
- * A sheet with no transparent texel anywhere covers its whole grid by
- * construction, so the third refusal has nothing to hold it to and skips. That
- * is the encoding a monocular depth estimator produces — a full-frame opaque
- * render with the background in it — and it is a legitimate statement, so
- * skipping the refusal is right. What was wrong is that nothing took its place:
- * measured on one cell and one depth field, the same 54 %-background mesh is a
- * named refusal when the sheet's alpha is cut to the art and a green build when
- * it is 255 everywhere.
- *
- * ⚠️ **`range` is not where that shows up**, and this header said it was until
- * #449 measured it. On the build above `range` reads `[0, 223.97]` of a stated
- * 224 — full, healthy — because the background is a legitimate depth value and
- * a map that is half background has exactly as full a range as one that is all
- * subject. "Covers its whole grid" is true and about the wrong grid: the
- * question was never coverage of the *sheet*, it was whether the mesh is
- * sampling **art**.
- *
- * ⇒ what shows it is `undrawn`: how many of the mesh's vertices take their
- * depth from a texel **the part image does not draw**, over the same four
- * bilinear taps the refusal walks. That is a measurement, not a guess, so it is
- * reported and never refused — a full-frame sheet is a statement rigc has no
- * authority to guess away.
- *
- * 🔸 It is a raw count with no reach subtracted from it, which is why a
- * `contour` mesh reports most or all of its vertices: its outline is pushed
- * `margin` pixels outside the silhouette by design, and out there the part
- * draws nothing. That is the true reading of that geometry rather than a defect
- * in the count — the rim's depth really did come from off the art, which is
- * benign on a sheet dilated past the margin and is the whole failure on a
- * full-frame estimate. Discounting the margin would be borrowing a number
- * authored for the trace to mean "close enough" for the sheet, and rigc does
- * not invent tolerances.
- */
-function sampleMeshDepth(
-  spec: RigDepthMap,
-  kind: 'contour' | 'grid' | 'authored',
-  points: ReadonlyArray<readonly [number, number]>,
-  /** The mesh's own triangle list, for the turn ceiling. */
-  triangles: ReadonlyArray<number>,
-  /**
-   * A part-local pixel to the BIND space this mesh's vertices are emitted in —
-   * the same composition `bindWeightedVertices` applies, handed in rather than
-   * rebuilt so the two cannot diverge — taken in the slot bone's exact frame
-   * (`computeExactFrameTransforms`) rather than the runtime's. The two differ
-   * in the last bits only, and those bits are the runtime's π rather than the
-   * mesh: an unrotated bone reads `b = −2.3e-8` there, which turns the exact
-   * zero this ceiling reads as "this axis cannot fold" into a fold at
-   * 89.99997° (issue #1021; `TC03` and `TC06` are that claim).
-   *
-   * 🚨 The ceiling has to be taken in bind space and in no other. A deform
-   * offset is authored there, so a rotated slot bone MIXES the two axes: a
-   * ceiling measured in part-aligned pixels would report the yaw limit of a
-   * turn nobody is taking. It is also scale-sensitive — a ratio of an area to
-   * an area with a depth substituted into it — so part pixels have to reach the
-   * units `z` is already in before it is taken.
-   */
-  toBind: (px: number, py: number) => readonly [number, number],
-  /**
-   * The PART's own alpha channel, in the same grid the sheet is sampled in —
-   * what the drawing actually covers, as against what the sheet covers.
-   *
-   * The two are different questions and the header says why. This one has no
-   * refusal behind it: it is counted, reported, and left to the author.
-   *
-   * `unlocated` in its place when the part's texels cannot be located — a
-   * region lifted off a page whose file is not its declared size (issue #750),
-   * carrying `pageGridSaid`'s clause — and the count is then `null` with that
-   * clause beside it: withheld, rather than taken off another part of the page.
-   */
-  partAlpha: Uint8Array | { unlocated: string },
-  /** The plate's grid the points and `partAlpha` are in, and on a `scale:` page the drawing's the sheet is in. */
-  grid: SheetGrid,
-  where: string,
-  ctx: AttachmentContext,
-  /** Authored setup-world vertices, already in the depth turn's evaluation space. */
-  turnPoints?: ReadonlyArray<readonly [number, number]>,
-): {
-  z: number[];
-  /** The tone-curved 0..1 nearness per vertex, which `bind` thresholds. */
-  nearness: number[];
-  summary: NonNullable<CompileResult['meshes'][number]['depth']>;
-} {
+function sampleMeshDepth(spec: RigDepthMap, where: string, ...inputs: DepthInputs) {
   if (typeof spec.image !== 'string' || spec.image.length === 0) {
     throw new CompileError(`${where}: the depth block has no "image"; it is the sheet to sample, relative to the rig's images directory`, 'CE_COMPILE_DEPTH_IMAGE_MISSING');
   }
@@ -3077,499 +2542,13 @@ function sampleMeshDepth(
     if (err instanceof DepthError) throw new CompileError(err.message, 'CE_COMPILE_DEPTH_TONE_SCALE_INVALID');
     throw err;
   }
-
-  const { map, cover, opaqueEverywhere } = readGreySheet(spec.image, 'depth', grid, where, ctx);
-  const { partWidth, partHeight } = grid;
-  // Where each vertex lands on the sheet: its own position, or on a `scale:`
-  // page the same point of the drawing (issue #762). `[1, 1]` everywhere else,
-  // and a product with 1 is the operand, so those routes read what they read.
-  const [toSheetX, toSheetY] = sheetRatio(grid);
-
-  // Every texel a bilinear tap touches has to be covered, not just the nearest
-  // one: a vertex half a pixel outside the sheet blends real depth with the
-  // background and lands somewhere neither states.
-  //
-  // 🔒 One walk, one footprint, two readings. `cover` is the SHEET's alpha and
-  // decides a refusal; `partAlpha` is the PART's and decides a count. They are
-  // deliberately the same four taps and the same clamp — the second is the
-  // first's instinct applied to the other input (issue #449), and writing it as
-  // a second loop is how the two would come to disagree about which texels a
-  // vertex reads. On a `scale:` page the two inputs are on two grids (#762),
-  // so the one footprint is placed on each: the sheet's at the vertex's
-  // drawing position, the part's at its texel position — the same point of
-  // the picture. Everywhere else the two placements are one.
-  const sheetWidth = map.width;
-  const sheetHeight = map.height;
-  const clampTo = (n: number) => (i: number): number => (i < 0 ? 0 : i > n - 1 ? n - 1 : i);
-  const cx = clampTo(partWidth);
-  const cy = clampTo(partHeight);
-  const sx = clampTo(sheetWidth);
-  const sy = clampTo(sheetHeight);
-  const uncovered: number[] = [];
-  let undrawn = 0;
-  for (let v = 0; v < points.length; v++) {
-    const x0 = Math.floor(points[v][0] - 0.5);
-    const y0 = Math.floor(points[v][1] - 0.5);
-    const sx0 = Math.floor(points[v][0] * toSheetX - 0.5);
-    const sy0 = Math.floor(points[v][1] * toSheetY - 0.5);
-    let covered = true;
-    let drawn = true;
-    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
-      const at = cy(y0 + dy) * partWidth + cx(x0 + dx);
-      if (cover[sy(sy0 + dy) * sheetWidth + sx(sx0 + dx)] !== 255) covered = false;
-      // Zero, not a threshold: "the part image draws nothing here" is a fact
-      // about the file, and any other cut-off would be rigc deciding how faint
-      // a texel has to be before it stops counting as art.
-      if (partAlpha instanceof Uint8Array && partAlpha[at] === 0) drawn = false;
-    }
-    if (!opaqueEverywhere && !covered) uncovered.push(v);
-    if (!drawn) undrawn++;
-  }
-  if (uncovered.length > 0) {
-    const first = uncovered[0];
-    // The two topologies run out of sheet for different reasons, and a message
-    // that explains the wrong one sends the author to the wrong fix.
-    const why =
-      kind === 'contour'
-        ? 'A contour mesh puts every vertex ON the silhouette and pushes it out by the margin, so a sheet cut to ' +
-          'the art stops short of every one of them. Dilate the sheet past the mesh margin, or lower the margin.'
-        : kind === 'authored'
-          ? 'The authored setup vertices reach outside the sheet coverage. Extend the sheet to cover their bilinear taps, or correct the setup geometry.'
-          : 'A grid spans the whole part window, corners included, while a sheet is usually cut to the art — so the ' +
-          'lattice reaches past it wherever the art does not fill the window. Dilate the sheet to the window, or ' +
-          'state "us"/"vs" that keep the lattice inside the art.';
-    throw new CompileError(
-      `${where}: the depth map "${spec.image}" does not cover ${uncovered.length} of the mesh's ${points.length} ` +
-        `vertices — the first is vertex ${first} at (${points[first][0]}, ${points[first][1]})` +
-        // On a `scale:` page that position is in the page's texels and the sheet
-        // is the drawing's (issue #762), so the pixel of the sheet is named too.
-        (grid.scaled === undefined
-          ? ''
-          : ` in the page's texels, pixel (${f32(points[first][0] * toSheetX)}, ${f32(points[first][1] * toSheetY)}) of ` +
-            'the drawing-sized sheet') +
-        `. ${why} ` +
-        'Sampling anyway would give those vertices the sheet\'s background depth and fold them away from the turn.', 'CE_COMPILE_DEPTH_COVERAGE_INCOMPLETE',
-    );
-  }
-
-  const z: number[] = [];
-  const nearness: number[] = [];
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (const [x, y] of points) {
-    const n = toneLevel(sampleLevel(map, x * toSheetX, y * toSheetY), spec.near as DepthNear, tone);
-    const d = n * spec.zScale;
-    nearness.push(n);
-    z.push(d);
-    if (d < lo) lo = d;
-    if (d > hi) hi = d;
-  }
-  return {
-    z,
-    nearness,
-    summary: {
-      image: spec.image,
-      digest: depthDigest(map),
-      near: spec.near,
-      zScale: spec.zScale,
-      tone,
-      range: [f32(lo), f32(hi)],
-      ...(partAlpha instanceof Uint8Array ? { undrawn } : { undrawn: null, unlocated: partAlpha.unlocated }),
-      ceiling: turnCeiling(
-        turnPoints ?? points.map(([px, py]) => toBind(px, py)),
-        z,
-        triangles,
-        ctx.turnNarrowing === undefined ? undefined : { narrowing: ctx.turnNarrowing },
-      ),
-    },
-  };
+  return sampleDepthSheet(spec, where, tone, ...inputs);
 }
 
-/** One bone of the rig as `bindWeightedVertices` wants it: by name, with its setup inverse. */
-function meshBoneRef(name: string, where: string, ctx: AttachmentContext): MeshBoneRef {
-  const transform = ctx.transforms.get(name);
-  if (!transform) throw new CompileError(`${where}: bone "${name}" has no setup transform`, 'CE_COMPILE_MESH_BONE_SETUP_TRANSFORM_MISSING');
-  if (!ctx.bones.some((b) => b.name === name)) throw new CompileError(`${where}: bone "${name}" is not in the rig's bone list`, 'CE_COMPILE_MESH_BONE_NOT_DECLARED');
-  return { name, toBind: (wx, wy) => toBoneLocal(transform, wx, wy) };
-}
+/** Defaults for the `contour` generator's optional parameters, stated once. */
+const CONTOUR_DEFAULTS = { margin: 1, maxVertices: 64, alpha: 1 } as const;
 
-/**
- * The grid a mesh's vertices are in, and the grid a sheet made for its part is in.
- *
- * The vertices are in the PLATE's grid — the texels the part's alpha is read
- * off (`partPlate`). A sheet is made beside the art, at the drawing's size,
- * which is what `CompiledImage.width/height` are on every route. The two are
- * one grid on a loose part and on a page at scale 1; on a page that declares a
- * `scale:` other than 1 the plate is the drawing times that scale, and `scaled`
- * carries the drawing's size and the stated scale (issue #762).
- */
-interface SheetGrid {
-  /** The plate's size, in the grid the vertices are in. */
-  partWidth: number;
-  partHeight: number;
-  /** The drawing's size and the page's stated `scale:`, when that is not 1. */
-  scaled?: { width: number; height: number; scale: number };
-}
-
-/** The grid a sheet for this part is read in: the plate's, and the drawing's beside it on a `scale:` page. */
-function sheetGridOf(img: CompiledImage, plate: Plate): SheetGrid {
-  return img.atlasScale === undefined
-    ? { partWidth: plate.width, partHeight: plate.height }
-    : { partWidth: plate.width, partHeight: plate.height, scaled: { width: img.width, height: img.height, scale: img.atlasScale } };
-}
-
-/**
- * Where a vertex at a plate position lands on a sheet read in `grid` — the
- * position itself, or on a `scale:` page the same point of the drawing: the
- * texel position times the ratio of the drawing to the plate, which is the
- * atlas's stated scale undone. Two numbers the compiler was handed, divided;
- * nothing resampled, nothing chosen.
- */
-function sheetRatio(grid: SheetGrid): readonly [number, number] {
-  return grid.scaled === undefined
-    ? [1, 1]
-    : [grid.scaled.width / grid.partWidth, grid.scaled.height / grid.partHeight];
-}
-
-/**
- * Read a one-channel sheet in a part's own pixel grid.
- *
- * Two callers want the same three refusals — the depth map and the soft-region
- * mask — and both are a greyscale image that has to line up with the art. What
- * they do with the levels differs; that a colour file or a mismatched size is a
- * refusal by name does not.
- *
- * `purpose` only spells the messages. It is not a mode: the checks are the same
- * either way, and a reader has to be told which of their inputs is at fault.
- *
- * 📐 **The part's own pixel grid is the drawing's** (issue #762). On a page
- * that declares a `scale:` it used to be the page's texels, so a sheet made at
- * the art's size — the size this attachment's loose `image` is, and the one
- * `docs/AUTHORING.md` asks for — was refused on the restatement `A06` itself
- * prints (`is 96x64 and the part is 48x32`), and the same rig spec stopped
- * resolving against a pack of the same parts. The sheet is now compared to the
- * drawing and read at each vertex's drawing position (`sheetRatio`), so one
- * sheet serves every route. A drawing whose descaled size is not whole — the
- * pack's rounding — has no sheet of its size, and the refusal says both sizes.
- */
-function readGreySheet(
-  image: string,
-  purpose: 'depth' | 'soft',
-  grid: SheetGrid,
-  where: string,
-  ctx: AttachmentContext,
-): { map: DepthMap; cover: Uint8Array; opaqueEverywhere: boolean } {
-  const { scaled } = grid;
-  const sheetWidth = scaled === undefined ? grid.partWidth : scaled.width;
-  const sheetHeight = scaled === undefined ? grid.partHeight : scaled.height;
-  const noun = purpose === 'depth' ? 'depth map' : 'soft mask';
-  if (typeof image !== 'string' || image.length === 0) {
-    throw new CompileError(`${where}: the "${purpose}" block has no image to read`, 'CE_COMPILE_GREY_SHEET_IMAGE_MISSING');
-  }
-  const path = join(ctx.imagesDir, image);
-  if (!existsSync(path)) {
-    throw new CompileError(`${where}: the ${noun} "${image}" is not at ${relative(process.cwd(), path)}`, 'CE_COMPILE_GREY_SHEET_IMAGE_NOT_FOUND');
-  }
-  const sheet = readPlate(path);
-  if (sheet.width !== sheetWidth || sheet.height !== sheetHeight) {
-    throw new CompileError(
-      scaled === undefined
-        ? `${where}: the ${noun} "${image}" is ${sheet.width}x${sheet.height} and the part is ` +
-            `${grid.partWidth}x${grid.partHeight}. It is sampled in the part's own pixel grid, so the two are the same size — ` +
-            'resample the sheet, or point at the one that was made for this part.'
-        : `${where}: the ${noun} "${image}" is ${sheet.width}x${sheet.height} and the part is a ` +
-            `${scaled.width}x${scaled.height} drawing — ${grid.partWidth}x${grid.partHeight} texels on a page that ` +
-            `declares scale: ${scaled.scale}, which makes a texel ${f32(1 / scaled.scale)}px of the drawing. It is ` +
-            "sampled in the part's own pixel grid, which is the drawing's, at each vertex's texel position over " +
-            `that scale — so the sheet is ${scaled.width}x${scaled.height}, the size of the loose art, whatever the ` +
-            'page holds. Resample the sheet, or point at the one that was made for this part.', 'CE_COMPILE_GREY_SHEET_SIZE_MISMATCH',
-    );
-  }
-  // One channel, proved rather than assumed.
-  const level = new Uint8Array(sheet.width * sheet.height);
-  const cover = new Uint8Array(sheet.width * sheet.height);
-  let opaqueEverywhere = true;
-  for (let i = 0; i < level.length; i++) {
-    const r = sheet.data[i * 4];
-    const g = sheet.data[i * 4 + 1];
-    const b = sheet.data[i * 4 + 2];
-    if (r !== g || g !== b) {
-      throw new CompileError(
-        `${where}: the ${noun} "${image}" is not greyscale — pixel (${i % sheet.width}, ${Math.floor(i / sheet.width)}) ` +
-          `is rgb(${r}, ${g}, ${b}). It is one channel; reading red out of a colour file would use whatever that ` +
-          'channel happened to hold.', 'CE_COMPILE_GREY_SHEET_NOT_GREYSCALE',
-      );
-    }
-    level[i] = r;
-    const a = sheet.data[i * 4 + 3];
-    cover[i] = a;
-    if (a !== 255) opaqueEverywhere = false;
-  }
-  return { map: { width: sheet.width, height: sheet.height, level }, cover, opaqueEverywhere };
-}
-
-/**
- * Read a soft-region mask and turn it into mesh weights on a second bone.
- *
- * ⭐ The level IS the weight — black still, white carried — sampled at each
- * vertex with the same bilinear the depth map uses, so a painted falloff
- * reaches the mesh as a painted falloff. The remainder always stays on the slot
- * bone, so every vertex closes at 1 by construction rather than by A20 catching
- * it later.
- *
- * 🚨 This was a DEPTH THRESHOLD for one day and that was wrong: softness and
- * prominence are different properties, the most prominent thing on a face is
- * the nose, and a nose does not wobble. See `RigSoftRegion` for the whole of
- * that correction.
- */
-function softRegionWeights(
-  spec: RigSoftRegion,
-  points: ReadonlyArray<readonly [number, number]>,
-  grid: SheetGrid,
-  where: string,
-  ctx: AttachmentContext,
-): { weights: MeshVertexWeight[][]; levels: number[]; bone: string; mask: string; digest: string; carried: number; ramped: number } {
-  const { bone } = spec;
-  if (typeof bone !== 'string' || bone.length === 0) {
-    throw new CompileError(`${where}: the "soft" block has no "bone"; it is the bone the soft region is carried by`, 'CE_COMPILE_SOFT_BONE_MISSING');
-  }
-  if (!ctx.bones.some((b) => b.name === bone)) {
-    throw new CompileError(
-      `${where}: "soft" names bone "${bone}", which this rig does not declare. rigc binds a region to a bone that ` +
-        'already exists rather than creating one — a bone a physics constraint has to target is part of the ' +
-        'skeleton, not a side effect of a mesh.', 'CE_COMPILE_SOFT_BONE_UNKNOWN',
-    );
-  }
-  if (bone === ctx.anchorBone) {
-    throw new CompileError(
-      `${where}: "soft" names "${bone}", which is this slot's own bone. Carrying the region with the bone the rest ` +
-        'of the mesh is already pinned to moves nothing — a soft region needs a bone that can move independently, ' +
-        'which is what a physics constraint is put on.', 'CE_COMPILE_SOFT_BONE_IS_ANCHOR',
-    );
-  }
-  const { map: sheet } = readGreySheet(spec.mask, 'soft', grid, where, ctx);
-  // Read at the drawing's position on a `scale:` page, as the depth map is (issue #762).
-  const [toSheetX, toSheetY] = sheetRatio(grid);
-  let carried = 0;
-  let ramped = 0;
-  const levels: number[] = [];
-  const weights = points.map(([x, y]) => {
-    const w = sampleLevel(sheet, x * toSheetX, y * toSheetY) / 255;
-    levels.push(w);
-    if (w >= 1) carried++;
-    else if (w > 0) ramped++;
-    if (w <= 0) return [{ bone: 'anchor', weight: 1 }] as MeshVertexWeight[];
-    if (w >= 1) return [{ bone: 'control', control: 0, weight: 1 }] as MeshVertexWeight[];
-    return [
-      { bone: 'anchor', weight: 1 - w },
-      { bone: 'control', control: 0, weight: w },
-    ] as MeshVertexWeight[];
-  });
-  if (carried === 0 && ramped === 0) {
-    throw new CompileError(
-      `${where}: the soft mask "${spec.mask}" carries no vertex of this mesh — every one of its ${points.length} ` +
-        'vertices samples black. A region that moves nothing is a physics constraint with nothing on the end of it; ' +
-        'check that the mask is painted where the mesh actually is, and that it is white where the art is soft.', 'CE_COMPILE_SOFT_MASK_INERT',
-    );
-  }
-  return { weights, levels, bone, mask: spec.mask, digest: depthDigest(sheet), carried, ramped };
-}
-
-/**
- * Build a `grid` mesh: a lattice over the part window, at stated positions.
- *
- * It shares `contour`'s placement and weighting exactly — the window is the
- * PNG's own size, the mesh is centred on its slot bone, and every vertex is
- * pinned to that bone at weight 1 — and differs only in where the vertices go.
- * The two are kept as separate functions rather than one with a branch because
- * what they measure is different: a contour asks the art where its edge is and
- * reports how well it covered it, and a grid asks nothing of the art at all.
- *
- * ⭐ Why this exists at all: the lattice was being written BY HAND. The worked
- * portrait shipped 25 vertex pairs, 32 triangles and a perimeter numbered in
- * the one order the loader accepts — all of it a person's arithmetic, on the
- * one topology whose correctness is least visible. A hand-numbered hull that
- * lists an interior vertex first loads, draws and deforms wrong.
- */
-function buildGridAttachment(
-  att: RigMeshAttachment,
-  generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'grid' }>,
-  placeholder: string,
-  where: string,
-  ctx: AttachmentContext,
-): ModelMeshAttachment {
-  if (att.image === undefined) {
-    throw new CompileError(
-      `${where}: a "grid" generator lays its lattice over the part's own window, so the attachment needs an ` +
-        '"image" — there is nothing else here that says how big that window is', 'CE_COMPILE_GRID_IMAGE_MISSING',
-    );
-  }
-  const stated = generator.us !== undefined || generator.vs !== undefined;
-  const even = generator.cols !== undefined || generator.rows !== undefined;
-  if (stated && even) {
-    throw new CompileError(
-      `${where}: the "grid" generator states both positions ("us"/"vs") and a count ("cols"/"rows"). They are two ` +
-        'answers to where the columns go, and a spec carrying both leaves a reader unable to say which one built ' +
-        'the mesh. Drop one — positions are the more precise of the two.', 'CE_COMPILE_GRID_POSITIONS_AND_COUNT',
-    );
-  }
-  if (!stated && !even) {
-    throw new CompileError(
-      `${where}: the "grid" generator says neither where its columns go ("us"/"vs", fractions of the window) nor ` +
-        'how many there are ("cols"/"rows"). A lattice is not a default.', 'CE_COMPILE_GRID_POSITION_AND_COUNT_MISSING',
-    );
-  }
-  const spread = (n: unknown, name: string): number[] => {
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 2) {
-      throw new CompileError(`${where}: "${name}" is ${JSON.stringify(n)}; it is a whole number of at least 2`, 'CE_COMPILE_GRID_COUNT_INVALID');
-    }
-    // An even division spans the whole window. A lattice that should sit inside
-    // it states its own positions — which is what `us`/`vs` are for.
-    return Array.from({ length: n }, (_, i) => i / (n - 1));
-  };
-  const us = stated ? generator.us : spread(generator.cols, 'cols');
-  const vs = stated ? generator.vs : spread(generator.rows, 'rows');
-  if (us === undefined || vs === undefined) {
-    throw new CompileError(
-      `${where}: the "grid" generator states ${us === undefined ? '"vs"' : '"us"'} and not ` +
-        `${us === undefined ? '"us"' : '"vs"'}; a lattice needs both axes`, 'CE_COMPILE_GRID_AXIS_MISSING',
-    );
-  }
-
-  const img = atlasedImage(att.image, where, ctx);
-  const plate = partPlate(img);
-
-  let geometry;
-  try {
-    geometry = buildGridMesh({ size: [plate.width, plate.height], us, vs });
-  } catch (err) {
-    if (err instanceof MeshError) throw new CompileError(`${where}: ${err.message}`, 'CE_COMPILE_GRID_GENERATOR_INVALID');
-    throw err;
-  }
-
-  const w = img.width;
-  const h = img.height;
-  const toArt = w / plate.width;
-  if (att.width !== undefined && att.width !== w) {
-    throw new CompileError(`${where}: the spec says width ${att.width} and "${att.image}" measures ${w}`, 'CE_COMPILE_GENERATED_IMAGE_WIDTH_MISMATCH');
-  }
-  if (att.height !== undefined && att.height !== h) {
-    throw new CompileError(`${where}: the spec says height ${att.height} and "${att.image}" measures ${h}`, 'CE_COMPILE_GENERATED_IMAGE_HEIGHT_MISMATCH');
-  }
-  const anchor = ctx.transforms.get(ctx.anchorBone);
-  const frame = ctx.exactFrames.get(ctx.anchorBone);
-  if (!anchor || !frame) throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" has no setup transform`, 'CE_COMPILE_SLOT_SETUP_TRANSFORM_MISSING');
-  if (!ctx.bones.some((b) => b.name === ctx.anchorBone)) {
-    throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" is not in the rig's bone list`, 'CE_COMPILE_SLOT_BONE_NOT_DECLARED');
-  }
-  // Sampled BEFORE the encode, because `bind` rewrites the weights the encode
-  // then writes out.
-  const depth =
-    generator.depth === undefined
-      ? undefined
-      :
-        sampleMeshDepth(
-          generator.depth,
-          'grid',
-          geometry.points,
-          geometry.triangles,
-          (px, py) => toBoneLocal(frame, frame.worldX + px * toArt - w / 2, frame.worldY + h / 2 - py * toArt),
-          // The lattice's geometry takes nothing off the texels — its window is
-          // the plate's size, which is the atlas's own `offsets` — so a page
-          // whose file is not its declared size costs a grid only this one
-          // count, and the count is what is withheld (issue #750).
-          img.pageGrid === undefined ? plateAlpha(plate) : { unlocated: img.pageGrid.said },
-          sheetGridOf(img, plate),
-          where,
-          ctx,
-        );
-  const bound =
-    generator.soft === undefined
-      ? undefined
-      : softRegionWeights(generator.soft, geometry.points, sheetGridOf(img, plate), where, ctx);
-  if (bound) geometry = { ...geometry, weights: bound.weights };
-  const vertices = bindWeightedVertices(
-    geometry,
-    (px, py) => [anchor.worldX + px * toArt - w / 2, anchor.worldY + h / 2 - py * toArt],
-    {
-      anchor: { name: ctx.anchorBone, toBind: (wx, wy) => toBoneLocal(anchor, wx, wy) },
-      controls: bound ? [meshBoneRef(bound.bone, where, ctx)] : [],
-    },
-  );
-  ctx.meshBones.add(ctx.anchorBone);
-  if (bound) ctx.meshBones.add(bound.bone);
-  if (depth !== undefined) ctx.depths.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, depth.z);
-  if (bound) ctx.softMasks.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, { mask: bound.mask, levels: bound.levels });
-  ctx.meshes.push({
-    slot: ctx.slotName,
-    kind: 'grid',
-    attachments: [placeholder],
-    vertices: geometry.uvs.length / 2,
-    triangles: geometry.triangles.length / 3,
-    bones: bound ? [ctx.anchorBone, bound.bone] : [ctx.anchorBone],
-    depth: depth?.summary,
-    soft:
-      bound === undefined
-        ? undefined
-        : { mask: bound.mask, digest: bound.digest, bone: bound.bone, carried: bound.carried, ramped: bound.ramped },
-  });
-  const out: ModelMeshAttachment = {
-    kind: 'mesh',
-    ...meshTextureKeys(att, placeholder),
-    uvs: geometry.uvs.map(f32),
-    triangles: geometry.triangles,
-    vertices: bindingsOnF32(vertices),
-    ...generatedHullAndEdges(geometry, where),
-    width: f32(w),
-    height: f32(h),
-  };
-  return out;
-}
-
-/**
- * The `influence` block's four fields (issue #1415), each refused by name: none
- * has a default, because the reach and the cap are judgements about this
- * cloth and the shape decides how a link enters a vertex's blend. Stated
- * beside `falloff` it is refused too — the two are two models of one share.
- */
-function segmentsInfluenceOf(
-  generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'segments' }>,
-  where: string,
-): SegmentsInfluence {
-  const spec: unknown = generator.influence;
-  if (generator.falloff !== undefined) {
-    throw new CompileError(
-      `${where}: the "segments" generator states both "falloff" and "influence". Both turn a distance into a ` +
-        'share — "falloff" as 1 / (d + radius)^power over every segment, "influence" as a pull that reaches zero at ' +
-        'its "radius" — and a mesh is weighted by one of them: remove the other', 'CE_COMPILE_SEGMENTS_WEIGHT_MODE_CONFLICT',
-    );
-  }
-  if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
-    throw new CompileError(
-      `${where}: "influence" is ${JSON.stringify(spec)}; it is { "radius", "across", "max", "shape" }, every one required`, 'CE_COMPILE_SEGMENTS_INFLUENCE_INVALID',
-    );
-  }
-  const i = spec as Partial<Record<keyof SegmentsInfluence, unknown>>;
-  if (typeof i.radius !== 'number' || !Number.isFinite(i.radius) || !(i.radius > 0)) {
-    throw new CompileError(
-      `${where}: "influence.radius" is ${JSON.stringify(i.radius) ?? 'absent'}; it is how far a link reaches, in ` +
-        "the part's pixels, a positive number with no default — a length on this art: a link whose segment is that " +
-        'far from a vertex or farther never pulls it', 'CE_COMPILE_SEGMENTS_INFLUENCE_RADIUS_INVALID',
-    );
-  }
-  if (typeof i.across !== 'boolean') {
-    throw new CompileError(
-      `${where}: "influence.across" is ${JSON.stringify(i.across) ?? 'absent'}; it is true (every link within ` +
-        '"radius" pulls, across the entries of "bones") or false (only the links of the entry nearest the vertex), ' +
-        "with no default — whether a chain may pull its neighbour's cloth is the decision this field is", 'CE_COMPILE_SEGMENTS_INFLUENCE_ACROSS_INVALID',
-    );
-  }
-  if (typeof i.max !== 'number' || !Number.isInteger(i.max) || i.max < 1) {
-    throw new CompileError(
-      `${where}: "influence.max" is ${JSON.stringify(i.max) ?? 'absent'}; it is how many links may pull one vertex, ` +
-        'the strongest kept, a whole number of at least 1 with no default', 'CE_COMPILE_SEGMENTS_INFLUENCE_MAX_INVALID',
-    );
-  }
+function segmentsInfluenceOf(i: InfluenceInput, where: string): SegmentsInfluence {
   const shape = RIG_INFLUENCE_SHAPES.find((name) => name === i.shape);
   if (shape === undefined) {
     throw new CompileError(
@@ -3581,255 +2560,7 @@ function segmentsInfluenceOf(
   return { radius: i.radius, across: i.across, max: i.max, shape };
 }
 
-/**
- * Build a `segments` mesh: a lattice over the part's alpha, weighted by distance
- * to the bone segments `bones` names.
- *
- * ⭐ `bones` is the one decision the author makes, and everything else is read
- * off something already in front of the compiler: the lattice off the image's
- * alpha, each segment off the skeleton's setup pose (a bone's origin, the next
- * chain link's origin, a bone's `length` tip) or off the two points a span
- * states, and every weight off the distance between a vertex and those
- * segments. No segment is invented — a bone with no `length` and no next link
- * has an origin and no segment, and is refused by name.
- *
- * The placement is the one every generator on this route uses — the slot bone
- * at the window's centre — unless `anchor` says where in the part's pixels the
- * slot bone sits, which is what a part drawn somewhere other than centred on
- * its bone needs, because unlike a pinned generator this one's weights depend
- * on where the art is relative to the bones.
- */
-function buildSegmentsAttachment(
-  att: RigMeshAttachment,
-  generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'segments' }>,
-  placeholder: string,
-  where: string,
-  ctx: AttachmentContext,
-): ModelMeshAttachment {
-  if (att.image === undefined) {
-    throw new CompileError(
-      `${where}: a "segments" generator lays its lattice over the part's own alpha, so the attachment needs an ` +
-        '"image" — there is nothing else here that says which pixels are art', 'CE_COMPILE_SEGMENTS_IMAGE_MISSING',
-    );
-  }
-  const img = atlasedImage(att.image, where, ctx);
-  if (img.pageGrid !== undefined) {
-    throw new CompileError(
-      `${where}: a "segments" generator lays its lattice over the part's own alpha, and "${att.image}" is lifted ` +
-        'off a packed page at the coordinates the atlas states, which on this file are not where its texels are — ' +
-        `so there is no art here to cover, only another part of the page. ${img.pageGrid.sentence}`, 'CE_COMPILE_SEGMENTS_ATLAS_GRID_UNSUPPORTED',
-    );
-  }
-  if (img.atlasScale !== undefined) {
-    throw new CompileError(
-      `${where}: a "segments" generator measures its "cell" and its falloff "radius" in the part's pixels, and ` +
-        `"${att.image}" sits on a page that declares scale: ${img.atlasScale}, where a pixel of the drawing is not a ` +
-        'texel of the page. This generator does not convert between the two; build it from the loose part, or ' +
-        'from a pack at scale 1', 'CE_COMPILE_SEGMENTS_ATLAS_SCALE_UNSUPPORTED',
-    );
-  }
-
-  const influence = generator.influence === undefined ? null : segmentsInfluenceOf(generator, where);
-  const options = segmentsOptions(generator, where, influence);
-  const plate = partPlate(img);
-  let lattice;
-  try {
-    lattice = buildSegmentsLattice({
-      mask: { width: plate.width, height: plate.height, alpha: plateAlpha(plate) },
-      threshold: options.threshold,
-      cell: generator.cell,
-    });
-  } catch (err) {
-    if (err instanceof MeshError) throw new CompileError(`${where}: ${err.message}`, 'CE_COMPILE_SEGMENTS_LATTICE_INVALID');
-    throw err;
-  }
-  const { geometry, vertices, report, boundBones, w, h } = segmentsGeometry({
-    att, generator, placeholder, where, ctx, img, plate, lattice, options,
-    boneRef: (name) => meshBoneRef(name, where, ctx),
-  });
-  ctx.meshBones.add(ctx.anchorBone);
-  for (const name of boundBones) ctx.meshBones.add(name);
-  ctx.meshes.push(report);
-  return {
-    kind: 'mesh',
-    ...meshTextureKeys(att, placeholder),
-    uvs: geometry.uvs.map(f32),
-    triangles: geometry.triangles,
-    vertices: bindingsOnF32(vertices),
-    ...generatedHullAndEdges(geometry, where),
-    width: f32(w),
-    height: f32(h),
-  };
-}
-
-/** Defaults for the `contour` generator's optional parameters, stated once. */
-const CONTOUR_DEFAULTS = { margin: 1, maxVertices: 64, alpha: 1 } as const;
-
-/**
- * Build a `contour` mesh: measure the attachment's own PNG, trace it, mesh it.
- *
- * ## Why this branch does not share the one above
- *
- * A `ring` or a `ribbon` takes its window size from the spec and its authority
- * from control bones. A contour takes both from the art: the size is the PNG's
- * own (so there is no number to disagree with the pixels), and there are no
- * control bones at all, because every vertex is pinned to the slot bone —
- * `buildContourMesh`'s header says why that is the whole weighting model.
- *
- * ⚠️ It reads PIXELS, which nothing else in this compiler does. `src/png.ts`
- * deliberately stops at the header, so the decode comes from
- * [`tools/plate.ts`](../tools/plate.ts) — the same codec `render` and `check`
- * already sample pages with, so "what alpha does this file have" has one answer
- * in this repository rather than two.
- *
- * The placement is the one the generator path documents: no manifest means no
- * crop to flip against, so the part window is centred on its own slot bone —
- * which is also what puts an undeformed contour mesh exactly where the plain
- * region attachment would have drawn it.
- */
-function buildContourAttachment(
-  att: RigMeshAttachment,
-  generator: Extract<NonNullable<RigMeshAttachment['generator']>, { kind: 'contour' }>,
-  placeholder: string,
-  where: string,
-  ctx: AttachmentContext,
-): ModelMeshAttachment {
-  if (att.image === undefined) {
-    throw new CompileError(
-      `${where}: a "contour" generator traces the part's own alpha, so the attachment needs an "image" — ` +
-        'there is nothing else here that says which pixels to measure', 'CE_COMPILE_CONTOUR_IMAGE_MISSING',
-    );
-  }
-  const img = atlasedImage(att.image, where, ctx);
-  // 🔒 **A trace needs the part's texels, and on a page that is not its
-  // declared size the lift does not have them** (issue #750). `extractRegion`
-  // addresses the page at the coordinates the atlas states; on a file of any
-  // other size those are a different part of the picture — measured on a
-  // half-resolution pack, the lift came back with no pixel above alpha 0 and
-  // the build refused with "there is no silhouette to trace", a true sentence
-  // about the wrong texels. Unlike an authored mesh's fit, which is a
-  // measurement and is withheld, this outline IS the geometry: there is no mesh
-  // to build without it, and the compiler invents none. So it is refused, with
-  // `A06`'s own sentence, which names the ratio and the repair — on `build`
-  // this refusal arrives before the gate, where `A06` would have said it.
-  if (img.pageGrid !== undefined) {
-    throw new CompileError(
-      `${where}: a "contour" generator traces the part's own alpha, and "${att.image}" is lifted off a packed ` +
-        'page at the coordinates the atlas states, which on this file are not where its texels are — so there is ' +
-        `no silhouette here to trace, only another part of the page. ${img.pageGrid.sentence}`, 'CE_COMPILE_CONTOUR_ATLAS_GRID_UNSUPPORTED',
-    );
-  }
-  // ⚠️ Nothing here reads the PNG's colour type. `hasAlpha` answers "where does
-  // this file keep its alpha", not "is any pixel of it transparent" — a tRNS
-  // chunk is real transparency (issue #215) and an all-255 alpha channel is
-  // none — so "this part has no silhouette to trace" is a question about pixels,
-  // and `buildContourMesh` refuses it by counting them.
-  const plate = partPlate(img);
-  const alpha = plateAlpha(plate);
-
-  const margin = generator.margin ?? CONTOUR_DEFAULTS.margin;
-  const maxVertices = generator.maxVertices ?? CONTOUR_DEFAULTS.maxVertices;
-  const threshold = generator.alpha ?? CONTOUR_DEFAULTS.alpha;
-  let geometry;
-  try {
-    geometry = buildContourMesh({
-      mask: { width: plate.width, height: plate.height, alpha },
-      threshold,
-      tolerance: generator.tolerance,
-      margin,
-      maxVertices,
-      // The spec's two distances are the drawing's pixels; on a `scale:` page
-      // the trace runs on texels, and the STATED scale is what converts them
-      // (issue #779). Off one, `atlasScale` is absent and nothing is multiplied.
-      ...(img.atlasScale === undefined ? {} : { pageScale: img.atlasScale }),
-    });
-  } catch (err) {
-    if (err instanceof MeshError) throw new CompileError(`${where}: ${err.message}`, 'CE_COMPILE_CONTOUR_GENERATOR_INVALID');
-    throw err;
-  }
-
-  // Two grids, and they are the same one except on an imported page that
-  // declares a `scale:`. The trace happens on the pixels that exist — the
-  // plate's — and the mapping into world units below is the DRAWING's, which is
-  // what `img.width/height` are (`resolveFromAtlas`). Keeping them apart is what
-  // stops a contour mesh and a plain region attachment of the same imported art
-  // from landing in different units (#267); on the loose path and on any pack at
-  // `scale: 1` the two are equal and `toArt` is 1, so nothing moves.
-  const w = img.width;
-  const h = img.height;
-  const toArt = w / plate.width;
-  if (att.width !== undefined && att.width !== w) {
-    throw new CompileError(`${where}: the spec says width ${att.width} and "${att.image}" measures ${w}`, 'CE_COMPILE_GENERATED_IMAGE_WIDTH_MISMATCH');
-  }
-  if (att.height !== undefined && att.height !== h) {
-    throw new CompileError(`${where}: the spec says height ${att.height} and "${att.image}" measures ${h}`, 'CE_COMPILE_GENERATED_IMAGE_HEIGHT_MISMATCH');
-  }
-  const anchor = ctx.transforms.get(ctx.anchorBone);
-  const frame = ctx.exactFrames.get(ctx.anchorBone);
-  if (!anchor || !frame) throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" has no setup transform`, 'CE_COMPILE_SLOT_SETUP_TRANSFORM_MISSING');
-  if (!ctx.bones.some((b) => b.name === ctx.anchorBone)) {
-    throw new CompileError(`${where}: slot bone "${ctx.anchorBone}" is not in the rig's bone list`, 'CE_COMPILE_SLOT_BONE_NOT_DECLARED');
-  }
-  const vertices = bindWeightedVertices(
-    geometry,
-    (px, py) => [anchor.worldX + px * toArt - w / 2, anchor.worldY + h / 2 - py * toArt],
-    { anchor: { name: ctx.anchorBone, toBind: (wx, wy) => toBoneLocal(anchor, wx, wy) }, controls: [] },
-  );
-  ctx.meshBones.add(ctx.anchorBone);
-  // The vertices are on the TRACED grid — the plate's — and the depth map is
-  // read at the same point of the drawing, which on a `scale:` page is that
-  // position over the stated scale (`sheetRatio`, issue #762). `toArt` scales
-  // positions into world units afterwards and does not touch `z`, which
-  // carries its own stated scale.
-  const depth =
-    generator.depth === undefined
-      ? undefined
-      :
-        sampleMeshDepth(
-          generator.depth,
-          'contour',
-          geometry.points,
-          geometry.triangles,
-          (px, py) => toBoneLocal(frame, frame.worldX + px * toArt - w / 2, frame.worldY + h / 2 - py * toArt),
-          alpha,
-          sheetGridOf(img, plate),
-          where,
-          ctx,
-        );
-  if (depth !== undefined) ctx.depths.set(`${ctx.skinName}/${ctx.slotName}/${placeholder}`, depth.z);
-  ctx.meshes.push({
-    slot: ctx.slotName,
-    kind: 'contour',
-    attachments: [placeholder],
-    vertices: geometry.uvs.length / 2,
-    triangles: geometry.triangles.length / 3,
-    bones: [ctx.anchorBone],
-    coverage: geometry.contour?.coverage,
-    // In the drawing's pixels, like the authored fit's (issue #762). The trace
-    // runs on the plate's grid with the spec's margin and tolerance converted
-    // onto it by the stated scale (issue #779), and its refusals state both.
-    ...(geometry.contour === undefined ? {} : drawingOvershoot(geometry.contour.overshoot, img.atlasScale)),
-    holePixels: geometry.contour?.holePixels,
-    depth: depth?.summary,
-  });
-  // Same rule a region attachment follows: the atlas region is the PNG's
-  // basename, so a placeholder named anything else needs `path` written down or
-  // the loader resolves nothing. Stated once in `attachmentPath` since #577 —
-  // this comment used to be the rule's only statement, beside four emit sites
-  // that disagreed with it — and spread right after `type` by
-  // `meshTextureKeys` since #791.
-  const out: ModelMeshAttachment = {
-    kind: 'mesh',
-    ...meshTextureKeys(att, placeholder),
-    uvs: geometry.uvs.map(f32),
-    triangles: geometry.triangles,
-    vertices: bindingsOnF32(vertices),
-    ...generatedHullAndEdges(geometry, where),
-    width: f32(w),
-    height: f32(h),
-  };
-  return out;
-}
+const meshPolicy = { segmentsInfluenceOf, meshTextureKeys, sampleMeshDepth, contourDefaults: CONTOUR_DEFAULTS };
 
 /**
  * 4.3 puts every constraint in one array and branches on `type`. An entry whose
@@ -3858,121 +2589,13 @@ function buildRigConstraint(spec: RigConstraintInput, ctx: ConstraintContext): M
   );
 }
 
-/**
- * Collect what the artifact cannot say about itself.
- *
- * Nothing in skeleton JSON records that a mesh is a ribbon, that a bone's
- * subtree is authored in axis space, or that one parentage is forbidden. Those
- * are rig facts, so the compiler hands them to the validator instead of letting
- * it guess — and a mutant stays honest because it edits the artifact while this
- * block keeps saying what the rig was supposed to be.
- */
-function buildRigInfo(
-  rig: RigSpec,
-  bones: ModelBone[],
-  meshes: CompileResult['meshes'],
-  manifest: FaceManifest | null,
-  images: CompiledImage[],
-): RigInfo {
-  const combinations = rig.invariants?.deformSliderCombinations;
-  const axisBone = rig.invariants?.axisBone ?? null;
-  if (axisBone !== null && !bones.some((b) => b.name === axisBone)) {
-    throw new CompileError(`rig "${rig.name}" names "${axisBone}" as its axis bone, which it does not declare`, 'CE_COMPILE_AXIS_BONE_UNKNOWN');
-  }
-  const axisSubtree: string[] = [];
-  if (axisBone) {
-    const parentOf = new Map(bones.map((b) => [b.name, b.parent ?? null]));
-    for (const bone of bones) {
-      for (let cursor: string | null = bone.name; cursor; cursor = parentOf.get(cursor) ?? null) {
-        if (cursor !== axisBone) continue;
-        axisSubtree.push(bone.name);
-        break;
-      }
-    }
-  }
-  const meshKinds: RigInfo['meshKinds'] = {};
-  for (const mesh of meshes) meshKinds[mesh.slot] = mesh.kind;
-  const meshDeclaredBones: RigInfo['meshDeclaredBones'] = {};
-  for (const mesh of meshes) meshDeclaredBones[mesh.slot] = mesh.bones;
-  const meshSoftBones: RigInfo['meshSoftBones'] = {};
-  for (const mesh of meshes) if (mesh.soft !== undefined) meshSoftBones[mesh.slot] = mesh.soft.bone;
-  // A fold exemption on a slot that carries no mesh cannot exempt anything —
-  // A39 reads triangles, and only a mesh has them. `parseRigSpec` already
-  // refused a name that is not a SLOT; this is the second half, and it needs
-  // the compiled meshes so it lives here rather than there.
-  const deformMayFold = (rig.invariants?.deformMayFold ?? []).map((e) => e.slot);
-  for (const slot of deformMayFold) {
-    if (meshKinds[slot] === undefined) {
-      throw new CompileError(
-        `rig "${rig.name}" exempts slot "${slot}" from A39_DEFORM_KEEPS_TRIANGLE_WINDING, but that slot carries no ` +
-          'mesh — winding is a property of triangles, so there is nothing there to exempt', 'CE_COMPILE_WINDING_EXEMPTION_NOT_MESH',
-      );
-    }
-  }
-  // Inward, in Spine world. Off-axis keys (the mass bone usually hangs outside
-  // the axis subtree) have to be projected onto it before they can be compared
-  // with travel along the axis.
-  const spineDeg = manifest?.axis ? screenToSpineDegrees(manifest.axis.deg) : null;
-  const inwardUnit: [number, number] | null =
-    // Not quantised: a direction the checks below project onto, never emitted.
-    spineDeg === null ? null : [Math.cos((spineDeg * Math.PI) / 180), Math.sin((spineDeg * Math.PI) / 180)];
-  const contactDepth = manifest?.stroke?.contact_depth ?? null;
-  if (contactDepth !== null && !(contactDepth > 0)) {
-    throw new CompileError(`manifest stroke.contact_depth is ${contactDepth}; it must be a positive number of axis pixels`, 'CE_COMPILE_CONTACT_DEPTH_INVALID');
-  }
-  const capCeiling = manifest?.stroke?.cap_containment_ceiling ?? null;
-  if (capCeiling !== null && !(capCeiling > 0)) {
-    throw new CompileError(
-      `manifest stroke.cap_containment_ceiling is ${capCeiling}; it must be a positive number of axis pixels (use null for "not measurable on this cut")`, 'CE_COMPILE_CONTAINMENT_CEILING_INVALID',
-    );
-  }
-  return {
-    archetype: rig.name,
-    axisBone,
-    axisSubtree,
-    detached: (rig.invariants?.detached ?? []).map((d) => [d.bone, d.notUnder] as [string, string]),
-    slotOrder: rig.slots.length ? rig.slots.map((s) => s.name) : null,
-    meshKinds,
-    meshDeclaredBones,
-    meshSoftBones,
-    deformMayFold,
-    // Model JSON has one spelling for zero.
-    ...(combinations?.length ? {
-      deformSliderCombinations: combinations.map(({ inputs }) => ({
-        inputs: inputs.map(({ slider, value }) => ({ slider, value: value === 0 ? 0 : value })),
-      })),
-    } : {}),
-    // `parseRigSpec` resolved every entry against the rig's own constraints.
-    consumerDrivenMix: (rig.invariants?.consumerDrivenMix ?? []).map((e) => ({ type: e.type, constraint: e.constraint, why: e.why })),
-    // `parseRigSpec` refused every shape but a non-blank `why`.
-    idleDrivesMeshes: rig.invariants?.idleDrivesMeshes?.why ?? null,
-    // `parseRigSpec` resolved every name and refused every shape (issue #1351).
-    axes: (rig.invariants?.axes ?? []).map((e) => ({ name: e.name, through: [e.through[0], e.through[1]] as [string, string], bones: [...e.bones], tolerance: e.tolerance })),
-    // `isBase` is set on the manifest route only; every other image says false.
-    basePlates: images.filter((img) => img.isBase).map((img) => img.region),
-    meshSlotBudget: rig.invariants?.meshSlots ?? null,
-    meshTriangleBudget: rig.invariants?.meshTriangles ?? null,
-    contactDepth,
-    capContainmentCeiling: capCeiling,
-    massBone: rig.invariants?.massBone ?? null,
-    inwardUnit,
-  };
-}
-
-/**
- * What an attachment key may name, per slot, and where the compiler looked.
- *
- * An attachment timeline names a slot and a placeholder and no skin — the skin
- * is the consumer's, applied at run time — so the names a key may draw from are
- * every emitted skin's placeholders for that slot, `default` included. Built in
- * `compileInto` off `skinTables`, under the `-- 5. animations` banner; see the
- * comment there for why it is the emitted tables rather than the spec that decides.
- */
-interface SlotAttachmentIndex {
-  /** slot -> every placeholder any emitted skin fills it with. */
-  bySlot: Map<string, Set<string>>;
-  /** The skins consulted, in emit order (`default` first), for the refusal to name. */
-  searched: string[];
+/** Check the stored time before compiling a slot key's value. */
+function slotKeyTime(where: string, track: MotionValueTrack, i: number, shift: number, duration: number, out: ModelKey[]): number {
+  const key = track.keys[i];
+  const time = keyTime(key.t + shift);
+  if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, track.keys, i, time, out[i - 1].time as number);
+  checkKeyTime(where, time, key.t, duration);
+  return time;
 }
 
 function compileTrack(
@@ -3987,129 +2610,5 @@ function compileTrack(
 ): ModelKey[] {
   const where = `animation "${animName}" slot "${target}" ${track.property}`;
   const shape = slotTrackShape(track.property, animName, target);
-  // 🚨 Raised here, with the target and before the keys, for the same reason as
-  // the refusal above: the fault is in the pairing of timeline and slot, not in
-  // any key. A two-colour timeline poses `SlotPose.darkColor`, and the runtime
-  // creates that object only for a slot whose setup pose HAS one — `Slot`'s
-  // constructor reads `if (data.setupPose.darkColor != null)` before allocating
-  // it. Measured on the emitted file with the refusal removed: `SkeletonJson`
-  // loads it in silence, `SlotData.setupPose.darkColor` is `null`, and the first
-  // `state.apply` throws `TypeError: null is not an object (evaluating 'dark.r =
-  // …')` inside `RGBA2Timeline.apply1`. That is a crash in the consumer's
-  // process, from a file every parser accepts — the exact silence this compiler
-  // exists to convert into a name (issue #690).
-  //
-  // `rgb2` is the same pairing and was measured the same way before it joined
-  // this refusal (issue #730): the forged file loads, `setupPose.darkColor` is
-  // `null`, and `state.apply` throws `TypeError: null is not an object
-  // (evaluating 'dark.r = …')` inside `RGB2Timeline.apply1`. The way out it
-  // names is its own light-only sibling, which for `rgb2` is `rgb`.
-  if ((shape === 'rgba2' || shape === 'rgb2') && !darkSlots.has(target)) {
-    throw new CompileError(
-      `${where}: slot "${target}" declares no setup "dark", and an "${shape}" timeline poses a slot's dark colour — ` +
-        'the runtime allocates one only for a slot whose setup pose has it, so applying this animation throws ' +
-        `instead of tinting. Give slot "${target}" a \`dark\` in the rig spec (the colour it holds at rest), or ` +
-        `key "${shape === 'rgba2' ? 'rgba' : 'rgb'}" if only the light colour moves`, 'CE_COMPILE_DARK_TIMELINE_SETUP_DARK_MISSING',
-    );
-  }
-  if (!track.keys.length) throw new CompileError(`${where}: no keys`, 'CE_COMPILE_TIMELINE_KEYS_EMPTY');
-
-  const out: ModelKey[] = [];
-  for (let i = 0; i < track.keys.length; i++) {
-    const key = track.keys[i];
-    const next = track.keys[i + 1];
-    const time = keyTime(key.t + shift);
-    if (i > 0 && time <= (out[i - 1].time as number)) refuseKeyOrder(where, track.keys, i, time, out[i - 1].time as number);
-    checkKeyTime(where, time, key.t, duration);
-
-    if (shape === 'attachment') {
-      if (key.v !== null && typeof key.v !== 'string') {
-        throw new CompileError(`${where}: attachment key value must be a string or null`, 'CE_COMPILE_ATTACHMENT_KEY_VALUE_INVALID');
-      }
-      // Resolved against every skin, not just `default` — see `SlotAttachmentIndex`.
-      const known = attachments.bySlot.get(target);
-      if (key.v !== null && !(known?.has(key.v) === true)) {
-        // Both halves are the message's work. "searched" answers *where did you
-        // look*, which is the question a four-skin rig's author actually has and
-        // the one a bare "is not in slot" left them guessing at; the list of
-        // placeholders is the value REQUIRED, which the doctrine asks of every
-        // failure detail and which the deform refusal above already prints.
-        throw new CompileError(
-          `${where}: attachment "${key.v}" is not in slot "${target}" under any skin ` +
-            `(searched: ${attachments.searched.join(', ')}) — ` +
-            (known === undefined || known.size === 0
-              ? 'the slot has no attachments at all'
-              : `the slot has: ${[...known].join(', ')}`), 'CE_COMPILE_ATTACHMENT_KEY_UNKNOWN',
-        );
-      }
-      if (key.ease) throw new CompileError(`${where}: attachment keys cannot carry an easing`, 'CE_COMPILE_ATTACHMENT_KEY_EASING');
-      // Attachment timelines are inherently stepped — exactly what lip-sync wants.
-      out.push({ time, name: key.v });
-      continue;
-    }
-
-    // The five colour shapes `SLOT_TRACKS` names, and between them the only ways
-    // left to reach here: `attachment` returned above and a property the table
-    // does not carry was refused before any key was shaped.
-    //
-    // ⚠️ The five differ in three places and nowhere else, so they are read out
-    // of `COLOUR_KEYS` rather than forked into five loops: how many channels a
-    // `v` carries, which FIELDS the emitted key spells them as (`color`,
-    // `value`, or `light` + `dark`), and therefore how long a raw curve array
-    // is. Everything else — the ease/curve exclusivity, the stepped case, the
-    // hold test, the last-key refusals — is one rule, and a second copy of it is
-    // a second thing to keep in step.
-    const { spelling, channels } = COLOUR_KEYS[shape];
-    const colourOf = (v: number[]): Record<string, string | number> => colourKey(shape, v);
-    if (!Array.isArray(key.v)) throw new CompileError(`${where}: ${shape} key value must be ${spelling}`, 'CE_COMPILE_SLOT_KEY_VALUE_SHAPE');
-    if (shape === 'alpha' && key.v.length === 1 && !(Number.isFinite(key.v[0]) && key.v[0] >= 0 && key.v[0] <= 1)) {
-      // The one colour shape written as a number rather than a byte, so the one
-      // that is not clamped onto 0..1 by `channelHex` on the way out. The
-      // runtime clamps the POSED alpha (`AlphaTimeline.apply`: `color.a = a < 0
-      // ? 0 : a > 1 ? 1 : a`) but interpolates the stored value first, so a key
-      // of 1.5 reaches 1 at a different time from a key of 1 — a curve nobody
-      // keyed, from a value no pose ever holds. Refused rather than clamped:
-      // clamping is choosing the value.
-      throw new CompileError(
-        `${where}: key at t=${key.t} is ${String(key.v[0])}; an alpha is a number from 0 to 1 — the runtime clamps ` +
-          'the posed alpha to that range after interpolating, so a value outside it is one no pose ever holds', 'CE_COMPILE_ALPHA_KEY_RANGE_INVALID',
-      );
-    }
-    const entry: ModelKey = { time, ...colourOf(key.v) };
-    if (key.ease !== undefined && key.curve !== undefined) {
-      throw new CompileError(`${where}: a key carries both a named easing and a raw curve; pick one`, 'CE_COMPILE_KEY_EASING_AND_CURVE');
-    }
-    if (key.curve !== undefined) {
-      if (!next) throw new CompileError(`${where}: last key carries a curve but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_CURVE');
-      entry.curve = rawCurve(key.curve, channels, where, String(key.t));
-      out.push(entry);
-      continue;
-    }
-    if (key.ease && next) {
-      if (key.ease === 'stepped') {
-        entry.curve = 'stepped';
-      } else {
-        const handles = motion.easings?.[key.ease];
-        if (!handles) throw new CompileError(`${where}: unknown easing "${key.ease}"`, 'CE_COMPILE_KEY_EASING_UNKNOWN');
-        if (!Array.isArray(next.v)) {
-          throw new CompileError(`${where}: ${shape} key value must be ${spelling}`, 'CE_COMPILE_SLOT_KEY_VALUE_SHAPE');
-        }
-        const t2 = keyTime(next.t + shift);
-        // 4 numbers per channel, in the format's own channel order — 16 for
-        // `rgba` (r g b a), 12 for `rgb`, 4 for `alpha`, 28 for `rgba2` (light r
-        // g b a, then dark r g b, which is the order `readCurve` indexes them in)
-        // and 24 for `rgb2`. Short arrays become NaN
-        // curves with no error. The hold test reads the emitted hex rather than
-        // the authored floats: two colours that quantise to one byte are one
-        // colour in the file, and for `rgba2` that has to be true of BOTH — a key
-        // whose light holds while its dark moves is not a hold.
-        const held = JSON.stringify(colourOf(key.v)) === JSON.stringify(colourOf(next.v));
-        entry.curve = easingCurve(handles, time, t2, key.v, next.v, held);
-      }
-    } else if (key.ease && !next) {
-      throw new CompileError(`${where}: last key carries an easing but has nothing to ease to`, 'CE_COMPILE_LAST_KEY_EASING');
-    }
-    out.push(entry);
-  }
-  return out;
+  return compileSlotTrack(slotKeyTime, track, motion, where, shape, duration, target, shift, attachments, darkSlots);
 }

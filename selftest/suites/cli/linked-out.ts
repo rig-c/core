@@ -71,7 +71,7 @@ function linkedOutControls(say: (name: string, ok: boolean, detail: string, why:
   const plantTree = absentTree(join(work, 'plant-tree'));
   rmSync(join(plantTree, 'node_modules'), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules'), join(plantTree, 'node_modules'), 'dir');
-  const modulePath = join(plantTree, 'src', 'cli', 'shared.ts');
+  const modulePath = join(plantTree, 'src', 'cli', 'cut_inputs.ts');
   const source = readFileSync(modulePath, 'utf8');
   const doorLine = '      outDir: spelledDir(flags.out),\n';
   const applied = source.split(doorLine).length === 2;

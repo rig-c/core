@@ -1,5 +1,5 @@
 import { ROOT } from '../../support/root.ts';
-import { mkdtempSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { harnessTemp } from '../../support/harness-temp.ts';
 import { spawnSync } from 'node:child_process';
@@ -19,7 +19,9 @@ function cliFlagReads(sourceOverride?: { path: string; text: string }): {
     ['CORE_ENTRY_RUNS', ['cli_core.ts']],
     ['SPINE_COMMAND_RUNS', ['cli.ts']],
   ]);
-  const files = ['src/cli/core_commands.ts', 'src/cli/spine_commands.ts', 'src/cli/shared.ts', 'src/cli/repack.ts'];
+  // Follow handlers through imports and re-exports as commands move between CLI modules.
+  const files = readdirSync(join(ROOT, 'src', 'cli')).filter((file) => file.endsWith('.ts'))
+    .map((file) => join('src', 'cli', file));
   const options: ts.CompilerOptions = {
     noLib: true,
     noResolve: true,
@@ -253,6 +255,52 @@ function cliFlagControls(say: (name: string, ok: boolean, detail: string, why: s
       setsFaults.length === 0,
       probeDetail(setsFaults.length === 0, setsFaults, 'render --sets and --set exit 2 on both entries with the clause at the end of the first line; render with another unknown flag and diff --sets carry no clause; nothing written'),
       'issue #1848: a refusal that only names the flag leaves the caller asking core for what the player does',
+    );
+
+    // Missing inputs make premature dispatch observable even when the body would also exit 2.
+    const build = ['build', '--rig', 'r', '--motion', 'm', '--out', 'out'];
+    const invalid: Array<[string[], string]> = [
+      [['guide', '--all=false', '§0'], '--all is a switch, got "false"'],
+      [['guide', '--help='], '--help is a switch, got ""'],
+      [[...build.slice(0, -2), '--out='], '--out needs a non-empty path'],
+      [[...build.slice(0, -1), ''], '--out needs a non-empty path'],
+      [[...build, 'extra'], 'positional argument(s), got ["extra"]'],
+      [['diff', 'a', 'b', 'extra'], 'positional argument(s), got ["a","b","extra"]'],
+      [['pose', '--images', 'i', '--frame', 'f', '--rotation', ',90'], '--rotation takes two numbers: <min>,<max>, got ",90"'],
+      [['render', '--candidate', 'a\nb'], 'a\\nb"'],
+      [['build', '--cut', 'toString', '--cuts', 'cuts.json'], 'unknown cut "toString"'],
+    ];
+    for (const raw of ['9007199254740993', '9'.repeat(310)]) {
+      invalid.push([[...build, '--pack', '--padding', raw], `--padding takes an integer at most ${Number.MAX_SAFE_INTEGER}, got "${raw}"`]);
+    }
+    for (const key of ['min-visible', 'inward-lever']) {
+      invalid.push([['chainfit', '--candidate', 'skeleton.json', '--images', 'i', '--frame', 'f', '--' + key, ' '], `--${key} needs a number, got " "`]);
+    }
+    writeFileSync(join(work, 'cuts.json'), '{}');
+    writeFileSync(join(work, 'skeleton.json'), '{}');
+    const boundaryFaults: string[] = [];
+    for (const { entry } of entries) {
+      for (const [args, expected] of invalid) {
+        const run = runEntryIn(ROOT, entry, args, work);
+        const line = run.stderr?.split('\n')[0];
+        if (run.status !== 2 || run.stdout !== '' || !line?.includes(expected)) {
+          boundaryFaults.push(`${entry} ${JSON.stringify(args)}: exit ${run.status}, first line ${JSON.stringify(line)}, expected ${expected}`);
+        }
+      }
+    }
+    // OS argv cannot carry NUL. Inject it into argv inside the child before loading the real entry.
+    const nul = spawnSync(process.execPath, ['-e', `
+      process.argv.splice(1, Infinity, 'cli_core.ts', 'render', '--candidate', 'a\\0b');
+      await import(${JSON.stringify(join(ROOT, 'cli_core.ts'))});
+    `], { cwd: work, encoding: 'utf8' });
+    if (nul.status !== 2 || nul.stdout !== '' || !nul.stderr?.startsWith('rigc: render --candidate needs a non-empty path without NUL, got "a\\u0000b"')) {
+      boundaryFaults.push(`NUL exit ${nul.status}, ${nul.stderr?.split('\n')[0]}`);
+    }
+    say(
+      'CLI129_INVALID_ARGUMENTS_ARE_REFUSED_BEFORE_DISPATCH_OR_COERCION',
+      boundaryFaults.length === 0,
+      probeDetail(boundaryFaults.length === 0, boundaryFaults, `${invalid.length} refusals on each entry and one in-process NUL, all exit 2 with empty stdout`),
+      'a switch spelled false, a missing number read as zero or an empty path resolved to cwd can change what a command writes',
     );
 
     // Admit the test flag for diff on this child only, through the same declaration the dispatcher reads.

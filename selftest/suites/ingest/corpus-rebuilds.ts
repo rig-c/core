@@ -27,7 +27,7 @@ import { skeletonValues } from '../../../src/validate.ts';
 import { spineSetupBounds, loadOracleData } from '../../../tools/pose_oracle.ts';
 import { type Say } from './round-trip.ts';
 
-export function runCorpusRebuilds(say: Say) {
+export function runCorpusRebuilds(say: Say, reportCorpusHole: (reason: string) => void) {
   // --- IG16–IG21: the corpus half — twelve skeletons nobody here wrote -------
   //
   // ⭐ The strongest reference this file has, and the one every case above is
@@ -72,9 +72,8 @@ export function runCorpusRebuilds(say: Say) {
   if (corpus.length === 0) {
     console.log(`  SKIP  IG16–IG21 did not run: no editor export under ${INGEST_CORPUS_ROOT}.`);
     console.log('          run `bun run fetch-examples` and re-run this suite.');
-    console.log(
-      '          ⚠️ This is a HOLE in this run, not a pass — not one skeleton written outside this repository ' +
-        'was ingested, rebuilt or diffed here.',
+    reportCorpusHole(
+      'not one skeleton written outside this repository was ingested, rebuilt or diffed here.',
     );
   } else {
     /** Every export a case line was actually printed for. `IG17` is what reads it. */

@@ -37,7 +37,7 @@ function ingestCensus(skeleton: Record<string, unknown>, into: Map<string, Set<s
   }
 }
 
-export function runRoundTripCases(say: Say) {
+export function runRoundTripCases(say: Say, reportCorpusHole: (reason: string) => void) {
   const candidates = ingestCandidates();
   const trips = new Map<string, IngestTrip>();
   const census = new Map<string, Set<string>>();
@@ -504,7 +504,7 @@ export function runRoundTripCases(say: Say) {
   if (!existsSync(PHYSICS_CORPUS_EXPORT)) {
     console.log(`  SKIP  IG11 did not run: ${PHYSICS_CORPUS_EXPORT} is not on disk.`);
     console.log('          run `bun run fetch-examples` and re-run this suite.');
-    console.log('          ⚠️ This is a HOLE in this run, not a pass — no editor export was ingested here.');
+    reportCorpusHole('no editor export was ingested here.');
   } else {
     const corpus = ingest(JSON.parse(readFileSync(PHYSICS_CORPUS_EXPORT, 'utf8')) as Record<string, unknown>, {
       name: 'corpus',

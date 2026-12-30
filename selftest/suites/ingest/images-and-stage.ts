@@ -114,7 +114,7 @@ function runStageBoxIngestCases(say: (name: string, ok: boolean, detail: string,
   }
 }
 
-export function runImagesAndStage(say: Say, { candidates, trips }: RoundTrips): void {
+export function runImagesAndStage(say: Say, { candidates, trips }: RoundTrips, reportCorpusHole: (reason: string) => void): void {
   // --- IG13–IG15: the images directory a decompiled spec carries itself ------
   //
   // 🚨 The claim is an EQUALITY between two rebuilds, not "it builds". A spec
@@ -303,7 +303,7 @@ export function runImagesAndStage(say: Say, { candidates, trips }: RoundTrips): 
     const stageOf = (r: CompileResult): string => (r.model.stage === null ? 'none' : `${r.model.stage.width}x${r.model.stage.height}`);
     if (widest === null) {
       console.log(`  SKIP  IG99–IG100 did not run: no gallery rig under ${galleryDir}.`);
-      console.log('          ⚠️ This is a HOLE in this run, not a pass — no rigc build was ingested against its document.');
+      reportCorpusHole('no rigc build was ingested against its document.');
     } else {
       const skeletonPath = join(widest.dir, 'skeleton.json');
       const read = documentStageBeside(skeletonPath, readFileSync(skeletonPath, 'utf8'));

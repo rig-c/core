@@ -22,10 +22,13 @@ function runIngestSuite(): number {
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  const reportCorpusHole = (reason: string): void => {
+    console.log(`          ⚠️ This is a HOLE in this run, not a pass — ${reason}`);
+  };
 
-  const roundTrips = runRoundTripCases(say);
-  runImagesAndStage(say, roundTrips);
-  const exportsRead = runCorpusRebuilds(say);
+  const roundTrips = runRoundTripCases(say, reportCorpusHole);
+  runImagesAndStage(say, roundTrips, reportCorpusHole);
+  const exportsRead = runCorpusRebuilds(say, reportCorpusHole);
   runStageAndFindings(say, roundTrips);
   runRefusals(say, roundTrips);
   runPathDeform(say, roundTrips);

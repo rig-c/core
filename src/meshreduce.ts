@@ -130,6 +130,7 @@
  * - Pose, or link the runtime. Pure: no clock, no randomness, nothing from the
  *   compiler.
  */
+import { barycentric, fanPieces, oppositeAngleSine, orient, splitPieces } from './meshreduce/triangles.ts';
 import {
   distanceToSegment,
   earClip,
@@ -668,15 +669,6 @@ function distanceToBoundary(p: Pt, poly: readonly Pt[]): number {
 /** Is `p` in the closed region or within its band — the set P16's checkable form confines an insertion to? */
 function inRegionOrBand(p: Pt, region: RefinementRegion): boolean {
   return inClosedPolygon(p, region.polygon) || (region.transition > 0 && distanceToBoundary(p, region.polygon) <= region.transition);
-}
-
-/** Barycentric coordinates of `p` in the triangle a, b, c, or null for a triangle with no area. */
-function barycentric(p: Pt, a: Pt, b: Pt, c: Pt): [number, number, number] | null {
-  const det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-  if (Math.abs(det) < 1e-12) return null;
-  const l0 = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / det;
-  const l1 = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / det;
-  return [l0, l1, 1 - l0 - l1];
 }
 
 // ---------------------------------------------------------------------------
@@ -1315,22 +1307,6 @@ function addVertex(run: Run, p: Pt): number {
   return id;
 }
 
-/**
- * The two triangles a split of the edge a–b at the new vertex `m` makes of `tri`, winding kept, or null when `tri`
- * does not have that edge — the one rule `splitEdge` writes and `degenerateInsertion` reads (issue #1311).
- */
-function splitPieces(tri: readonly [number, number, number], a: number, b: number, m: number): [[number, number, number], [number, number, number]] | null {
-  const i = tri.indexOf(a);
-  const j = tri.indexOf(b);
-  if (i === -1 || j === -1) return null;
-  // Rotate so the edge is the triangle's first two corners, in its own winding.
-  const r = (j - i + 3) % 3 === 1 ? i : j;
-  const x = tri[r];
-  const y = tri[(r + 1) % 3];
-  const c = tri[(r + 2) % 3];
-  return [[x, m, c], [m, y, c]];
-}
-
 /** Split the edge between working ids a and b at `p`: each triangle on it becomes two, winding kept. */
 function splitEdge(run: Run, a: number, b: number, p: Pt): void {
   const m = addVertex(run, p);
@@ -1356,11 +1332,6 @@ function placementOf(run: Run, p: Pt): Placement {
     return { kind: 'inside', tri };
   }
   return null;
-}
-
-/** The three triangles an insertion of the new vertex `m` inside `tri` makes of it — `insertPoint`'s rule. */
-function fanPieces(tri: readonly [number, number, number], m: number): Array<[number, number, number]> {
-  return [[tri[0], tri[1], m], [tri[1], tri[2], m], [tri[2], tri[0], m]];
 }
 
 /** Insert `p` where `placementOf` put it: on an edge, that edge is split; inside, the triangle becomes three. */
@@ -2361,30 +2332,6 @@ function tryOperation(run: Run, vertices: readonly number[], full: boolean, kind
  * margin) are left as they are.
  */
 const FLIP_MARGIN = 1e-9;
-
-/** Twice the signed area of p, q, r in drawing px (y down), the orientation test the flip reads. */
-function orient(p: Pt, q: Pt, r: Pt): number {
-  return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-}
-
-/**
- * sin(α + β) for the angles α at `c` and β at `d` opposite the edge a–b — negative exactly when α + β > π, the edge
- * is then not locally Delaunay. From cross and dot products and square roots only, so it reads the same wherever IEEE
- * arithmetic does (no libm call).
- */
-function oppositeAngleSine(a: Pt, b: Pt, c: Pt, d: Pt): number {
-  const angle = (o: Pt): { sin: number; cos: number } => {
-    const ux = a[0] - o[0];
-    const uy = a[1] - o[1];
-    const vx = b[0] - o[0];
-    const vy = b[1] - o[1];
-    const lengths = Math.sqrt(ux * ux + uy * uy) * Math.sqrt(vx * vx + vy * vy);
-    return { sin: Math.abs(ux * vy - uy * vx) / lengths, cos: (ux * vx + uy * vy) / lengths };
-  };
-  const p = angle(c);
-  const q = angle(d);
-  return p.sin * q.cos + p.cos * q.sin;
-}
 
 /** The sentence every report of a call with `retriangulate` carries (§8 Q4, [agreed, rig-parts#126]). */
 const MONOTONICITY_NOT_PROMISED =

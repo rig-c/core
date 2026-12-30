@@ -54,6 +54,7 @@
  * level of either reads the other's bindings: every use is inside a function.
  * `MeshReductionError` is defined in `src/mesh.ts` for exactly that reason.
  */
+import { hausdorff } from './meshquality/hausdorff.ts';
 import {
   checkHullOrder,
   distanceToSegment,
@@ -839,14 +840,6 @@ export type Termination =
 /** A22's slack on a region UV (`src/assertions/bodies/a22.ts`): outside 0..1 by more than this is refused. */
 const UV_RANGE_SLACK = 1e-6;
 
-/**
- * How close the two-sided Hausdorff search brings its lower and upper bounds
- * before it stops, in drawing px. The value reported is then put on the `r6`
- * grid, six decimals, so the search is exact to three orders below what is
- * printed.
- */
-const HAUSDORFF_TOLERANCE = 1e-9;
-
 /** The predicate epsilon `segmentsMeet` and `prunePolygon` use (`src/mesh.ts`), for "on the boundary". */
 const ON_BOUNDARY = 1e-9;
 
@@ -1424,13 +1417,11 @@ function segmentMeetsPolygon(a: Pt, b: Pt, poly: readonly Pt[]): boolean {
 
 /** Distance between two segments that do not meet: the nearest of the four endpoint-to-segment distances. */
 function segmentDistance(a: Pt, b: Pt, c: Pt, d: Pt): number {
-  if (segmentsMeet(a, b, c, d)) return 0;
   return Math.min(distanceToSegment(a, c, d), distanceToSegment(b, c, d), distanceToSegment(c, a, b), distanceToSegment(d, a, b));
 }
 
-/** Distance from a segment to a closed polygon's region: 0 when they meet, else to its nearest edge. */
-function segmentToPolygon(a: Pt, b: Pt, poly: readonly Pt[]): number {
-  if (segmentMeetsPolygon(a, b, poly)) return 0;
+/** Distance to the nearest polygon edge after segmentMeetsPolygon ruled out contact. */
+function disjointDistance(a: Pt, b: Pt, poly: readonly Pt[]): number {
   let best = Infinity;
   const n = poly.length;
   for (let i = 0; i < n; i++) best = Math.min(best, segmentDistance(a, b, poly[i], poly[(i + 1) % n]));
@@ -1517,14 +1508,19 @@ function runsAlongOuterBoundary(a: Pt, b: Pt, poly: readonly Pt[], transition: n
  * read on its own: an exemption from one never removes another's bound.
  */
 export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [number, number], region: RefinementRegion): boolean {
+  return heldDistance(a, b, region) !== null;
+}
+
+/** Return the distance with the decision so density rows need no second polygon walk. */
+function heldDistance(a: Pt, b: Pt, region: RefinementRegion): number | null {
   const poly: readonly Pt[] = region.polygon;
-  if (segmentMeetsPolygon(a, b, poly)) return true;
+  if (segmentMeetsPolygon(a, b, poly)) return 0;
   const transition = region.transition;
-  if (!(transition > 0)) return false;
-  const d = segmentToPolygon(a, b, poly);
-  if (d > transition) return false;
-  if (d < transition - BAND_CONTACT_TOLERANCE) return true;
-  if (runsAlongOuterBoundary(a, b, poly, transition)) return true;
+  if (!(transition > 0)) return null;
+  const d = disjointDistance(a, b, poly);
+  if (d > transition) return null;
+  if (d < transition - BAND_CONTACT_TOLERANCE) return d;
+  if (runsAlongOuterBoundary(a, b, poly, transition)) return d;
   // Where on the edge each polygon side is touched: one point, or several apart.
   const length = hypot2(b[0] - a[0], b[1] - a[1]);
   let first = Infinity;
@@ -1538,7 +1534,7 @@ export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [nu
     first = Math.min(first, t);
     last = Math.max(last, t);
   }
-  return (last - first) * length > BAND_CONTACT_TOLERANCE;
+  return (last - first) * length > BAND_CONTACT_TOLERANCE ? d : null;
 }
 
 /**
@@ -1551,111 +1547,12 @@ export function edgeIsHeldByRegion(a: readonly [number, number], b: readonly [nu
 export function regionEdgeBound(a: readonly [number, number], b: readonly [number, number], regions: readonly RefinementRegion[]): number | null {
   let bound: number | null = null;
   for (const region of regions) {
-    if (!edgeIsHeldByRegion(a, b, region)) continue;
-    const d = segmentToPolygon(a, b, region.polygon);
+    const d = heldDistance(a, b, region);
+    if (d === null) continue;
     const here = d === 0 ? region.maxEdgeLength : r6(region.maxEdgeLength + region.grade * d);
     if (bound === null || here < bound) bound = here;
   }
   return bound;
-}
-
-/**
- * Distance from a point to a closed polyline (the polygon's boundary), and the edge that realises it. `closed: false`
- * (issue #1326) reads an open polyline — no closing edge; one point is its own degenerate edge.
- */
-function pointToBoundary(p: Pt, poly: readonly Pt[], closed = true): { d: number; edge: number } {
-  let d = Infinity;
-  let edge = 0;
-  const n = poly.length;
-  const edges = closed || n === 1 ? n : n - 1;
-  for (let i = 0; i < edges; i++) {
-    const v = distanceToSegment(p, poly[i], poly[(i + 1) % n]);
-    if (v < d) {
-      d = v;
-      edge = i;
-    }
-  }
-  return { d, edge };
-}
-
-/**
- * The directed Hausdorff distance from the boundary of `a` to the boundary of
- * `b` — the furthest any point of `a`'s outline sits from `b`'s — and where.
- *
- * Exact up to `HAUSDORFF_TOLERANCE`, by branch and bound along each edge of
- * `a`. The distance to one edge of `b` is convex along a segment, so on any
- * piece of an edge of `a` it is at most the larger of its two end values; the
- * distance to the whole of `b` is the minimum over `b`'s edges, so the smallest
- * of those maxima bounds it from above. A piece whose bound cannot beat the best
- * value already found is dropped; the rest are halved. No sampling density is
- * chosen, so nothing here can miss a maximum between two samples.
- *
- * `aClosed` / `bClosed` false (issue #1326, `MQ_LINE_DEVIATION`) read that side as an open polyline: its edges are
- * the consecutive pairs and no closing one, and a single point is its own degenerate edge. Both true is the outline
- * rows' reading, edge for edge as before the flags.
- */
-function directedHausdorff(a: readonly Pt[], b: readonly Pt[], carried: ((p: Pt) => Float64Array) | null = null, aClosed = true, bClosed = true): { d: number; edge: number; at: Pt } {
-  const m = b.length;
-  const mEdges = bClosed || m === 1 ? m : m - 1;
-  const toEach =
-    carried ??
-    ((p: Pt): Float64Array => {
-      const out = new Float64Array(mEdges);
-      for (let j = 0; j < mEdges; j++) out[j] = distanceToSegment(p, b[j], b[(j + 1) % m]);
-      return out;
-    });
-  const minOf = (g: Float64Array): number => {
-    let v = Infinity;
-    for (let j = 0; j < mEdges; j++) v = Math.min(v, g[j]);
-    return v;
-  };
-  let best = -1;
-  let bestEdge = 0;
-  let bestAt: Pt = a[0];
-  const n = a.length;
-  const nEdges = aClosed || n === 1 ? n : n - 1;
-  for (let i = 0; i < nEdges; i++) {
-    const p0 = a[i];
-    const p1 = a[(i + 1) % n];
-    const at = (t: number): Pt => [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
-    const consider = (f: number, t: number): void => {
-      if (f > best) {
-        best = f;
-        bestEdge = i;
-        bestAt = at(t);
-      }
-    };
-    const g0 = toEach(p0);
-    const g1 = toEach(p1);
-    consider(minOf(g0), 0);
-    consider(minOf(g1), 1);
-    const stack: Array<{ t0: number; t1: number; g0: Float64Array; g1: Float64Array; depth: number }> = [{ t0: 0, t1: 1, g0, g1, depth: 0 }];
-    while (stack.length > 0) {
-      const piece = stack.pop()!;
-      let upper = Infinity;
-      for (let j = 0; j < mEdges; j++) upper = Math.min(upper, Math.max(piece.g0[j], piece.g1[j]));
-      if (upper <= best + HAUSDORFF_TOLERANCE || piece.depth >= 64) continue;
-      const tm = (piece.t0 + piece.t1) / 2;
-      const gm = toEach(at(tm));
-      consider(minOf(gm), tm);
-      stack.push({ t0: piece.t0, t1: tm, g0: piece.g0, g1: gm, depth: piece.depth + 1 });
-      stack.push({ t0: tm, t1: piece.t1, g0: gm, g1: piece.g1, depth: piece.depth + 1 });
-    }
-  }
-  return { d: Math.max(best, 0), edge: bestEdge, at: bestAt };
-}
-
-/**
- * The symmetric Hausdorff distance between two closed polygons' boundaries,
- * with the candidate hull edge the worst value belongs to: the edge it was
- * taken on when the worst point is the candidate's, else the candidate edge
- * nearest the reference's worst point.
- */
-function hausdorff(candidate: readonly Pt[], reference: readonly Pt[], carried: { forward: (p: Pt) => Float64Array; backward: (p: Pt) => Float64Array } | null = null, closed = true): { d: number; candidateEdge: number } {
-  const forward = directedHausdorff(candidate, reference, carried?.forward ?? null, closed, closed);
-  const backward = directedHausdorff(reference, candidate, carried?.backward ?? null, closed, closed);
-  if (forward.d >= backward.d) return { d: forward.d, candidateEdge: forward.edge };
-  return { d: backward.d, candidateEdge: pointToBoundary(backward.at, candidate, closed).edge };
 }
 
 /**
@@ -1666,7 +1563,7 @@ function hausdorff(candidate: readonly Pt[], reference: readonly Pt[], carried: 
  * one function of the same points in the same order, so the two are the same number.
  */
 export function lineDeviation(kept: ReadonlyArray<readonly [number, number]>, reference: ReadonlyArray<readonly [number, number]>, closed: boolean): { d: number; chainEdge: number } {
-  const hd = hausdorff(kept, reference, null, closed);
+  const hd = hausdorff(distanceToSegment, kept, reference, null, closed);
   return { d: hd.d, chainEdge: hd.candidateEdge };
 }
 
@@ -1819,7 +1716,7 @@ function carriedDistances(
 /** `hausdorff` through a reduction's carried distances (`carriedDistances`), dropping what the last two readings of the slot did not ask for. */
 function hausdorffCarried(memo: OutlineMemo, candidate: readonly Pt[], reference: readonly Pt[], steps: StepRasters): { d: number; candidateEdge: number } {
   const carried = carriedDistances(memo, candidate, reference, steps);
-  const value = hausdorff(candidate, reference, carried);
+  const value = hausdorff(distanceToSegment, candidate, reference, carried);
   carried.commit();
   return value;
 }
@@ -2180,7 +2077,7 @@ function measureValidated(input: MeshMeasureInput, rasters: ArtRasters, steps: S
     rows.push(unmeasuredRow(boundarySpec, 'not-measurable', `attachment ${nameOf(attachment)}: no referenceHull was given, so there is no polygon to measure the hull's deviation from`, targets.maxBoundaryDeviation !== null));
   } else {
     const reference = input.referenceHull;
-    const hd = steps === null ? hausdorff(hullPolygon, reference) : steps.outline('reference', hullPolygon, reference, (memo) => hausdorffCarried(memo, hullPolygon, reference, steps));
+    const hd = steps === null ? hausdorff(distanceToSegment, hullPolygon, reference) : steps.outline('reference', hullPolygon, reference, (memo) => hausdorffCarried(memo, hullPolygon, reference, steps));
     const bound = targets.maxBoundaryDeviation === null ? null : { op: '<=' as const, value: targets.maxBoundaryDeviation };
     rows.push(measuredRow(boundarySpec, r6(hd.d), bound, hd.d === 0 ? NOTHING_WORSE : { at: { edge: edgeOfHull(hd.candidateEdge) } }, true));
   }
@@ -2188,7 +2085,7 @@ function measureValidated(input: MeshMeasureInput, rasters: ArtRasters, steps: S
   const traced = rasters.traced();
   if ('outline' in traced) {
     const tracedOutline = traced.outline;
-    const hd = steps === null ? hausdorff(hullPolygon, tracedOutline) : steps.outline('traced', hullPolygon, tracedOutline, (memo) => hausdorffCarried(memo, hullPolygon, tracedOutline, steps));
+    const hd = steps === null ? hausdorff(distanceToSegment, hullPolygon, tracedOutline) : steps.outline('traced', hullPolygon, tracedOutline, (memo) => hausdorffCarried(memo, hullPolygon, tracedOutline, steps));
     rows.push(measuredRow(traceSpec, r6(hd.d), null, hd.d === 0 ? NOTHING_WORSE : { at: { edge: edgeOfHull(hd.candidateEdge) } }, false));
   } else {
     rows.push(unmeasuredRow(traceSpec, 'not-measurable', `attachment ${nameOf(attachment)}: the tracer refused the art at alpha >= ${threshold}: ${traced.refused}`, false));
@@ -2566,7 +2463,7 @@ function regionRows(input: MeshMeasureInput, outline: MeshOutline, hullPolygon: 
     return record.meets;
   };
   const heldOf = (region: RefinementRegion, e: Edge): number | null => {
-    const held = (): number | null => (edgeIsHeldByRegion(points[e.a], points[e.b], region) ? segmentToPolygon(points[e.a], points[e.b], region.polygon) : null);
+    const held = (): number | null => heldDistance(points[e.a], points[e.b], region);
     const record = readingOf(region)?.entry(points[e.a], points[e.b]);
     if (record === undefined) return held();
     if (record.held === undefined) record.held = held();

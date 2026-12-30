@@ -5,6 +5,10 @@ import { ROOT } from '../support/root.ts';
 import { runCli } from '../support/run-cli.ts';
 import { physicsLine, PHYSICS_NONE_LINE, physicsSteppedOf } from '../../src/cli/core_commands.ts';
 import { isRenderRunRecord } from '../../src/cli/run_stamp.ts';
+import { a05CurveArrayLength } from '../../src/assertions/bodies/a05.ts';
+import { checkKeyTime, keyTime } from '../../src/compile/keys-colour.ts';
+import { float32Step, physicsKeyRefusal, physicsRuleFor, SLOT_COLOR_CHANNELS, walkTimelines } from '../../src/timelines.ts';
+import { checkCurveKeys } from '../../src/validate/timeline-checks.ts';
 import { environmentResponse } from '../../src/environment.ts';
 import { MODEL_DOCUMENT_FILE } from '../../src/model.ts';
 import { type CorePoserPlants, corePoser } from '../../src/render_core.ts';
@@ -58,6 +62,71 @@ function runRenderPhysicsSuite(): number {
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  // The physics keys that reach a render must survive both readers' checks.
+  {
+    const probes: string[] = [];
+    for (const name of ['mix', 'constructor', 'toString', '__proto__']) {
+      const raw = { animations: { idle: { physics: { spring: { [name]: [{ value: 1 }] } } } } };
+      const expected = name === 'mix' ? [] : [`A05_CURVE_ARRAY_LENGTH idle.physics.spring.${name}: unchecked physics timeline "${name}" — extend the validator`];
+      for (const side of ['emitted', 'round trip']) {
+        const got: string[] = [];
+        const fail = (code: string, detail: string): void => { got.push(`${code} ${detail}`); };
+        if (side === 'emitted') a05CurveArrayLength({ fail, skip: fail, stats: {} }, raw);
+        else walkTimelines(raw, (path, kind, word, keys) => checkCurveKeys(fail, path, kind, word, keys));
+        if (JSON.stringify(got) !== JSON.stringify(expected)) probes.push(`${side} ${name} gave ${JSON.stringify(got)}`);
+      }
+      if (name in SLOT_COLOR_CHANNELS) probes.push(`${name} is listed as a colour timeline`);
+    }
+    say('PH05_ONLY_DECLARED_TIMELINE_NAMES_REACH_THE_CHANNEL_TABLES', probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'both A05 readers accept mix and name each inherited spelling'),
+      'an inherited name silently passes the vocabulary check and has no channel count');
+  }
+  {
+    const probes: string[] = [];
+    for (const name of ['mix', 'strength', 'mass', 'damping']) {
+      const rule = physicsRuleFor(name);
+      if (!rule) {
+        probes.push(`missing ${name} rule`);
+        continue;
+      }
+      for (const value of [NaN, Infinity, -Infinity, Number.MAX_VALUE]) {
+        const detail = physicsKeyRefusal(rule, value);
+        if (!detail?.includes(String(value)) || !detail.includes(name) || !detail.includes('finite when stored as a float32')) {
+          probes.push(`${name} ${value} gave ${detail}`);
+        }
+      }
+      const supplied = physicsKeyRefusal(rule, 0.5, Infinity);
+      if (rule.poseOk(Infinity) || !supplied?.includes(`${rule.field} Infinity`) || !supplied.includes('must be finite')) {
+        probes.push(`${name} accepts an infinite pose or omits its field: ${supplied}`);
+      }
+      for (const value of name === 'mix' || name === 'strength' ? [0, 1.5] : [0.5]) {
+        if (physicsKeyRefusal(rule, value) !== null) probes.push(`${name} refused ${value}`);
+      }
+    }
+    say('PH06_PHYSICS_KEYS_AND_THEIR_POSES_MUST_STAY_FINITE', probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'all four bounds refuse non-finite keys, float32 overflow and infinite poses while zero mix and released strength remain legal'),
+      'a finite double can store as infinity in a frame and serialize as null');
+  }
+  {
+    const end = 1e-45;
+    const step = 2 ** -149;
+    const probes: string[] = [];
+    if (float32Step(end) !== step || float32Step(0) !== 0) probes.push(`steps at ${end} and 0 are ${float32Step(end)} and ${float32Step(0)}`);
+    try {
+      checkKeyTime('spring.mix', keyTime(end), end, end);
+    } catch (error) {
+      probes.push(String(error));
+    }
+    try {
+      checkKeyTime('spring.mix', keyTime(2 * step), 2 * step, end);
+      probes.push('a key more than one subnormal step past the end was accepted');
+    } catch (error) {
+      if (!String(error).includes('spring.mix') || !String(error).includes('past the declared duration')) probes.push(String(error));
+    }
+    say('PH07_SUBNORMAL_KEY_TIMES_USE_THE_FLOAT32_GRID', probes.length === 0,
+      probeDetail(probes.length === 0, probes, `the key at ${end} survives storage, and a key stored at ${2 * step} is refused`),
+      'the spacing of subnormal frame times stays fixed down to the smallest positive float32');
+  }
   const names = [
     'PH01_A_PHYSICS_RIG_PRINTS_ONE_STEPPED_LINE_PER_SET_AND_WRITES_THE_SAME_FILES_ON_BOTH_POSERS_AND_BOTH_ENTRIES',
     'PH02_A_RIG_WITH_NO_PHYSICS_SAYS_SO_ONCE_AND_FRAMES_JSON_CARRIES_NO_FIELD',

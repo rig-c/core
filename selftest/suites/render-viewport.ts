@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PASS_PLATE, passThroughFixture } from '../../fixtures/public.ts';
+import { corePoser } from '../../src/render_core.ts';
+import { FORGED_SPINE_SHA256 } from '../support/model-document-forgery.ts';
 import { indexRuns } from '../../src/folds.ts';
 import {
   FRAMES_SIDECAR,
@@ -159,10 +161,10 @@ function runRenderViewportSuite(): number {
     bad += reportCase(name, ok, detail, why);
   };
   // Exercise the library directly. CLI flag validation cannot protect these calls.
-  const refusal = (name: string, run: () => unknown, expected: string): void => {
+  const refusal = (name: string, run: () => unknown, expected: string, issue = 1922): void => {
     let found = 'accepted';
     try { run(); } catch (err) { found = err instanceof Error ? err.message : String(err); }
-    say(name, found === expected, found, `issue #1922: expected ${expected}`);
+    say(name, found === expected, found, `issue #${issue}: expected ${expected}`);
   };
   const view = viewportFor(0, 0, 1, 1, 2);
   const frame: Frame = { index: 0, time: 0, pieces: [] };
@@ -195,6 +197,41 @@ function runRenderViewportSuite(): number {
   const pixel = draw(mesh).get(0, 0);
   say('VP18_LINE_AND_EMPTY_MESH', line.width === 1 && line.height === 4 && pixel.join() === '1,2,3,255',
     `${line.width}x${line.height}, RGBA ${pixel.join()}`, 'a line has extent and an empty mesh leaves the background untouched');
+  // Finite input fields alone cannot guarantee finite snapshots or UVs (#1962).
+  // Keep the bone probes independent of the raw walk's drawn-vertex refusal.
+  {
+    const base = {
+      spec: 'rigc-compiled/2', referenceScale: 100, bones: [{ name: 'root' }], slots: [], skins: [], pages: [],
+      constraints: [], animations: [], events: [], images: [], pageGrids: [], droppedStates: [], absentParts: [],
+      meshBones: {}, meshes: {}, physics: [], deformTransforms: [], trackDerivations: [], rig: {}, spine: { sha256: FORGED_SPINE_SHA256 },
+    };
+    const bare = (fields: object) => corePoser(JSON.stringify({ ...base, bones: [{ name: 'root', ...fields }] }), '').setup(undefined);
+    refusal('VP19_NAN_WORLD_MATRIX', () => bare({ rotation: 1e308, shearX: 1e308 }).bones(),
+      'bone "root" snapshot a is NaN, expected a finite number', 1962);
+    refusal('VP20_INFINITE_DERIVED_SCALE', () => bare({ scaleX: 1e200 }).bones(),
+      'bone "root" snapshot scaleX is Infinity, expected a finite number', 1962);
+
+    const atlas = { width: 2, height: 2, offsetX: 0, offsetY: 0, originalWidth: 2, originalHeight: 2 };
+    const tile = { kind: 'region', width: 2, height: 2, atlas };
+    const drawOptions = { subset: undefined, unclipped: false, texture: true };
+    const region = (width: number, originalWidth: number) => corePoser(JSON.stringify({
+      ...base,
+      slots: [{ name: 'ink', bone: 'root', setup: 'tile' }],
+      skins: [{ name: 'default', bones: [], constraints: {}, attachments: { ink: { tile } } }],
+      pages: [{ name: 'sheet', width, height: 2, regions: [{ name: 'tile', x: 0, y: 0, ...atlas, originalWidth, degrees: 0, index: -1 }] }],
+    }), '').setup(undefined).pieces(drawOptions)[0];
+    refusal('VP21_PAGE_UV_OVERFLOWS_FLOAT32', () => region(1e-40, 2),
+      'slot "ink" region "tile" page UV[4] is Infinity, expected a finite coordinate', 1962);
+    refusal('VP22_ART_UV_OVERFLOWS_DOUBLE', () => region(2, Number.MIN_VALUE),
+      'slot "ink" region "tile" art UV[4] is Infinity, expected a finite coordinate', 1962);
+    const mirrored = bare({ scaleX: -2 });
+    const outside = region(1, 1);
+    const valid = mirrored.bones()[0].a === -2 && mirrored.pieces(drawOptions).length === 0 &&
+      outside.uvs[4] === 2 && outside.texture?.artUvs[4] === 2;
+    say('VP23_FINITE_MIRROR_EMPTY_DRAW_AND_OUTSIDE_UVS', valid,
+      `matrix a=${mirrored.bones()[0].a}, pieces=${mirrored.pieces(drawOptions).length}, page u=${outside.uvs[4]}, art u=${outside.texture?.artUvs[4]}`,
+      'issue #1962: a mirrored transform, an empty draw order and finite coordinates outside the unit square retain their values');
+  }
   const fps = PROTOCOL_FPS;
   const probe = passThroughFixture();
   const pre: string[] = [];

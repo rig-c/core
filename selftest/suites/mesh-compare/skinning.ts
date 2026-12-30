@@ -2,7 +2,7 @@ import { MV_W, MV_H, MV_BEND, MV_STEP } from '../../support/mesh-quality-probes.
 import { probeDetail } from '../../support/report.ts';
 import {
   measureMeshQuality, measureMeshQualitySkinningPlanted, MeshReductionError, r6, reduceMesh,
-  skinningEnvelopeBone, skinningEnvelopeBonePlanted, skinningSamplesOf, termsAt, writeMeshQualityReport,
+  SkinningCarry, skinningEnvelopeBone, skinningEnvelopeBonePlanted, skinningSamplesOf, termsAt, writeMeshQualityReport,
   artOf, type BoneMotionRange, type EnvelopePlant, type SkinningEnvelope, type SkinningPlant,
   type SkinningResidualInput, type MeasureRow, type MeshMeasureInput, type MeshQualityReport,
   type SourceMesh,
@@ -594,6 +594,122 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
         return;
       }
       say('MQ131_A_DECLARATION_THE_RESIDUAL_CANNOT_READ_IS_REFUSED_BY_NAME_AND_ONE_IT_CANNOT_MEASURE_IS_NEVER_A_VALUE', false, probes.join('; '), 'issue #1294 acceptance 4');
+    });
+
+    mcGuard('MQ200', () => {
+      const probes: string[] = [];
+      const source = skSource(() => ({ a: 0.5, b: 0.5 }));
+      const declared = skDeclared(source, skEnvelope(skVariants[0].bones), 1e6);
+      const baseline = skRow(skMeasure(source, declared));
+      if (baseline?.state !== 'pass' || baseline.value !== 0) probes.push(`identity: ${skSaid(baseline)}`);
+      for (const [shares, code] of [
+        [[{ bone: 'a', weight: 1.25 }, { bone: 'b', weight: -0.25 }], 'SKINNING_WEIGHT_INVALID'],
+        [[{ bone: 'a', weight: 0.9 }], 'SKINNING_WEIGHT_SUM'],
+        [[], 'SKINNING_WEIGHT_SUM'],
+        [[{ bone: 'other', weight: 1 }], 'SKINNING_BONE_NOT_DECLARED'],
+      ] as const) {
+        const candidate = { ...source, weights: [[...shares], ...source.weights!.slice(1)] };
+        const report = skMeasure(candidate, declared);
+        const row = skRow(report);
+        if (row?.state !== 'refused' || row.value !== null || !row.reason?.startsWith(code) || !row.reason.includes('candidate vertex 0') || report.candidates[0].accepted) {
+          probes.push(`${JSON.stringify(shares)}: ${skSaid(row)}, required ${code} at candidate vertex 0`);
+        }
+      }
+      say(
+        'MQ200_A_CLOSED_SUM_CANNOT_HIDE_A_NEGATIVE_CANDIDATE_SHARE',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'identity 0, refused negative share at sum 1, short sum, empty bindings and undeclared bone at vertex 0'),
+        'a large residual bound cannot make invalid weights admissible',
+      );
+    });
+
+    mcGuard('MQ201', () => {
+      const probes: string[] = [];
+      const source = skSource(() => ({ a: 0.5, b: 0.5 }));
+      const envelope = skEnvelope(skVariants[0].bones);
+      const check = (path: string, read: () => unknown): void => {
+        try {
+          read();
+          probes.push(`${path} was accepted`);
+        } catch (err) {
+          if (!(err instanceof MeshReductionError) || err.code !== 'REDUCE_INPUT_MISSING' || !err.message.includes(path)) probes.push(`${path}: ${err}`);
+        }
+      };
+      for (const field of ['points', 'uvs', 'triangles', 'weights', 'binding'] as const) {
+        const mesh = structuredClone(source);
+        if (field === 'binding') delete mesh.weights![0][0];
+        else delete mesh[field]![0];
+        check('skinning.source.mesh.' + (field === 'binding' ? 'weights[0]' : field), () => skMeasure(source, skDeclared(mesh, envelope)));
+      }
+      for (const weight of [NaN, Infinity, -0.25]) {
+        const mesh = { ...source, weights: [[{ bone: 'a', weight }], ...source.weights!.slice(1)] };
+        check('skinning.source.mesh.weights[0]', () => skMeasure(source, skDeclared(mesh, envelope)));
+      }
+      check('skinning.source.mesh.uvs', () => skMeasure(source, skDeclared({ ...source, uvs: source.uvs.slice(1) }, envelope)));
+      check('skinning.deform[0].keys[0]', () => skMeasure(source, skDeclared(source, envelope, 1, {
+        deform: [{ animation: 'idle', attachment: skAttachment, keys: [{ time: NaN, kind: 'setup' }] }],
+      })));
+      check('referenceChain[0]', () => skinningEnvelopeBone({ referenceChain: new Array<BoneMotionRange>(1), chain: [skStill('b', [0, 0])] }));
+      say(
+        'MQ201_SKINNING_REJECTS_MISSING_SOURCE_ENTRIES_AND_UNREADABLE_BINDINGS_BY_PATH',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'sparse points, UVs, triangles, weights, bindings and reference chain, odd UV count and invalid source weights all named'),
+        'array length can stay correct while a vertex or a motion step is absent',
+      );
+    });
+
+    mcGuard('MQ202', () => {
+      const source: SourceMesh = {
+        points: [[0, 0], [0, 4], [4, 0]], uvs: [0, 0, 0, 1, 1, 0], hull: 3, triangles: [0, 1, 2],
+        weights: ['a', 'b', 'a'].map((bone) => [{ bone, weight: 1 }]),
+      };
+      const weights = [[{ bone: 'b', weight: 1 }], ...source.weights!.slice(1)];
+      const pos = source.points.slice();
+      const uv = pos.map(([x, y]): [number, number] => [x / 4, y / 4]);
+      const envelope = { reference: 'a', bones: [{ bone: 'b', linear: 0, pivot: [0, 0] as [number, number], translation: 2 }] };
+      const carry = new SkinningCarry('triangle', { pos, uv, weights }, pos.length, [[0, 1, 2]], source, envelope, new Uint8Array([1]), 1, 1, { width: 4, height: 4 });
+      const check = carry.compareWithFull({ ...source, weights });
+      pos.push([1, 1]);
+      uv.push([0.25, 0.25]);
+      weights.push([{ bone: 'a', weight: 1.25 }, { bone: 'b', weight: -0.25 }]);
+      const trial = carry.trial([[0, 1, 3], [1, 2, 3], [2, 0, 3]]);
+      carry.rollback();
+      const restored = carry.reading();
+      const expected = envelope.bones[0].translation;
+      const held = check.equal && check.full.max === expected && trial.state === 'refused' && trial.reason.startsWith('SKINNING_WEIGHT_INVALID') &&
+        restored.state === 'measured' && restored.value === expected;
+      say(
+        'MQ202_IDENTICAL_UV_TRIANGLES_REUSE_CARRIERS_WITHOUT_ERASING_CHANGED_WEIGHTS',
+        held, JSON.stringify({ check, trial, restored }),
+        'moving one hull vertex entirely onto the translating bone costs its full translation, including after rollback of an invalid insertion',
+      );
+    });
+
+    mcGuard('MQ203', () => {
+      const probes: string[] = [];
+      const source = skSource(() => ({ a: 0.5, b: 0.5 }));
+      const envelope = skEnvelope(skVariants[0].bones);
+      const bone = envelope.bones[0];
+      const identity = skRow(skMeasure(source, skDeclared(source, { ...envelope, bones: [{ ...bone, pivot: [1e200, 0] }] })));
+      const translated = skRow(skMeasure(skSource(() => ({ b: 1 })), skDeclared(source, { ...envelope, bones: [{ ...bone, translation: 1e305 }] })));
+      for (const row of [identity, translated]) {
+        if (row?.state !== 'refused' || row.value !== null || !row.reason?.startsWith('SKINNING_RESIDUAL_NONFINITE')) probes.push(skSaid(row));
+      }
+      try {
+        skinningEnvelopeBone({
+          referenceChain: [{ ...skStill('a', [0, 0]), scaleX: [1, Number.MAX_VALUE] }],
+          chain: [{ ...skStill('b', [0, 0]), translate: 2 }],
+        });
+        probes.push('accepted an infinite translation');
+      } catch (err) {
+        if (!(err instanceof MeshReductionError) || err.code !== 'SKINNING_RANGE_UNSUPPORTED' || !err.message.includes('translation Infinity')) probes.push(String(err));
+      }
+      say(
+        'MQ203_FINITE_INPUTS_CANNOT_TURN_OVERFLOW_INTO_A_SKINNING_BOUND',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'refused non-finite sample, grid rounding overflow and composed translation overflow'),
+        'a NaN sample never wins a maximum, so it can leave the initial sentinel as a passing bound',
+      );
     });
 
     mcGuard('MQ132', () => {

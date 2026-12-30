@@ -270,6 +270,78 @@ export function runCoRead(
     );
   }
 
+  // The /3 order mentions each name once even when a second record answers
+  // to it. Exercise the declarations themselves, also in the older formats.
+  if (parent) {
+    const slot = { name: 'panel', bone: 'arm', setup: 'cloth' };
+    const mesh = { kind: 'mesh', vertices: { weighted: false, xy: [0, 0, 4, 0, 0, 3] }, triangles: [0, 1, 2], uvs: [0, 0, 1, 0, 0, 1] };
+    const skin = { name: 'default', bones: [], constraints: {}, attachments: { panel: { cloth: mesh } } };
+    const animation = {
+      name: 'turn', duration: 0, bones: [], slots: [], constraints: { ik: [], transform: [], path: [], physics: [], slider: [] },
+      attachments: [], drawOrder: [], events: [],
+    };
+    const ik = { kind: 'ik', name: 'reach', declaredIn: 'rig', bones: ['arm'], target: 'goal' };
+    const physics = { kind: 'physics', name: 'reach', declaredIn: 'rig', bone: 'arm', rotate: 1 };
+    const base = {
+      referenceScale: UNSTATED_REFERENCE_SCALE, bones: [{ name: 'root' }, { name: 'arm', parent: 'root' }, { name: 'goal', parent: 'root', y: 4 }],
+      slots: [slot], skins: [skin], constraints: [ik, physics], animations: [animation], events: [], images: [], pageGrids: [],
+      droppedStates: [], absentParts: [], meshBones: {}, meshes: {}, physics: [], deformTransforms: [], trackDerivations: [], rig: {}, spine: { sha256: FORGED_SPINE_SHA256 },
+    };
+    const versions = [
+      { spec: 'rigc-compiled/1' },
+      { spec: 'rigc-compiled/2', pages: [] },
+      { spec: 'rigc-compiled/3', pages: [], stage: null, editorOrder: { skins: [{ name: skin.name, slots: [slot.name] }], animations: [animation.name] } },
+    ];
+    const refusal = (version: object, change: object) => coreRefusal(JSON.stringify({ ...base, ...version, ...change }));
+    const positive: string[] = [];
+    for (const version of versions) {
+      const why = refusal(version, {});
+      if (why !== '') positive.push(`${version.spec} refused the unique rosters with same-name ik and physics constraints: ${why}`);
+    }
+    const expectRefusal = (change: object, expected: string): string[] => {
+      const faults = [...positive];
+      for (const version of versions) {
+        const got = refusal(version, change);
+        if (got !== `the model document: 1 problem(s): ${expected}`) faults.push(`${version.spec} expected "${expected}", got ${got || 'no refusal'}`);
+      }
+      return faults;
+    };
+    const slots = expectRefusal({ slots: [slot, { ...slot, bone: 'goal' }] }, 'slots[1] "panel": the name is declared twice (first at slots[0])');
+    say('CO66_DUPLICATE_SLOT_NAMES_CANNOT_ALIAS_TWO_BONES', slots.length === 0,
+      probeDetail(slots.length === 0, slots, 'one panel read, two panels bound to different bones refused at slots[1] in /1, /2 and /3'),
+      'issue #1944: draw order and attachment lookup use the slot name, so a second declaration would address the same slot');
+    const skins = expectRefusal({ skins: [skin, { ...skin, attachments: {} }] }, 'skins[1] "default": the name is declared twice (first at skins[0])');
+    say('CO67_DUPLICATE_SKINS_CANNOT_HIDE_BEHIND_ONE_ORDER_ENTRY', skins.length === 0,
+      probeDetail(skins.length === 0, skins, 'default read once, a second empty default refused at skins[1] in /1, /2 and /3'),
+      'issue #1944: looking up a named skin takes the first match while activation sees every match');
+    const animations = expectRefusal({ animations: [animation, { ...animation, duration: 1 }] }, 'animations[1] "turn": the name is declared twice (first at animations[0])');
+    say('CO68_DUPLICATE_ANIMATIONS_CANNOT_SHARE_A_TRACK_TARGET', animations.length === 0,
+      probeDetail(animations.length === 0, animations, 'one turn read, the second turn with a different duration refused in /1, /2 and /3'),
+      'issue #1944: a slider or a track must resolve its animation to exactly one record');
+    const constraints = expectRefusal({ constraints: [ik, physics, { ...physics, declaredIn: 'motion', bone: 'goal' }] },
+      'constraints[2] "reach": the physics constraint name is declared twice (first at constraints[1])');
+    say('CO69_CONSTRAINT_NAMES_ARE_UNIQUE_PER_KIND_ACROSS_DECLARATION_SOURCES', constraints.length === 0,
+      probeDetail(constraints.length === 0, constraints, 'ik and physics called reach read together, a second physics reach from motion refused in /1, /2 and /3'),
+      'issues #692 and #1944: constraint timelines and skin lists address a kind and a name, independently of the declaration source');
+
+    const series = (sequence: unknown) => ({ skins: [{ ...skin, attachments: { panel: { cloth: { ...mesh, sequence } } } }] });
+    const sequenceFaults: string[] = [];
+    for (const [sequence, detail] of [[false, ' is false, not an object'], [{ count: 2, setup: null }, ': setup is null, not a frame of the 2']] as const) {
+      sequenceFaults.push(...expectRefusal(series(sequence), `skins[0] "default".attachments["panel"]["cloth"].sequence${detail}`));
+    }
+    const omitted = readModel(JSON.stringify({ ...base, ...versions[0], ...series({ count: 2 }) }));
+    if (omitted.skins[0].attachments.panel.cloth.sequenceSetup !== 0) sequenceFaults.push('an omitted setup did not select frame zero');
+    say('CO70_AN_INVALID_MESH_SEQUENCE_OR_FRAME_IS_NOT_AN_OMISSION', sequenceFaults.length === 0,
+      probeDetail(sequenceFaults.length === 0, sequenceFaults, 'omitted setup reads frame zero, a boolean series and explicit null frame refused by path in /1, /2 and /3'),
+      'issue #1944: the raw pose uses the declared sequence frame even when no UV lookup runs');
+
+    const malformed = expectRefusal({ constraints: [{ ...physics, name: { toString: null } }] },
+      'constraints[0]: name is {"toString":null}, not a non-empty string');
+    say('CO71_MALFORMED_CONSTRAINT_NAME_KEEPS_THE_READER_REFUSAL', malformed.length === 0,
+      probeDetail(malformed.length === 0, malformed, 'a name object with no callable toString refused as CoreInputError by field in /1, /2 and /3'),
+      'issue #1944: building a label by coercing a malformed name can throw before the collected reader problems are reported');
+  }
+
   // --- CO02: the core dump poses the setup bones and names every block it leaves out --
   if (parent) {
     const probes: string[] = [...buildProblems];

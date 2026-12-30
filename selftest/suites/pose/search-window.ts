@@ -5,6 +5,7 @@ import {
   type PoseReport,
   DEFAULT_MAX_RESIDUAL,
   estimatePose,
+  PoseError,
   COARSE_ROTATION_STEP,
   rotationLadder,
   poseLines,
@@ -342,6 +343,26 @@ export function searchWindow(say: Say, poseFixture: ReturnType<typeof preparePos
     // giving a 20° window a 20° step, which is the constant bounding nothing.
     // Every window a caller may name, walked as the pure function it is.
     const coarser: string[] = [];
+    const tiny = rotationLadder(0, 1e-10);
+    if (tiny.length !== 2 || tiny[0] !== 0 || tiny[1] !== 1e-10) probes.push(`tiny rotation window gave [${tiny}]`);
+    const fixed = rotationLadder(5, 5);
+    if (fixed.length !== 1 || fixed[0] !== 5) probes.push(`fixed angle gave [${fixed}]`);
+    const refuses = (run: () => unknown, detail: string): void => {
+      try {
+        run();
+        probes.push(`accepted ${detail}`);
+      } catch (err) {
+        if (!(err instanceof PoseError) || err.message !== detail) probes.push(`expected ${detail}, got ${String(err)}`);
+      }
+    };
+    for (const [min, max] of [[NaN, 5], [-Infinity, 0], [5, 4], [0, 361]]) {
+      refuses(() => rotationLadder(min, max),
+        `pose rotation window [${min}, ${max}]: expected finite endpoints with 0 <= max - min <= 360 degrees`);
+    }
+    for (const [min, max] of [[-1, 1], [0, 0], [1, NaN], [2, 1], [Number.MIN_VALUE, 1]]) {
+      refuses(() => estimatePose({ imagesDir: fixture.parts, framePath: fixture.framePath, scale: { min, max } }),
+        `pose scale window [${min}, ${max}]: expected 0 < min <= max with finite endpoints and a finite max/min ratio`);
+    }
     for (let span = 1; span <= 360; span++) {
       const rungs = rotationLadder(-span / 2, span / 2);
       const step = rungs.length > 1 ? rungs[1] - rungs[0] : 0;

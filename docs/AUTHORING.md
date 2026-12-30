@@ -12599,6 +12599,11 @@ angles and no others. Nothing reported leaves the window either — the refineme
 and the quarter-turn probes are held inside it, and a window spanning a full turn
 holds nothing because it already contains every angle.
 
+Even a positive window as small as `0,1e-10` gets both endpoints. Equal endpoints
+give one angle. A `PoseError` naming the pose rotation or scale window reports
+both bounds. Use finite, ordered bounds spanning at most 360° for rotation and
+positive, ordered finite scales whose maximum divided by the minimum stays finite.
+
 ### 11.4 What it cannot see — read this before using the numbers
 
 - ⚠️ **Residuals degrade under occlusion, and there is no depth solver here.** A

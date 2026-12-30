@@ -49,7 +49,6 @@ import {
   DRAW_MESH,
   DRAW_NONE,
   DRAW_REGION,
-  IK_BEND_POSITIVE,
   IK_COMPRESS,
   IK_STRETCH,
   L_ROTATION,
@@ -65,7 +64,6 @@ import {
   MODE_NO_SCALE_OR_REFLECTION,
   MODE_NORMAL,
   MODE_ONLY_TRANSLATION,
-  PATH_POSITION_PERCENT,
   PATH_ROTATE_CHAIN,
   PATH_ROTATE_CHAIN_SCALE,
   PATH_ROTATE_TANGENT,
@@ -74,8 +72,6 @@ import {
   PATH_SPACING_PROPORTIONAL,
   RAD,
   RuntimeInputError,
-  SCALE_Y_UNIFORM,
-  SCALE_Y_VOLUME,
   W_A,
   W_B,
   W_C,
@@ -93,6 +89,8 @@ import {
   type RuntimeSlider,
   type RuntimePhysicsTimeline,
 } from './model.ts';
+import { solveOne, solveTwo } from './pose/ik.ts';
+import { positionsOfPath } from './pose/path.ts';
 
 const DEG = RUNTIME_DEG;
 const TWO_PI = 2 * RUNTIME_PI;
@@ -105,16 +103,6 @@ const P_SCALE_X = 3;
 const P_SCALE_Y = 4;
 // `applyLocal` in src/core/constraints.ts: the six transform properties' local fields.
 const PROPERTY_LOCAL = new Int32Array([L_ROTATION, L_X, L_Y, L_SCALE_X, L_SCALE_Y, L_SHEAR_Y]);
-
-/** A change brought once into (−180, 180] — −180 goes to 180 (src/core/constraints.ts). */
-function wrap180(r: number): number {
-  return r > 180 ? r - 360 : r <= -180 ? r + 360 : r;
-}
-
-/** The runtime's `scaleY` for a bone an ik scaled by `s` along its length (src/core/constraints.ts, the `volume` measurement). */
-function volumeScaleY(scaleY: number, s: number): number {
-  return scaleY / (s < 0.7 ? 0.25 + s * 0.642857 : s);
-}
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -888,7 +876,11 @@ export class RuntimePose {
         }
       }
     }
-    this.positionsOfPath(c, position, spaceCount, wantsTangent);
+    this.computePathWorld(c);
+    positionsOfPath(
+      c, position, spaceCount, wantsTangent, this.pathWorldPts, spaces,
+      this.pathPositions, this.pathChain, this.pathCurveEnds, this.pathSegmentEnds,
+    );
     const positions = this.pathPositions;
     let atX = positions[0];
     let atY = positions[1];
@@ -1016,194 +1008,6 @@ export class RuntimePose {
     }
   }
 
-  private positionsOfPath(c: RuntimePath, position: number, spaceCount: number, wantsTangent: boolean): void {
-    this.computePathWorld(c);
-    const pts = this.pathWorldPts;
-    const vc = c.pathVertices;
-    const n = vc / 2;
-    const spaces = this.pathSpaces;
-    const out = this.pathPositions;
-    const outLen = spaceCount * 3 + 2;
-    for (let i = 0; i < outLen; i++) out[i] = 0;
-    const closed = c.closed;
-    if (!c.constantSpeed) {
-      const lengths = c.lengths;
-      const curveCount = n / 3 - (closed ? 1 : 2);
-      const total = lengths[curveCount];
-      if (c.positionMode === PATH_POSITION_PERCENT) position *= total;
-      const spaceScale = c.spacingMode === PATH_SPACING_PERCENT ? total : c.spacingMode === PATH_SPACING_PROPORTIONAL ? total / spaceCount : 1;
-      let curve = 0;
-      for (let i = 0, o = 0; i < spaceCount; i++, o += 3) {
-        const space = spaces[i] * spaceScale;
-        position += space;
-        let p = position;
-        if (closed) {
-          p %= total;
-          if (p < 0) p += total;
-          curve = 0;
-        } else if (p < 0) {
-          onLineBefore(p, pts[2], pts[3], pts[4], pts[5], out, o);
-          continue;
-        } else if (p > total) {
-          const m0 = 2 * (n - 3);
-          const m1 = 2 * (n - 2);
-          onLinePast(p - total, pts[m0], pts[m0 + 1], pts[m1], pts[m1 + 1], out, o);
-          continue;
-        }
-        for (;; curve++) {
-          const length = lengths[curve];
-          if (p > length) continue;
-          if (curve === 0) p /= length;
-          else {
-            const prev = lengths[curve - 1];
-            p = (p - prev) / (length - prev);
-          }
-          break;
-        }
-        const kk = 3 * curve + 1;
-        const i0 = (kk % n) * 2;
-        const i1 = ((kk + 1) % n) * 2;
-        const i2 = ((kk + 2) % n) * 2;
-        const i3 = ((kk + 3) % n) * 2;
-        onCurve(p, pts[i0], pts[i0 + 1], pts[i1], pts[i1 + 1], pts[i2], pts[i2 + 1], pts[i3], pts[i3 + 1], out, o, wantsTangent || (i > 0 && space === 0));
-      }
-      return;
-    }
-    const chain = this.pathChain;
-    let chainLen = 0;
-    if (closed) {
-      for (let q = 2; q < vc; q++) chain[chainLen++] = pts[q];
-      chain[chainLen++] = pts[0];
-      chain[chainLen++] = pts[1];
-      chain[chainLen++] = pts[2];
-      chain[chainLen++] = pts[3];
-    } else {
-      for (let q = 2; q < vc - 2; q++) chain[chainLen++] = pts[q];
-    }
-    const curveCount = closed ? n / 3 : n / 3 - 1;
-    const curveEnds = this.pathCurveEnds;
-    let total = 0;
-    let cx0 = chain[0];
-    let cy0 = chain[1];
-    for (let i = 0, w = 2; i < curveCount; i++, w += 6) {
-      const cx1 = chain[w];
-      const cy1 = chain[w + 1];
-      const cx2 = chain[w + 2];
-      const cy2 = chain[w + 3];
-      const x2 = chain[w + 4];
-      const y2 = chain[w + 5];
-      const h2x = (cx0 - cx1 * 2 + cx2) * 0.1875;
-      const h2y = (cy0 - cy1 * 2 + cy2) * 0.1875;
-      const d3x = ((cx1 - cx2) * 3 - cx0 + x2) * 0.09375;
-      const d3y = ((cy1 - cy2) * 3 - cy0 + y2) * 0.09375;
-      let d2x = h2x * 2 + d3x;
-      let d2y = h2y * 2 + d3y;
-      let d1x = (cx1 - cx0) * 0.75 + h2x + d3x * 0.16666667;
-      let d1y = (cy1 - cy0) * 0.75 + h2y + d3y * 0.16666667;
-      total += Math.sqrt(d1x * d1x + d1y * d1y);
-      d1x += d2x;
-      d1y += d2y;
-      d2x += d3x;
-      d2y += d3y;
-      total += Math.sqrt(d1x * d1x + d1y * d1y);
-      d1x += d2x;
-      d1y += d2y;
-      total += Math.sqrt(d1x * d1x + d1y * d1y);
-      d1x += d2x + d3x;
-      d1y += d2y + d3y;
-      total += Math.sqrt(d1x * d1x + d1y * d1y);
-      curveEnds[i] = total;
-      cx0 = x2;
-      cy0 = y2;
-    }
-    const pathTotal = curveCount > 0 ? curveEnds[curveCount - 1] : 0;
-    if (c.positionMode === PATH_POSITION_PERCENT) position *= pathTotal;
-    const spaceScale = c.spacingMode === PATH_SPACING_PERCENT ? pathTotal : c.spacingMode === PATH_SPACING_PROPORTIONAL ? pathTotal / spaceCount : 1;
-    const segmentEnds = this.pathSegmentEnds;
-    for (let s = 0; s < 10; s++) segmentEnds[s] = 0;
-    let curveTotal = 0;
-    let lastCurve = -1;
-    let x1 = 0, y1 = 0, cx1 = 0, cy1 = 0, cx2 = 0, cy2 = 0, x2 = 0, y2 = 0;
-    for (let i = 0, o = 0, curve = 0, segment = 0; i < spaceCount; i++, o += 3) {
-      const space = spaces[i] * spaceScale;
-      position += space;
-      let p = position;
-      if (closed) {
-        p %= pathTotal;
-        if (p < 0) p += pathTotal;
-        curve = 0;
-        segment = 0;
-      } else if (p < 0) {
-        onLineBefore(p, chain[0], chain[1], chain[2], chain[3], out, o);
-        continue;
-      } else if (p > pathTotal) {
-        onLinePast(p - pathTotal, chain[chainLen - 4], chain[chainLen - 3], chain[chainLen - 2], chain[chainLen - 1], out, o);
-        continue;
-      }
-      for (;; curve++) {
-        const length = curveEnds[curve];
-        if (p > length) continue;
-        if (curve === 0) p /= length;
-        else {
-          const prev = curveEnds[curve - 1];
-          p = (p - prev) / (length - prev);
-        }
-        break;
-      }
-      if (curve !== lastCurve) {
-        lastCurve = curve;
-        const ii = curve * 6;
-        x1 = chain[ii];
-        y1 = chain[ii + 1];
-        cx1 = chain[ii + 2];
-        cy1 = chain[ii + 3];
-        cx2 = chain[ii + 4];
-        cy2 = chain[ii + 5];
-        x2 = chain[ii + 6];
-        y2 = chain[ii + 7];
-        const h2x = (x1 - cx1 * 2 + cx2) * 0.03;
-        const h2y = (y1 - cy1 * 2 + cy2) * 0.03;
-        const d3x = ((cx1 - cx2) * 3 - x1 + x2) * 0.006;
-        const d3y = ((cy1 - cy2) * 3 - y1 + y2) * 0.006;
-        let d2x = h2x * 2 + d3x;
-        let d2y = h2y * 2 + d3y;
-        let d1x = (cx1 - x1) * 0.3 + h2x + d3x * 0.16666667;
-        let d1y = (cy1 - y1) * 0.3 + h2y + d3y * 0.16666667;
-        curveTotal = Math.sqrt(d1x * d1x + d1y * d1y);
-        segmentEnds[0] = curveTotal;
-        for (let s = 1; s < 8; s++) {
-          d1x += d2x;
-          d1y += d2y;
-          d2x += d3x;
-          d2y += d3y;
-          curveTotal += Math.sqrt(d1x * d1x + d1y * d1y);
-          segmentEnds[s] = curveTotal;
-        }
-        d1x += d2x;
-        d1y += d2y;
-        curveTotal += Math.sqrt(d1x * d1x + d1y * d1y);
-        segmentEnds[8] = curveTotal;
-        d1x += d2x + d3x;
-        d1y += d2y + d3y;
-        curveTotal += Math.sqrt(d1x * d1x + d1y * d1y);
-        segmentEnds[9] = curveTotal;
-        segment = 0;
-      }
-      p *= curveTotal;
-      for (;; segment++) {
-        const length = segmentEnds[segment];
-        if (p > length) continue;
-        if (segment === 0) p /= length;
-        else {
-          const prev = segmentEnds[segment - 1];
-          p = segment + (p - prev) / (length - prev);
-        }
-        break;
-      }
-      onCurve(p * 0.1, x1, y1, cx1, cy1, cx2, cy2, x2, y2, out, o, wantsTangent || (i > 0 && space === 0));
-    }
-  }
-
   private sliderAttachments(): void {
     for (let k = 0; k < this.model.constraints.length; k++) {
       this.sliderSlots(k);
@@ -1292,256 +1096,13 @@ export class RuntimePose {
     if (mix === 0) return;
     const flags = this.ikFlags[k];
     if (c.bones.length === 1) {
-      this.solveOne(c.bones[0], c.target, mix, (flags & IK_COMPRESS) !== 0, (flags & IK_STRETCH) !== 0, c.scaleY);
+      solveOne(this.model, this.locals, this.world, c.bones[0], c.target, mix, (flags & IK_COMPRESS) !== 0, (flags & IK_STRETCH) !== 0, c.scaleY);
       this.changed[0] = c.bones[0];
       this.repose(1, 0);
-    } else if (this.solveTwo(c, mix, this.ikSoftness[k], flags)) {
+    } else if (solveTwo(this.model, this.locals, this.world, c, mix, this.ikSoftness[k], flags)) {
       this.changed[0] = c.bones[0];
       this.repose(1, 0);
     }
-  }
-
-  /** A one-bone ik (`solveOne`). */
-  private solveOne(bi: number, ti: number, mix: number, compress: boolean, stretch: boolean, scaleYMode: number): void {
-    const m = this.model;
-    const L = this.locals;
-    const W = this.world;
-    const parent = m.parents[bi];
-    const q = parent * WORLDS;
-    let pa = 1;
-    let pb = 0;
-    let pc = 0;
-    let pd = 1;
-    let pwx = 0;
-    let pwy = 0;
-    if (parent >= 0) {
-      pa = W[q + W_A];
-      pb = W[q + W_B];
-      pc = W[q + W_C];
-      pd = W[q + W_D];
-      pwx = W[q + W_X];
-      pwy = W[q + W_Y];
-    }
-    const bw = bi * WORLDS;
-    const tw = ti * WORLDS;
-    const l = bi * LOCALS;
-    const mode = m.modes[bi];
-    let turn = 0;
-    let lx: number;
-    let ly: number;
-    if (mode === MODE_NO_ROTATION_OR_REFLECTION) {
-      const k = Math.abs(pa * pd - pb * pc) / Math.max(0.00001, pa * pa + pc * pc);
-      pb = -pc * k;
-      pd = pa * k;
-      turn = Math.atan2(pc, pa) * DEG;
-      const det = pa * pd - pb * pc;
-      const x = W[tw + W_X] - pwx;
-      const y = W[tw + W_Y] - pwy;
-      if (Math.abs(det) <= 0.00001) {
-        lx = 0;
-        ly = 0;
-      } else {
-        lx = (x * pd - y * pb) / det - L[l + L_X];
-        ly = (y * pa - x * pc) / det - L[l + L_Y];
-      }
-    } else if (mode === MODE_ONLY_TRANSLATION) {
-      lx = W[tw + W_X] - W[bw + W_X];
-      ly = W[tw + W_Y] - W[bw + W_Y];
-    } else {
-      const det = pa * pd - pb * pc;
-      const x = W[tw + W_X] - pwx;
-      const y = W[tw + W_Y] - pwy;
-      if (Math.abs(det) <= 0.00001) {
-        lx = 0;
-        ly = 0;
-      } else {
-        lx = (x * pd - y * pb) / det - L[l + L_X];
-        ly = (y * pa - x * pc) / det - L[l + L_Y];
-      }
-    }
-    const rotation = L[l + L_ROTATION];
-    const scaleX = L[l + L_SCALE_X];
-    let r = -L[l + L_SHEAR_X] - rotation + turn + Math.atan2(ly, lx) * DEG;
-    if (scaleX < 0) r += 180;
-    L[l + L_ROTATION] = rotation + wrap180(r) * mix;
-    const len = m.lengths[bi] * scaleX;
-    if ((compress || stretch) && len > 0.00001) {
-      const wx = W[tw + W_X] - W[bw + W_X];
-      const wy = W[tw + W_Y] - W[bw + W_Y];
-      const d = mode === MODE_NO_SCALE || mode === MODE_NO_SCALE_OR_REFLECTION ? Math.sqrt(wx * wx + wy * wy) : Math.sqrt(lx * lx + ly * ly);
-      if ((compress && d < len) || (stretch && d > len)) {
-        const s = (d / len - 1) * mix + 1;
-        L[l + L_SCALE_X] = scaleX * s;
-        if (scaleYMode === SCALE_Y_UNIFORM) L[l + L_SCALE_Y] = L[l + L_SCALE_Y] * s;
-        else if (scaleYMode === SCALE_Y_VOLUME) L[l + L_SCALE_Y] = volumeScaleY(L[l + L_SCALE_Y], s);
-      }
-    }
-  }
-
-  /** A two-bone ik (`solveTwo`): whether it changed the parent. */
-  private solveTwo(c: RuntimeIk, mix: number, softness: number, flags: number): boolean {
-    const m = this.model;
-    const L = this.locals;
-    const W = this.world;
-    const pi = c.bones[0];
-    const ci = c.bones[1];
-    if (m.modes[pi] !== MODE_NORMAL || m.modes[ci] !== MODE_NORMAL) return false;
-    const stretch = (flags & IK_STRETCH) !== 0;
-    const g = m.parents[pi] * WORLDS;
-    const pw = pi * WORLDS;
-    const tw = c.target * WORLDS;
-    const pl = pi * LOCALS;
-    const cl = ci * LOCALS;
-    const ga = W[g + W_A];
-    const gb = W[g + W_B];
-    const gc = W[g + W_C];
-    const gd = W[g + W_D];
-    const gx = W[g + W_X];
-    const gy = W[g + W_Y];
-    const gdet = ga * gd - gb * gc;
-    const gid = Math.abs(gdet) <= 0.00001 ? 0 : 1 / gdet;
-    const px = L[pl + L_X];
-    const py = L[pl + L_Y];
-    const psx = L[pl + L_SCALE_X];
-    const psy = L[pl + L_SCALE_Y];
-    const csx = L[cl + L_SCALE_X];
-    let sx = psx;
-    let sy = psy;
-    const cx = L[cl + L_X];
-    let cy = L[cl + L_Y];
-    const uniform = Math.abs(Math.abs(psx) - Math.abs(psy)) <= 0.00001;
-    if (!uniform || stretch) cy = 0;
-    let x = W[pw + W_A] * cx + W[pw + W_B] * cy + W[pw + W_X] - gx;
-    let y = W[pw + W_C] * cx + W[pw + W_D] * cy + W[pw + W_Y] - gy;
-    const ox = (x * gd - y * gb) * gid;
-    const oy = (y * ga - x * gc) * gid;
-    const dx = ox - px;
-    const dy = oy - py;
-    const l1 = Math.sqrt(dx * dx + dy * dy);
-    let l2 = m.lengths[ci] * Math.abs(csx);
-    if (l1 < 0.00001) {
-      this.solveOne(pi, c.target, mix, false, stretch, 0);
-      L[cl + L_ROTATION] = 0;
-      L[cl + L_Y] = cy;
-      return true;
-    }
-    x = W[tw + W_X] - gx;
-    y = W[tw + W_Y] - gy;
-    let tx = (x * gd - y * gb) * gid;
-    let ty = (y * ga - x * gc) * gid;
-    tx -= px;
-    ty -= py;
-    let d2 = tx * tx + ty * ty;
-    const bend = (flags & IK_BEND_POSITIVE) !== 0 ? 1 : -1;
-    if (softness !== 0) {
-      const soft = softness * (Math.abs(psx) * (Math.abs(csx) + 1) * 0.5);
-      const d = Math.sqrt(d2);
-      const sd = d - l1 - l2 * Math.abs(psx) + soft;
-      if (sd > 0) {
-        const q = Math.min(1, sd / (soft * 2)) - 1;
-        const pull = (sd - soft * (1 - q * q)) / d;
-        tx -= pull * tx;
-        ty -= pull * ty;
-        d2 = tx * tx + ty * ty;
-      }
-    }
-    let a1: number;
-    let a2: number;
-    if (uniform) {
-      l2 *= Math.abs(psx);
-      let cos = (d2 - l1 * l1 - l2 * l2) / (2 * l1 * l2);
-      if (cos < -1) {
-        cos = -1;
-        a2 = Math.PI * bend;
-      } else if (cos > 1) {
-        cos = 1;
-        a2 = 0;
-        if (stretch) {
-          const f = (Math.sqrt(d2) / (l1 + l2) - 1) * mix + 1;
-          sx *= f;
-          if (c.scaleY === SCALE_Y_UNIFORM) sy *= f;
-          else if (c.scaleY === SCALE_Y_VOLUME) sy = volumeScaleY(sy, f);
-        }
-      } else a2 = Math.acos(cos) * bend;
-      const along = l1 + l2 * cos;
-      const across = l2 * Math.sin(a2);
-      a1 = Math.atan2(ty * along - tx * across, tx * along + ty * across);
-    } else {
-      const ea = Math.abs(psx) * l2;
-      const eb = Math.abs(psy) * l2;
-      const aa = ea * ea;
-      const bb = eb * eb;
-      const qa = bb - aa;
-      const qb = -2 * bb * l1;
-      const qc = bb * l1 * l1 + aa * d2 - aa * bb;
-      const disc = qb * qb - 4 * qa * qc;
-      let solved = false;
-      a1 = 0;
-      a2 = 0;
-      if (disc >= 0) {
-        let q = Math.sqrt(disc);
-        if (qb < 0) q = -q;
-        q = -(qb + q) * 0.5;
-        const r0 = q / qa;
-        const r1 = qc / q;
-        const X = Math.abs(r0) < Math.abs(r1) ? r0 : r1;
-        const y2 = d2 - X * X;
-        if (y2 >= 0) {
-          const Y = Math.sqrt(y2) * bend;
-          a1 = Math.atan2(ty, tx) - Math.atan2(Y, X);
-          a2 = Math.atan2(Y / Math.abs(psy), (X - l1) / Math.abs(psx));
-          solved = true;
-        }
-      }
-      if (!solved) {
-        let nearAngle = RUNTIME_PI;
-        let nearX = l1 - ea;
-        let nearY = 0;
-        let nearDist = (l1 - ea) * (l1 - ea);
-        let farAngle = 0;
-        let farX = l1 + ea;
-        let farY = 0;
-        let farDist = (l1 + ea) * (l1 + ea);
-        const vertex = (-ea * l1) / (aa - bb);
-        if (vertex >= -1 && vertex <= 1) {
-          const angle = Math.acos(vertex);
-          const vx = ea * Math.cos(angle) + l1;
-          const vy = eb * Math.sin(angle);
-          const dist = vx * vx + vy * vy;
-          if (dist < nearDist) {
-            nearAngle = angle;
-            nearX = vx;
-            nearY = vy;
-            nearDist = dist;
-          }
-          if (dist > farDist) {
-            farAngle = angle;
-            farX = vx;
-            farY = vy;
-            farDist = dist;
-          }
-        }
-        if (d2 <= (nearDist + farDist) * 0.5) {
-          a1 = Math.atan2(ty, tx) - Math.atan2(nearY * bend, nearX);
-          a2 = nearAngle * bend;
-        } else {
-          a1 = Math.atan2(ty, tx) - Math.atan2(farY * bend, farX);
-          a2 = farAngle * bend;
-        }
-      }
-    }
-    const signs = (psx < 0 ? -1 : 1) * (psy < 0 ? -1 : 1);
-    const offset = Math.atan2(cy, cx);
-    const parentRotation = L[pl + L_ROTATION];
-    const parentChange = (a1 - signs * offset) * DEG + (psx < 0 ? 180 : 0) - parentRotation;
-    L[pl + L_ROTATION] = parentRotation + wrap180(parentChange) * mix;
-    L[pl + L_SCALE_X] = sx;
-    L[pl + L_SCALE_Y] = sy;
-    const childTarget = ((a2 + signs * offset) * DEG - L[cl + L_SHEAR_X]) * signs + (csx < 0 ? 180 : 0);
-    const childRotation = L[cl + L_ROTATION];
-    L[cl + L_Y] = cy;
-    L[cl + L_ROTATION] = childRotation + wrap180(childTarget - childRotation) * mix;
-    return true;
   }
 
   /** Absolute/additive transform, matching `solveTransform` in src/core/constraints.ts:
@@ -2034,45 +1595,5 @@ function applyWorld(w: Float64Array, property: number, v: number, mix: number, a
       w[W_B] = Math.cos(angle) * s;
       w[W_D] = Math.sin(angle) * s;
     }
-  }
-}
-
-function onLineBefore(p: number, x1: number, y1: number, x2: number, y2: number, out: Float64Array, o: number): void {
-  const r = Math.atan2(y2 - y1, x2 - x1);
-  out[o] = x1 + p * Math.cos(r);
-  out[o + 1] = y1 + p * Math.sin(r);
-  out[o + 2] = r;
-}
-
-function onLinePast(p: number, x0: number, y0: number, x1: number, y1: number, out: Float64Array, o: number): void {
-  const r = Math.atan2(y1 - y0, x1 - x0);
-  out[o] = x1 + p * Math.cos(r);
-  out[o + 1] = y1 + p * Math.sin(r);
-  out[o + 2] = r;
-}
-
-function onCurve(p: number, x1: number, y1: number, cx1: number, cy1: number, cx2: number, cy2: number, x2: number, y2: number, out: Float64Array, o: number, wantsTangent: boolean): void {
-  if (Number.isNaN(p)) {
-    out[o] = x1;
-    out[o + 1] = y1;
-    out[o + 2] = Math.atan2(cy1 - y1, cx1 - x1);
-    return;
-  }
-  const t2 = p * p;
-  const t3 = t2 * p;
-  const u = 1 - p;
-  const u2 = u * u;
-  const u3 = u2 * u;
-  const ut = u * p;
-  const ut3x = ut * 3;
-  const w1 = u * ut3x;
-  const w2 = ut3x * p;
-  const x = x1 * u3 + cx1 * w1 + cx2 * w2 + x2 * t3;
-  const y = y1 * u3 + cy1 * w1 + cy2 * w2 + y2 * t3;
-  out[o] = x;
-  out[o + 1] = y;
-  if (wantsTangent) {
-    if (p < 0.001) out[o + 2] = Math.atan2(cy1 - y1, cx1 - x1);
-    else out[o + 2] = Math.atan2(y - (y1 * u2 + cy1 * ut * 2 + cy2 * t2), x - (x1 * u2 + cx1 * ut * 2 + cx2 * t2));
   }
 }

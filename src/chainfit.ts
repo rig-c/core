@@ -727,8 +727,14 @@ function rigidPathTo(
   return { local: { a: acc.x, b: acc.y }, carried };
 }
 
-function num(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+// JSON.parse accepts exponents such as 1e999. Only an omitted field can take a setup default.
+function requireFiniteFields<T extends object>(where: string, source: T, fields: readonly (keyof T)[]): void {
+  for (const field of fields) {
+    const value = source[field];
+    if (value !== undefined && !Number.isFinite(value)) {
+      throw new ChainFitError(`${where}.${String(field)} is ${String(value)}; expected a finite number`);
+    }
+  }
 }
 
 /** Read the skeleton file, or refuse by name. */
@@ -762,15 +768,16 @@ function readSkeleton(path: string): SpineSkeletonJson {
 function unsupportedBones(bones: SpineBone[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const bone of bones) {
+    requireFiniteFields(`bone "${bone.name}"`, bone, ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY']);
     const inherited = bone.parent === undefined ? undefined : out.get(bone.parent);
     if (inherited !== undefined) {
       out.set(bone.name, `its parent "${bone.parent}" is unsupported (${inherited})`);
       continue;
     }
-    const sx = num(bone.scaleX, 1);
-    const sy = num(bone.scaleY, 1);
-    const shearX = num(bone.shearX, 0);
-    const shearY = num(bone.shearY, 0);
+    const sx = bone.scaleX ?? 1;
+    const sy = bone.scaleY ?? 1;
+    const shearX = bone.shearX ?? 0;
+    const shearY = bone.shearY ?? 0;
     if (shearX !== 0 || shearY !== 0) {
       out.set(bone.name, `it shears (shearX ${shearX}, shearY ${shearY}), which is not a similarity`);
     } else if (sx !== sy) {
@@ -803,24 +810,27 @@ function resolveAttachment(
       };
     }
     const region = raw as SpineRegionAttachment;
-    const scaleX = num(region.scaleX, 1);
-    const scaleY = num(region.scaleY, 1);
+    requireFiniteFields(`slot "${slot}" attachment "${attachment}"`, region, [
+      'x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height',
+    ]);
+    const scaleX = region.scaleX ?? 1;
+    const scaleY = region.scaleY ?? 1;
     if (scaleX !== scaleY) {
       return { unsupported: `attachment "${attachment}" scales non-uniformly (scaleX ${scaleX}, scaleY ${scaleY})` };
     }
     if (scaleX <= 0) {
       return { unsupported: `attachment "${attachment}" has scaleX ${scaleX}; a mirrored region has no rigid placement` };
     }
-    const width = num(region.width, 0);
-    const height = num(region.height, 0);
+    const width = region.width ?? 0;
+    const height = region.height ?? 0;
     if (width <= 0 || height <= 0) {
       return { unsupported: `attachment "${attachment}" declares width ${width} and height ${height}` };
     }
     return {
       geometry: {
-        x: num(region.x, 0),
-        y: num(region.y, 0),
-        rotation: num(region.rotation, 0),
+        x: region.x ?? 0,
+        y: region.y ?? 0,
+        rotation: region.rotation ?? 0,
         scaleX,
         scaleY,
         width,
@@ -2012,7 +2022,7 @@ function finishPart(state: PartState, ctx: FinishContext): ChainFitPart {
   const view: ChainFitBoneView = {
     name: state.drawn.bone,
     parent: bone?.parent ?? null,
-    setupRotationDeg: num(bone?.rotation, 0),
+    setupRotationDeg: bone?.rotation ?? 0,
     depth: ctx.depthOf.get(state.drawn.bone) ?? -1,
     anchoredTo: trunk,
     anchoredToRole: trunk === null ? null : ctx.inwardBones.has(trunk) ? 'inward' : 'anchor',

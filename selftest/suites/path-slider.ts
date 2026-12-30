@@ -30,7 +30,10 @@ export function runPathAndSliderSuite(): number {
   const skins = runSkins(context);
   runCurves(context);
   const defaultSkin = runDefaultSkin(context);
-  runRegions(context, defaultSkin);
+  const reportCorpusHole = (reason: string): void => {
+    console.log(`          ⚠️ This is a HOLE in this run, not a pass — ${reason}`);
+  };
+  runRegions(context, defaultSkin, reportCorpusHole);
   runAttachments(context);
   const grid = runGrid(context);
   const dials = runDials(context, grid);

@@ -21,6 +21,7 @@ import type { runDefaultSkin } from './default-skin.ts';
 export function runRegions(
   { say }: ReturnType<typeof createContext>,
   { threeSkinDirs }: ReturnType<typeof runDefaultSkin>,
+  reportCorpusHole: (reason: string) => void,
 ): void {
   // --- A08 is one assertion again, under both profiles (issue #574) ---------
   //
@@ -594,8 +595,8 @@ export function runRegions(
   // detail line rather than a verdict, because the case is not vacuous without
   // the corpus — it measured less, and the run has to say which.
   if (!existsSync(a08CorpusDir)) {
-    console.log(
-      `          ⚠️ This is a HOLE in this run, not a pass — \`examples/\` is absent, so the join above was ` +
+    reportCorpusHole(
+      `\`examples/\` is absent, so the join above was ` +
         `measured over the ${a08JoinsMeasured} candidate(s) this file wrote and not one skeleton the editor did.`,
     );
   }

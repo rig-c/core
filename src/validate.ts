@@ -77,6 +77,8 @@ import type { RigInfo } from './types.ts';
 import { ASSERTION_KIND, kindRunsUnder, resolveProfile, type AssertionProfile } from './assertions/kinds.ts';
 import { verdictHarness, type Failure } from './assertions/harness.ts';
 import { isObj, type Json } from './assertions/values.ts';
+import { deformArrayLength, rawLinkedMeshes, type RawLinkedMesh } from './validate/attachments.ts';
+import { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones } from './validate/raw-facts.ts';
 import type { SkinEntryFacts } from './assertions/facts/skin_entries.ts';
 import type { AtlasPageFacts } from './assertions/facts/atlas_pages.ts';
 import type { SlotColourFacts, SlotTimelines } from './assertions/facts/slot_colour.ts';
@@ -120,16 +122,16 @@ import { a42DrivenConstraintsUpdateAfterTheirDriver } from './assertions/bodies/
 import { a44LinkedMeshStatesNoGeometryOfItsOwn } from './assertions/bodies/a44.ts';
 import { a47IkConstraintNotMutedThroughout } from './assertions/bodies/a47.ts';
 import { a48TransformConstraintNotMutedThroughout } from './assertions/bodies/a48.ts';
-import type { RosterBone, RosterSlot, SkeletonRosterFacts } from './assertions/facts/skeleton_roster.ts';
-import type { BoneTimelineFacts, BoneTimelines } from './assertions/facts/bone_timelines.ts';
-import type { EventKeyEntry, EventKeyFacts } from './assertions/facts/event_keys.ts';
+import type { SkeletonRosterFacts } from './assertions/facts/skeleton_roster.ts';
+import type { BoneTimelineFacts } from './assertions/facts/bone_timelines.ts';
+import type { EventKeyFacts } from './assertions/facts/event_keys.ts';
 import { a12NoDarkColor } from './assertions/bodies/a12.ts';
 import { a24AxisSpaceStroke } from './assertions/bodies/a24.ts';
 import { a25DetachedBoneParentage } from './assertions/bodies/a25.ts';
 import { a26SlotDrawOrder } from './assertions/bodies/a26.ts';
 import { a29StrokeWithinContactDepth } from './assertions/bodies/a29.ts';
 import { a30StrokeWithinCapContainment } from './assertions/bodies/a30.ts';
-import { a32EventKeysResolve, eventKeyAt } from './assertions/bodies/a32.ts';
+import { a32EventKeysResolve } from './assertions/bodies/a32.ts';
 import {
   SKIP_NO_ATLAS_PAGE,
   SKIP_NO_SKELETON,
@@ -153,6 +155,7 @@ import { a52WeightedVerticesShareOneBoneOrder } from './assertions/bodies/a52.ts
 import type { SteppedFrame, SteppedPoseFacts } from './assertions/facts/stepped_poses.ts';
 
 export type { Failure } from './assertions/harness.ts';
+export { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones };
 
 /**
  * Which body of rules to hold the artifact to.
@@ -448,144 +451,6 @@ export { attachmentRegionLookups, type AttachmentRegionJoin };
 // `attachmentRegionJoins` is `./region_joins.ts`'s since issue #1052: `explain` reads it, and an entry that links
 // nothing of the runtime has to be able to load what `explain` reads. Re-exported here.
 export { attachmentRegionJoins };
-
-/**
- * The mesh keys the `source` branch never reaches — the geometry a linked mesh
- * may state and nothing reads (issue #710).
- *
- * Derived from the branch rather than chosen. `readAttachment` returns at
- * `SkeletonJson.js:586` as soon as `source` is truthy, and everything below that
- * return reads `map.uvs` (twice: as the length handed to `readVertices` and as
- * `regionUVs`), `map.triangles`, `map.edges` and `map.hull`. `vertices` is on the
- * list because `readVertices` reads `map.vertices` and nothing else (`:654`), so
- * it goes unread with the call that would have read it.
- *
- * ⚠️ `width` and `height` are NOT on this list, although `setSourceMesh`
- * overwrites both with the source's (`MeshAttachment.js:102-103`). The branch
- * reads them at `:569-570`, the format carries them on a link and rigc emits
- * them (#691). A key the parser reads is not a key the parser ignores, whatever
- * a later pass does with the value.
- */
-const LINKED_MESH_UNREAD_KEYS = ['uvs', 'triangles', 'vertices', 'hull', 'edges'] as const;
-
-/** One linked mesh as the FILE spells it, before the loader has resolved anything. */
-interface RawLinkedMesh {
-  /** The placeholder of the mesh whose geometry this attachment draws. */
-  source: string;
-  /**
-   * The `skin` the entry states, or `undefined` for the parser's default — which
-   * is the DEFAULT skin and never the skin the link is written in (`:429`).
-   */
-  skin?: string;
-  /** The `slot` the entry states, or `undefined` for the parser's default: this attachment's own slot (`:573-579`). */
-  slot?: string;
-  /** Which of `LINKED_MESH_UNREAD_KEYS` this entry states, in that order. */
-  geometry: string[];
-  /**
-   * How big a mesh those keys describe — `uvs.length / 2` and
-   * `triangles.length / 3` — when the entry states them as arrays.
-   *
-   * Read so that the failure can put the shape the author wrote beside the shape
-   * the runtime draws. `undefined` where the file states the key as something
-   * other than an array, which is a file this rule refuses for the key rather
-   * than for its length.
-   */
-  statedVertices?: number;
-  statedTriangles?: number;
-}
-
-/**
- * `"<skin>\0<slot>\0<placeholder>" -> source` for every linked mesh the raw
- * skeleton declares, with what the file says about each one (issues #691, #710).
- *
- * 🔑 The format decides it, and not by `type`: `type: "mesh"` and
- * `type: "linkedmesh"` share one branch of the reader and a truthy `source` is
- * what decides between them (`SkeletonJson.js:568-569`, `:582`). An empty
- * `source` is falsy there, so it is not a link here either — that map is read
- * as an ordinary mesh, which is exactly what the runtime does with it.
- */
-function rawLinkedMeshes(raw: unknown): Map<string, RawLinkedMesh> {
-  const links = new Map<string, RawLinkedMesh>();
-  if (!isObj(raw) || !Array.isArray(raw.skins)) return links;
-  for (const skin of raw.skins as unknown[]) {
-    if (!isObj(skin) || !isObj(skin.attachments)) continue;
-    const skinName = typeof skin.name === 'string' ? skin.name : '(unnamed)';
-    for (const [slot, entries] of Object.entries(skin.attachments)) {
-      if (!isObj(entries)) continue;
-      for (const [placeholder, entry] of Object.entries(entries)) {
-        if (!isObj(entry)) continue;
-        const type = entry.type === undefined ? 'region' : entry.type;
-        if (type !== 'mesh' && type !== 'linkedmesh') continue;
-        const source = entry.source;
-        if (typeof source !== 'string' || source.length === 0) continue;
-        links.set(`${skinName}\u0000${slot}\u0000${placeholder}`, {
-          source,
-          skin: typeof entry.skin === 'string' ? entry.skin : undefined,
-          slot: typeof entry.slot === 'string' ? entry.slot : undefined,
-          geometry: LINKED_MESH_UNREAD_KEYS.filter((key) => entry[key] !== undefined),
-          statedVertices: Array.isArray(entry.uvs) ? entry.uvs.length / 2 : undefined,
-          statedTriangles: Array.isArray(entry.triangles) ? entry.triangles.length / 3 : undefined,
-        });
-      }
-    }
-  }
-  return links;
-}
-
-/**
- * How long the array a deform key edits is, read off one raw attachment — or
- * `null` when the file does not say.
- *
- * The rule is `readVertices`' own: the attachment's `vertices` is coordinates
- * when its length equals `worldVerticesLength`, and a weight run otherwise. A
- * deform array is therefore one `x, y` pair per **vertex** in the first case and
- * one per **bone influence** (`vertices.length / 3`) in the second — the same
- * count with two different meanings, which is exactly why this measures rather
- * than assumes.
- *
- * `null` for the two shapes that cannot be measured from this object alone: a
- * type with no vertices at all (nothing to deform, and the parser throws on it),
- * and a `linkedmesh`, whose geometry belongs to another attachment.
- */
-function deformArrayLength(att: Json): number | null {
-  const type = typeof att.type === 'string' ? att.type : 'region';
-  let worldVerticesLength: number;
-  if (type === 'mesh') {
-    if (!Array.isArray(att.uvs)) return null;
-    worldVerticesLength = att.uvs.length;
-  } else if (type === 'boundingbox' || type === 'clipping' || type === 'path') {
-    if (typeof att.vertexCount !== 'number') return null;
-    worldVerticesLength = att.vertexCount * 2;
-  } else {
-    return null;
-  }
-  if (!Array.isArray(att.vertices)) return null;
-  const vertices = att.vertices as unknown[];
-  if (vertices.length === worldVerticesLength) return worldVerticesLength;
-  // ⚠️ Weighted, and the length is the INFLUENCE COUNT — which is the sum of the
-  // per-vertex bone counts, not a division of this array's length. The file
-  // holds `boneCount` followed by `boneIndex, x, y, weight` per influence, so a
-  // one-bone vertex is FIVE numbers; `readVertices` unpacks that into three
-  // numbers per influence, which is where the parser's own `/3*2` comes from and
-  // exactly why it cannot be applied to the raw form. Applied here it measured
-  // `gallery/flex`'s 77-vertex leaf at 256.667 against its true 154 and put
-  // A35's bar two thirds too wide on every weighted mesh — the silence A35
-  // exists to break, arriving inside A35.
-  //
-  // Derived here rather than shared with `src/compile.ts`'s own walk on purpose:
-  // the gate re-derives from the emitted file so that it is not checking the
-  // compiler's assumptions with the compiler's code. Both had this wrong, which
-  // is an argument for a control on each and not for one implementation.
-  let influences = 0;
-  for (let i = 0; i < vertices.length; ) {
-    const n = vertices[i++];
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return null;
-    influences += n;
-    i += n * 4;
-    if (i > vertices.length) return null;
-  }
-  return influences * 2;
-}
 
 /**
  * What one timeline's own `apply` does with the `add` argument.
@@ -892,134 +757,6 @@ export function runtimeFacts(skeletonText: string, atlasText: string, modelText?
 }
 
 /**
- * The runtime's supply of `SkeletonRosterFacts` (issue #1025, cut 4c-4): the
- * skeleton JSON's `bones` and `slots`, read as A12, A25 and A26 always read
- * them — a slot is any object in the array, named `String(name)`, dark where
- * the key is present; a bone is an object with a string name, its parent the
- * string the file states or `null`. Off the raw JSON because those three run
- * whatever the round trip did. The model side's supply is
- * `./assertions/model/skeleton_roster.ts`.
- */
-export function rawSkeletonRoster(raw: Json | null): SkeletonRosterFacts {
-  const bones: RosterBone[] = [];
-  for (const bone of Array.isArray(raw?.bones) ? (raw.bones as unknown[]) : []) {
-    if (isObj(bone) && typeof bone.name === 'string') bones.push({ name: bone.name, parent: typeof bone.parent === 'string' ? bone.parent : null });
-  }
-  const slots: RosterSlot[] = (Array.isArray(raw?.slots) ? (raw.slots as unknown[]) : []).filter(isObj).map((s) => ({ name: String(s.name), dark: 'dark' in s }));
-  return { bones, slots };
-}
-
-/**
- * The slot timelines of the skeleton JSON in the file's order — every
- * animation that is an object, every slot entry that is an object — the walk
- * `walkTimelines` made for A12 (issue #1025, cut 4c-4), and the same walk
- * A45's supply makes (`spineSlotColourFacts`), here without the loaded
- * skeleton because A12 runs whatever the round trip did. The model side
- * supplies the same list (`fileSlotTimelines`).
- */
-export function rawSlotTimelines(raw: Json | null): SlotTimelines[] {
-  const out: SlotTimelines[] = [];
-  const rawAnimations = isObj(raw) && isObj(raw.animations) ? raw.animations : {};
-  for (const [animation, anim] of Object.entries(rawAnimations)) {
-    if (!isObj(anim) || !isObj(anim.slots)) continue;
-    for (const [slot, timelines] of Object.entries(anim.slots)) {
-      if (!isObj(timelines)) continue;
-      out.push({ animation, slot, timelines });
-    }
-  }
-  return out;
-}
-
-/**
- * The runtime's supply of `BoneTimelineFacts` (issue #1025, cut 4c-4): every
- * (animation, bone) pair of the skeleton JSON, in the file's order — every
- * animation that is an object with a `bones` object, every bone entry,
- * whatever it holds — the walk A24, A29 and A30 made over the raw JSON. The
- * model side's supply is `./assertions/model/bone_timelines.ts`.
- */
-export function rawBoneTimelines(raw: Json | null): BoneTimelineFacts {
-  const boneTimelines: BoneTimelines[] = [];
-  const anims = isObj(raw?.animations) ? (raw.animations as Json) : {};
-  for (const [animation, anim] of Object.entries(anims)) {
-    if (!isObj(anim) || !isObj(anim.bones)) continue;
-    for (const [bone, timelines] of Object.entries(anim.bones as Json)) boneTimelines.push({ animation, bone, timelines });
-  }
-  return { boneTimelines };
-}
-
-/**
- * The runtime's supply of `EventKeyFacts` (issue #1025, cut 4c-4) — and the
- * four clauses of A32 that stay with the round trip.
- *
- * Every event key of the skeleton JSON, in the file's order, with what the
- * body's one moved clause reads (the fields the key states, whether its event
- * declares an audio path). The four clauses below run here, over the raw JSON,
- * exactly as they ran in A32's body, and hand their findings in as `kept`, in
- * the order they printed, with `stopped` where the clause ended the key's
- * reading (the body prints them at the same place). They stay because each is
- * a state the model document's reader refuses by name (`readEventKeys` in
- * `src/core/events.ts`): a key with no string name, an event the skeleton
- * does not declare, a time that is not a finite number, a time before the key
- * before it — measured on forged documents, each refused at the key's
- * address, so no readable document reaches them and the model side has no
- * input to print them from.
- */
-export function rawEventKeys(raw: Json | null): EventKeyFacts {
-  if (!raw) return { parsed: false, animations: false, timelines: 0, keys: [] };
-  if (!isObj(raw.animations)) return { parsed: true, animations: false, timelines: 0, keys: [] };
-  const declared = isObj(raw.events) ? (raw.events as Json) : {};
-  const known = Object.keys(declared);
-  const keys: EventKeyEntry[] = [];
-  let timelines = 0;
-  for (const [animName, anim] of Object.entries(raw.animations as Json)) {
-    if (!isObj(anim) || !Array.isArray(anim.events)) continue;
-    timelines++;
-    let previous = -Infinity;
-    (anim.events as unknown[]).forEach((key, k) => {
-      const at = eventKeyAt(animName, k);
-      const kept: string[] = [];
-      const stop = (name: string): void => void keys.push({ animation: animName, index: k, kept, stopped: true, name, sets: { volume: false, balance: false }, audio: false });
-      if (!isObj(key) || typeof key.name !== 'string') {
-        kept.push(`${at}: an event key needs a string "name"`);
-        return stop('');
-      }
-      const definition = declared[key.name];
-      if (definition === undefined) {
-        kept.push(
-          `${at}: fires "${key.name}", which the skeleton's events block does not declare` +
-            (known.length ? ` (declared: ${known.join(', ')})` : ' (that block is empty or absent)'),
-        );
-        return stop(key.name);
-      }
-      // `time` defaults to 0 when absent (`:1247`), which is what the editor
-      // writes for a firing on frame 0.
-      const time = key.time === undefined ? 0 : key.time;
-      if (typeof time !== 'number' || !Number.isFinite(time)) {
-        kept.push(`${at}: time is ${JSON.stringify(key.time)}, not a finite number`);
-        return stop(key.name);
-      }
-      if (time < previous) {
-        kept.push(
-          `${at}: "${key.name}" is at t=${time}, after a key at t=${previous} — the parser fills frames in ` +
-            'array order and never sorts them, so the earlier firing is unreachable',
-        );
-      }
-      previous = Math.max(previous, time);
-      keys.push({
-        animation: animName,
-        index: k,
-        kept,
-        stopped: false,
-        name: key.name,
-        sets: { volume: key.volume !== undefined, balance: key.balance !== undefined },
-        audio: isObj(definition) && typeof definition.audio === 'string',
-      });
-    });
-  }
-  return { parsed: true, animations: true, timelines, keys };
-}
-
-/**
  * The runtime's supply of A45's facts (issue #1025): the slot timelines read
  * off the skeleton JSON in the file's order — every animation the file keys,
  * every slot an animation keys, skipping what is not an object, as A45's walk
@@ -1203,24 +940,6 @@ export function spineSequenceFacts(raw: Json | null, data: ReturnType<SkeletonJs
       const sequence = shown instanceof RegionAttachment || shown instanceof MeshAttachment ? shown.sequence : null;
       const region = sequence === null ? null : ((sequence.regions[sequence.resolveIndex(pose)] as TextureAtlasRegion | null | undefined)?.name ?? null);
       return { shown: address(shown), playsAs: address(playsAs), region };
-    },
-  };
-}
-
-/**
- * The runtime's supply of `AnimatedBoneFacts` (issue #1025, cut 4c-1): read
- * off the skeleton JSON, as A15 always read the bones `idle` keys — an
- * animation that is not an object is no animation, a `bones` group that is not
- * an object is no bone timeline. The model side's supply is
- * `./assertions/model/animated_bones.ts`.
- */
-export function spineAnimatedBones(raw: Json | null): AnimatedBoneFacts {
-  return {
-    bonesKeyedBy: (name) => {
-      const animation = isObj(raw?.animations) ? (raw.animations as Json)[name] : undefined;
-      if (!isObj(animation)) return undefined;
-      if (!isObj(animation.bones)) return null;
-      return Object.keys(animation.bones as Json);
     },
   };
 }

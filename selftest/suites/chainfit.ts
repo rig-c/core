@@ -4,6 +4,7 @@ import { type PosePlacementTruth, poseChecker, poseTruthOf } from '../support/po
 import { reportCase, probeDetail, firstFew } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
 import {
+  ChainFitError,
   type ChainFitPlacement,
   type ChainFitReport,
   type ChainFitPart,
@@ -533,6 +534,34 @@ function runChainFitSuite(): number {
   };
 
   const fixture = buildChainFitFixture();
+  // Use numeric tokens directly. JSON.stringify would turn either infinity into null.
+  {
+    const faults: string[] = [];
+    const candidatePath = join(fixture.dir, 'overflow.json');
+    const original = readFileSync(join(fixture.candidate, 'skeleton.json'), 'utf8');
+    for (const [target, token, expected] of [
+      ['bone', '1e999', 'bone "root".scaleX is Infinity; expected a finite number'],
+      ['region', '-1e999', 'slot "wing_l" attachment "wing_l".x is -Infinity; expected a finite number'],
+      ['region', 'null', 'slot "wing_l" attachment "wing_l".x is null; expected a finite number'],
+    ] as const) {
+      const skel = JSON.parse(original) as SpineSkeletonJson;
+      if (target === 'bone') Object.assign(skel.bones[0], { scaleX: 'TOKEN' });
+      else Object.assign(skel.skins[0].attachments.wing_l.wing_l, { x: 'TOKEN' });
+      writeFileSync(candidatePath, JSON.stringify(skel).replace('"TOKEN"', token));
+      try {
+        estimateChainFit({ candidatePath, imagesDir: fixture.parts, framePath: fixture.setupPath });
+        faults.push(`accepted ${target} ${token}`);
+      } catch (err) {
+        if (!(err instanceof ChainFitError) || err.message !== expected) faults.push(String(err));
+      }
+    }
+    say(
+      'CF22_INVALID_SETUP_FIELDS_CANNOT_TAKE_DEFAULTS',
+      faults.length === 0,
+      faults.length ? faults.join(', ') : 'bone scale overflow, region offset overflow to -Infinity and explicit null refused by field',
+      'a supplied transform must be finite before a chain can use its setup pose',
+    );
+  }
   const partOf = (report: ChainFitReport, slot: string): ChainFitPart => {
     const hit = report.parts.find((p) => p.slot === slot);
     if (!hit) throw new Error(`internal: the chainfit report has no slot "${slot}"`);

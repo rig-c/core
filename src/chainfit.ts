@@ -107,6 +107,14 @@ import {
 } from './pose.ts';
 import type { SpineBone, SpineRegionAttachment, SpineSkeletonJson } from './types.ts';
 import { hypot2 } from './numeric.ts';
+import { type BoneLocal, type BonePlace, DEG, INWARD_MIN_DETERMINANTS, solveFromDescendants } from './chainfit/similarity.ts';
+import { keptSamples, OCCLUDER_ALPHA, type PartPlace, stampCover, type VisibleSet, visibleMask } from './chainfit/visibility.ts';
+import {
+  HINGE_STEP, type HingeCandidate, hingeLadder, hingeLadderStep, hingeMinima, hingeWalkPhrase,
+  searchHingeClause, STRETCH_STEPS, stretchLadder,
+} from './chainfit/search.ts';
+
+export { INWARD_MIN_DETERMINANTS, OCCLUDER_ALPHA, HINGE_STEP, STRETCH_STEPS, hingeLadder, hingeLadderStep, hingeWalkPhrase, searchHingeClause };
 
 export class ChainFitError extends Error {}
 
@@ -137,37 +145,9 @@ export const CHAINFIT_SPEC = 'rigc-chainfit/2';
  */
 export const DEFAULT_MIN_VISIBLE = 0.25;
 
-/**
- * Alpha, 0..255, at which a pixel of a later-drawn part counts as covering.
- *
- * The same threshold the 2026-09-03 measurement run's occluder masks used, and it
- * is a threshold rather than a blend because the question is binary: either this
- * pixel of the frame is evidence about this part, or it is evidence about the
- * thing in front of it.
- */
-export const OCCLUDER_ALPHA = 96;
-
 /** Default hinge window, in Spine degrees about the bone's setup rotation. */
 export const DEFAULT_HINGE_MIN = -180;
 export const DEFAULT_HINGE_MAX = 180;
-
-/**
- * The CEILING on the hinge sweep's step, in degrees — not the step itself.
- *
- * `hingeLadder` divides the window into whole steps no coarser than this, so a
- * window whose span this does not divide is walked at an even, finer step, and
- * the step the report states is read off that ladder. The full turn divides it
- * exactly, which is why the default report carries this number.
- *
- * A full turn at this step is 120 evaluations of one bone, which is what a single
- * degree of freedom buys: `pose` cannot afford an exhaustive rotation ladder at
- * every position and every scale, and this has no positions or scales to cross.
- * So the default window is the whole turn. A window that does not contain the
- * truth is the failure `pose`'s §11.4 warns about — it does not reliably refuse,
- * it reports the best thing inside the window — and one degree of freedom is cheap
- * enough not to have to run that risk by default.
- */
-export const HINGE_STEP = 3;
 
 /**
  * Ratio window the stretch degree of freedom is searched over, when it is free.
@@ -178,9 +158,6 @@ export const HINGE_STEP = 3;
  * the spec does not have.
  */
 export const DEFAULT_STRETCH_RATIO = 1.25;
-
-/** Rungs the stretch ladder gets across its window. */
-export const STRETCH_STEPS = 4;
 
 /**
  * How many times the masks are rebuilt from the answers and the fit rerun.
@@ -230,9 +207,6 @@ export const AMBIGUITY_HINGE_DEG = 5;
  */
 export const DEFAULT_MIN_LEVER_PX = 8;
 
-/** Anchored descendants an inward determination needs. Four unknowns, two each. */
-export const INWARD_MIN_DETERMINANTS = 2;
-
 /** Sample budget per part per evaluation. The reported numbers use every pixel regardless. */
 const SEARCH_SAMPLES = 512;
 
@@ -248,8 +222,6 @@ const MAX_ALTERNATES = 3;
  * report says the measurement and the answer are not in the same place.
  */
 const VISIBILITY_DRIFT_TOLERANCE = 0.15;
-
-const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------------------
 // the report
@@ -610,25 +582,6 @@ interface DrawnSlot {
   geometry: AttachmentGeometry;
 }
 
-/** A bone's placement in the frame's own pixels. */
-interface BonePlace {
-  x: number;
-  y: number;
-  /** Screen degrees, positive clockwise — the bone's world rotation, y-flipped. */
-  rotDeg: number;
-  /** Frame pixels per bone unit. */
-  unit: number;
-}
-
-/** A part's placement in the frame's own pixels, before it is measured. */
-interface PartPlace {
-  cx: number;
-  cy: number;
-  rotDeg: number;
-  /** Frame pixels per part pixel. */
-  scale: number;
-}
-
 /**
  * A bone-local point (Spine's y-up local space) into frame pixels.
  *
@@ -689,26 +642,6 @@ function linkOf(parent: BonePlace, child: BonePlace, bone: SpineBone): { hingeDe
     hingeDeg: normaliseDegrees(parent.rotDeg - child.rotDeg - (bone.rotation ?? 0)),
     stretch: child.unit / Math.max(1e-9, parent.unit * (bone.scaleX ?? 1)),
   };
-}
-
-/**
- * A point in a bone's own local space, y already negated — the `(a, b)` of the
- * inward solve, and the coordinates `applyBoneLocal(place, a, -b)` maps to frame
- * pixels.
- *
- * ⭐ Why the negation is carried in the type rather than done at each call. In
- * these coordinates a bone's placement acts LINEARLY:
- *
- *     X = x + p·a − q·b        p = unit · cos(rotDeg)
- *     Y = y + q·a + p·b        q = unit · sin(rotDeg)
- *
- * Four unknowns — `x`, `y`, `p`, `q` — appearing linearly, which is the whole
- * reason the inward step has a closed form instead of a search. `unit` and
- * `rotDeg` come back out as `hypot(p, q)` and `atan2(q, p)`.
- */
-interface BoneLocal {
-  a: number;
-  b: number;
 }
 
 /**
@@ -794,69 +727,14 @@ function rigidPathTo(
   return { local: { a: acc.x, b: acc.y }, carried };
 }
 
-/** One equation pair for the inward solve: a local point and where it landed. */
-interface InwardPoint {
-  local: BoneLocal;
-  X: number;
-  Y: number;
-}
-
-/**
- * The four numbers a bone's placement is, from two or more anchored descendants.
- *
- * ⭐ Least squares in closed form, because the model is linear in the unknowns
- * (see `BoneLocal`) — so there is no window to search, no basin to miss and no
- * tolerance to state. With exactly two points it fits them EXACTLY; with more it
- * is the similarity that minimises the summed squared pivot error, and what it
- * leaves over is `disagreementPx`.
- *
- * `null` where the points cannot fix a similarity at all: every local point at the
- * same place, so no direction exists to read a rotation from.
- */
-function solveFromDescendants(points: InwardPoint[]): BonePlace | null {
-  const n = points.length;
-  if (n < INWARD_MIN_DETERMINANTS) return null;
-  let ma = 0;
-  let mb = 0;
-  let mX = 0;
-  let mY = 0;
-  for (const pt of points) {
-    ma += pt.local.a;
-    mb += pt.local.b;
-    mX += pt.X;
-    mY += pt.Y;
+// JSON.parse accepts exponents such as 1e999. Only an omitted field can take a setup default.
+function requireFiniteFields<T extends object>(where: string, source: T, fields: readonly (keyof T)[]): void {
+  for (const field of fields) {
+    const value = source[field];
+    if (value !== undefined && !Number.isFinite(value)) {
+      throw new ChainFitError(`${where}.${String(field)} is ${String(value)}; expected a finite number`);
+    }
   }
-  ma /= n;
-  mb /= n;
-  mX /= n;
-  mY /= n;
-  let spread = 0;
-  let dotp = 0;
-  let dotq = 0;
-  for (const pt of points) {
-    const a = pt.local.a - ma;
-    const b = pt.local.b - mb;
-    const X = pt.X - mX;
-    const Y = pt.Y - mY;
-    spread += a * a + b * b;
-    dotp += a * X + b * Y;
-    dotq += a * Y - b * X;
-  }
-  if (!(spread > 1e-12)) return null;
-  const p = dotp / spread;
-  const q = dotq / spread;
-  const unit = hypot2(p, q);
-  if (!(unit > 1e-9)) return null;
-  return {
-    x: mX - p * ma + q * mb,
-    y: mY - q * ma - p * mb,
-    rotDeg: Math.atan2(q, p) / DEG,
-    unit,
-  };
-}
-
-function num(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 /** Read the skeleton file, or refuse by name. */
@@ -890,15 +768,16 @@ function readSkeleton(path: string): SpineSkeletonJson {
 function unsupportedBones(bones: SpineBone[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const bone of bones) {
+    requireFiniteFields(`bone "${bone.name}"`, bone, ['x', 'y', 'rotation', 'scaleX', 'scaleY', 'shearX', 'shearY']);
     const inherited = bone.parent === undefined ? undefined : out.get(bone.parent);
     if (inherited !== undefined) {
       out.set(bone.name, `its parent "${bone.parent}" is unsupported (${inherited})`);
       continue;
     }
-    const sx = num(bone.scaleX, 1);
-    const sy = num(bone.scaleY, 1);
-    const shearX = num(bone.shearX, 0);
-    const shearY = num(bone.shearY, 0);
+    const sx = bone.scaleX ?? 1;
+    const sy = bone.scaleY ?? 1;
+    const shearX = bone.shearX ?? 0;
+    const shearY = bone.shearY ?? 0;
     if (shearX !== 0 || shearY !== 0) {
       out.set(bone.name, `it shears (shearX ${shearX}, shearY ${shearY}), which is not a similarity`);
     } else if (sx !== sy) {
@@ -931,24 +810,27 @@ function resolveAttachment(
       };
     }
     const region = raw as SpineRegionAttachment;
-    const scaleX = num(region.scaleX, 1);
-    const scaleY = num(region.scaleY, 1);
+    requireFiniteFields(`slot "${slot}" attachment "${attachment}"`, region, [
+      'x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height',
+    ]);
+    const scaleX = region.scaleX ?? 1;
+    const scaleY = region.scaleY ?? 1;
     if (scaleX !== scaleY) {
       return { unsupported: `attachment "${attachment}" scales non-uniformly (scaleX ${scaleX}, scaleY ${scaleY})` };
     }
     if (scaleX <= 0) {
       return { unsupported: `attachment "${attachment}" has scaleX ${scaleX}; a mirrored region has no rigid placement` };
     }
-    const width = num(region.width, 0);
-    const height = num(region.height, 0);
+    const width = region.width ?? 0;
+    const height = region.height ?? 0;
     if (width <= 0 || height <= 0) {
       return { unsupported: `attachment "${attachment}" declares width ${width} and height ${height}` };
     }
     return {
       geometry: {
-        x: num(region.x, 0),
-        y: num(region.y, 0),
-        rotation: num(region.rotation, 0),
+        x: region.x ?? 0,
+        y: region.y ?? 0,
+        rotation: region.rotation ?? 0,
         scaleX,
         scaleY,
         width,
@@ -971,102 +853,6 @@ function keyedProperties(skel: SpineSkeletonJson): Map<string, Set<string>> {
     }
   }
   return out;
-}
-
-// ---------------------------------------------------------------------------
-// the mask
-// ---------------------------------------------------------------------------
-
-/**
- * Stamp one placed part's own coverage into a frame-sized mask.
- *
- * ⚠️ Walked over the DESTINATION pixels and inverse-mapped, not forward from the
- * part's pixels. Forward stamping leaves holes wherever the placement magnifies —
- * one part pixel then covers several frame pixels and only one of them is written
- * — and a mask with holes lets an occluder's pixels back into a child's objective
- * in a lattice, which is worse than not masking at all because it looks masked.
- */
-function stampCover(into: Uint8Array, width: number, height: number, part: Plate, pl: PartPlace): void {
-  if (!(pl.scale > 0)) return;
-  const cos = Math.cos(pl.rotDeg * DEG);
-  const sin = Math.sin(pl.rotDeg * DEG);
-  const halfW = part.width / 2;
-  const halfH = part.height / 2;
-  const reach = hypot2(halfW, halfH) * pl.scale + 1;
-  const x0 = Math.max(0, Math.floor(pl.cx - reach));
-  const x1 = Math.min(width - 1, Math.ceil(pl.cx + reach));
-  const y0 = Math.max(0, Math.floor(pl.cy - reach));
-  const y1 = Math.min(height - 1, Math.ceil(pl.cy + reach));
-  for (let fy = y0; fy <= y1; fy++) {
-    for (let fx = x0; fx <= x1; fx++) {
-      const dx = fx + 0.5 - pl.cx;
-      const dy = fy + 0.5 - pl.cy;
-      const u = (dx * cos + dy * sin) / pl.scale + halfW;
-      const v = (-dx * sin + dy * cos) / pl.scale + halfH;
-      if (u < 0 || v < 0 || u >= part.width || v >= part.height) continue;
-      if (part.data[(Math.floor(v) * part.width + Math.floor(u)) * 4 + 3] < OCCLUDER_ALPHA) continue;
-      into[fy * width + fx] = 1;
-    }
-  }
-}
-
-/** A part's own visible pixels under a cover mask, in the part's own space. */
-interface VisibleSet {
-  keep: Uint8Array;
-  /** Alpha weight the cover leaves, and the part's whole alpha weight. */
-  weight: number;
-  total: number;
-  /** Part pixels the residual will rest on. */
-  pixels: number;
-}
-
-function visibleMask(part: Plate, pl: PartPlace, cover: Uint8Array, width: number, height: number): VisibleSet {
-  const keep = new Uint8Array(part.width * part.height);
-  const cos = Math.cos(pl.rotDeg * DEG) * pl.scale;
-  const sin = Math.sin(pl.rotDeg * DEG) * pl.scale;
-  let weight = 0;
-  let total = 0;
-  let pixels = 0;
-  for (let y = 0; y < part.height; y++) {
-    for (let x = 0; x < part.width; x++) {
-      const a = part.data[(y * part.width + x) * 4 + 3];
-      if (a === 0) continue;
-      const w = a / 255;
-      total += w;
-      const u = x + 0.5 - part.width / 2;
-      const v = y + 0.5 - part.height / 2;
-      const fx = pl.cx + u * cos - v * sin;
-      const fy = pl.cy + u * sin + v * cos;
-      const ix = Math.floor(fx);
-      const iy = Math.floor(fy);
-      // ⭐ Off the canvas is NOT covered: nothing is drawn over it, it simply is
-      // not in the picture. It stays in the visible set and the objective charges
-      // it the full 1, which is how a placement that hangs the part off the frame
-      // pays for it instead of being excused by the mask.
-      if (ix >= 0 && iy >= 0 && ix < width && iy < height && cover[iy * width + ix] === 1) continue;
-      keep[y * part.width + x] = 1;
-      weight += w;
-      pixels++;
-    }
-  }
-  return { keep, weight, total, pixels };
-}
-
-/** Which SAMPLES of a part survive its visible mask, and their weight. */
-function keptSamples(samples: Samples, keep: Uint8Array, part: Plate): { flags: Uint8Array; weight: number } {
-  const flags = new Uint8Array(samples.count);
-  let weight = 0;
-  for (let i = 0; i < samples.count; i++) {
-    // `u + width/2` is exactly the centre of the mip cell this sample averages,
-    // in full-resolution part pixels, so this reads the mask where the sample is.
-    const px = Math.floor(samples.u[i] + part.width / 2);
-    const py = Math.floor(samples.v[i] + part.height / 2);
-    if (px < 0 || py < 0 || px >= part.width || py >= part.height) continue;
-    if (keep[py * part.width + px] === 0) continue;
-    flags[i] = 1;
-    weight += samples.w[i];
-  }
-  return { flags, weight };
 }
 
 // ---------------------------------------------------------------------------
@@ -1114,13 +900,6 @@ function boneResidual(bp: BonePlace, targets: Target[], level: Level, plate: Pla
     denom += target.weight;
   }
   return denom > 0 ? acc / denom : 1;
-}
-
-/** One answer mid-search: the two residual degrees of freedom and what they scored. */
-interface HingeCandidate {
-  hingeDeg: number;
-  stretch: number;
-  residual: number;
 }
 
 /**
@@ -1181,95 +960,6 @@ function polishHinge(
     cur = best;
   }
   return cur;
-}
-
-/**
- * The hinge ladder, with a full turn's duplicate endpoint dropped.
- *
- * ⭐ `pose`'s `rotationLadder` is the shape this follows, and for the same reason
- * (issue #738). This one used to march `HINGE_STEP` off the floor and then append
- * the ceiling, so any window whose span is not a whole number of steps got a
- * short final gap — `--hinge -20,20` walked thirteen gaps of 3° and one of 1° —
- * while the report printed `step 3°` and every part's note said `in 3° steps`.
- * Now the window is divided into `Math.ceil(span / HINGE_STEP)` equal steps,
- * endpoints included, and the step reported is `hingeLadderStep` of what this returns.
- *
- * ⚠️ The count is a CEILING rather than a rounding: rounding down would give a
- * window like 4° one step of 4°, and the constant would stop bounding the step.
- * With the ceiling the rung count is the march's own — `ceil(span / step) + 1`
- * either way — so the repair moves where the rungs sit and never how many there
- * are, and a span the constant divides gets the same rungs it always had.
- *
- * Exported because `CF19` and `CUR82` read the printed step back against it: the
- * run walks exactly this, so it is the ladder a report line is a promise about.
- */
-export function hingeLadder(minDeg: number, maxDeg: number): number[] {
-  const span = maxDeg - minDeg;
-  if (span <= 0) return [minDeg];
-  if (span >= 360 - 1e-9) {
-    const count = Math.round(360 / HINGE_STEP);
-    const out: number[] = [];
-    for (let i = 0; i < count; i++) out.push(minDeg + (i * 360) / count);
-    return out;
-  }
-  const steps = Math.ceil(span / HINGE_STEP - 1e-9);
-  const out: number[] = [];
-  for (let i = 0; i <= steps; i++) out.push(minDeg + (span * i) / steps);
-  return out;
-}
-
-/** The step a hinge ladder walks, read off the ladder rather than off the constant it was capped at. */
-export function hingeLadderStep(degrees: readonly number[]): number {
-  return degrees.length > 1 ? degrees[1] - degrees[0] : 0;
-}
-
-/** How a chain part's note says the hinge was walked — the same step the `search` line states. */
-export function hingeWalkPhrase(stepDeg: number): string {
-  // A shut window walks one rung and has no step, so the old `in 3° steps` on a
-  // `--hinge 12,12` note was a claim about a ladder that did not exist.
-  return stepDeg > 0 ? `in ${roundTo(stepDeg, 3)}° steps` : 'at its one rung';
-}
-
-/**
- * The `search` line's hinge clause.
- *
- * ⭐ Exported for the reason `pose`'s `searchRotationClause` is: `docs/AUTHORING.md`
- * quotes this clause, and `CUR82` builds it here over the window the page names
- * and looks for it in the page, so the two go stale together or not at all.
- * Rounded for the console alone — `search.hinge.stepDeg` in the JSON is the
- * ladder's own step, unrounded.
- */
-export function searchHingeClause(hinge: ChainFitReport['search']['hinge']): string {
-  return `hinge ${hinge.minDeg}°–${hinge.maxDeg}° step ${roundTo(hinge.stepDeg, 3)}° (${hinge.steps} rungs)`;
-}
-
-function stretchLadder(bounds: { min: number; max: number }): number[] {
-  if (bounds.max <= bounds.min) return [1];
-  const out: number[] = [];
-  for (let i = 0; i <= STRETCH_STEPS; i++) out.push(bounds.min * (bounds.max / bounds.min) ** (i / STRETCH_STEPS));
-  return out;
-}
-
-/**
- * Every basin on the hinge line, best first.
- *
- * 🚨 Local minima rather than the global best alone, and per stretch rung rather
- * than pooled — the same reason `pose` keeps its coarse scale fields apart. A limb
- * that explains the picture pointing forwards and again pointing back is two
- * answers, and an instrument that reports one of them has picked without saying so.
- */
-function hingeMinima(sweep: HingeCandidate[], wraps: boolean): HingeCandidate[] {
-  const out: HingeCandidate[] = [];
-  const n = sweep.length;
-  for (let i = 0; i < n; i++) {
-    const prev = i === 0 ? (wraps ? sweep[n - 1] : null) : sweep[i - 1];
-    const next = i === n - 1 ? (wraps ? sweep[0] : null) : sweep[i + 1];
-    if (prev !== null && prev.residual < sweep[i].residual) continue;
-    if (next !== null && next.residual < sweep[i].residual) continue;
-    out.push(sweep[i]);
-  }
-  if (out.length === 0 && n > 0) out.push(sweep.reduce((a, b) => (b.residual < a.residual ? b : a)));
-  return out.sort((a, b) => a.residual - b.residual);
 }
 
 // ---------------------------------------------------------------------------
@@ -2332,7 +2022,7 @@ function finishPart(state: PartState, ctx: FinishContext): ChainFitPart {
   const view: ChainFitBoneView = {
     name: state.drawn.bone,
     parent: bone?.parent ?? null,
-    setupRotationDeg: num(bone?.rotation, 0),
+    setupRotationDeg: bone?.rotation ?? 0,
     depth: ctx.depthOf.get(state.drawn.bone) ?? -1,
     anchoredTo: trunk,
     anchoredToRole: trunk === null ? null : ctx.inwardBones.has(trunk) ? 'inward' : 'anchor',

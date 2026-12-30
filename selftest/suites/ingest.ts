@@ -4,6 +4,7 @@ import { runRoundTripCases } from './ingest/round-trip-cases.ts';
 import { runImagesAndStage } from './ingest/images-and-stage.ts';
 import { runCorpusRebuilds } from './ingest/corpus-rebuilds.ts';
 import { runStageAndFindings } from './ingest/stage-and-findings.ts';
+import { runSourceBoundaries } from './ingest/source-boundaries.ts';
 import { runRefusals } from './ingest/refusals.ts';
 import { runPathDeform } from './ingest/path-deform.ts';
 import { runTintAndLinks } from './ingest/tint-and-links.ts';
@@ -89,6 +90,7 @@ function runIngestSuite(): number {
       'issue #1897 covers malformed key times that ingest silently carried');
   }
 
+  runSourceBoundaries(say);
   return bad;
 }
 

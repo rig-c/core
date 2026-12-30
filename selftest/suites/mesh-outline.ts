@@ -7,6 +7,10 @@ import { refusal } from '../support/probe-refusal.ts';
 import { reportCase } from '../support/report.ts';
 import { STATIC_MOTION } from '../support/static-motion.ts';
 import { compile } from '../../src/compile.ts';
+import {
+  MeshError, buildContourMesh, buildGridMesh, buildRingMesh, buildSegmentsLattice,
+  checkHullOrder, earClip, influenceShares, measureContourFit, segmentDistance, traceAlphaOutline,
+} from '../../src/mesh.ts';
 
 /** The undirected edge set of a triangle list, as `lo-hi` keys. */
 function triangleEdgeKeys(triangles: readonly number[]): Set<string> {
@@ -206,6 +210,105 @@ function runMeshOutlineSuite(): number {
     kept === undefined ? 'no mesh' : `stated ${JSON.stringify(authored)}, emitted ${JSON.stringify(kept.edges)}`,
     "an editor export carries only the edges somebody drew, and a transcription of one keeps them — deriving " +
       'the full set over a stated list would rewrite the author\'s data',
+  );
+
+  // Exercise the published mesh entry directly. A later compiler assertion cannot
+  // protect a caller that only asked for the polygon or its triangulation.
+  const refusalOf = (read: () => unknown): string => {
+    try {
+      const result = read();
+      return `returned ${JSON.stringify(result) ?? 'void'}`;
+    } catch (err) {
+      if (!(err instanceof MeshError)) throw err;
+      return `MeshError: ${err.message}`;
+    }
+  };
+  const thin = earClip([[0, 0], [1, 0], [0, 1e-8]]);
+  const flat = refusalOf(() => earClip([[0, 0], [1, 0], [0, 1e-10]]));
+  const nan = refusalOf(() => earClip([[0, 0], [1, 0], [0, NaN]]));
+  const infinite = refusalOf(() => earClip([[0, 0], [Infinity, 0], [0, 1]]));
+  bad += say(
+    'MO10_THE_LAST_THREE_VERTICES_NEED_FINITE_COORDINATES_AND_AREA',
+    thin.join() === '0,1,2' && flat.startsWith('MeshError: the polygon encloses no area') &&
+      nan.startsWith('MeshError: polygon vertex 2 (0,NaN)') && infinite.startsWith('MeshError: polygon vertex 1 (Infinity,0)'),
+    `thin triangle [${thin}], below area floor ${flat}, non-finite coordinates ${nan} and ${infinite}`,
+    'A three-vertex polygon skips the ear loop. NaN also skips a less-than comparison against the area floor.',
+  );
+
+  const crossed = refusalOf(() => earClip([[0, 0], [4, 4], [0, 4], [3, 0]]));
+  const duplicate = refusalOf(() => earClip([[0, 0], [4, 0], [0, 4], [0, 4]]));
+  bad += say(
+    'MO11_A_NONZERO_SIGNED_AREA_CANNOT_CERTIFY_A_SIMPLE_OUTLINE',
+    crossed.startsWith('MeshError: polygon edge 0 meets edge 2') && duplicate.startsWith('MeshError: ear clipping stalled with 4 of 4 vertices left'),
+    `unequal lobes ${crossed}, repeated vertex ${duplicate}`,
+    'Unequal lobes leave a nonzero shoelace sum. A repeated corner also lets nonadjacent edges touch.',
+  );
+
+  checkHullOrder({ hull: 3, walk: [0, 2, 1] }, 3);
+  const empty = refusalOf(() => checkHullOrder({ hull: 0, walk: [] }, 3));
+  const short = refusalOf(() => checkHullOrder({ hull: 3, walk: [0, 1] }, 3));
+  const oversized = refusalOf(() => checkHullOrder({ hull: 4, walk: [0, 1, 2, 3] }, 3));
+  bad += say(
+    'MO12_HULL_ORDER_REQUIRES_A_COMPLETE_WALK_OF_AN_EXISTING_POLYGON',
+    empty.startsWith('MeshError: hull 0') && short.startsWith('MeshError: hull 3 has a walk of 2') && oversized.startsWith('MeshError: hull 4'),
+    `reverse walk accepted, empty ${empty}, short ${short}, too large ${oversized}`,
+    'Array.every accepts both the empty walk and a sorted prefix with the last corner missing.',
+  );
+
+  const mask = { width: 4, height: 4, alpha: Uint8Array.from([0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0]) };
+  const lattice = buildSegmentsLattice({ mask, threshold: 1, cell: 1 });
+  const truncated = refusalOf(() => buildSegmentsLattice({ mask: { ...mask, alpha: mask.alpha.slice(0, 8) }, threshold: 1, cell: 1 }));
+  const transparent = refusalOf(() => traceAlphaOutline({ ...mask, alpha: new Uint8Array(16) }, 1));
+  bad += say(
+    'MO13_A_TRUNCATED_ALPHA_PLANE_CANNOT_SHRINK_THE_LATTICE',
+    lattice.report.artCells === 4 && truncated.startsWith('MeshError: the alpha mask holds 8 bytes for a 4x4 part') &&
+      transparent.startsWith('MeshError: no pixel of the 4x4 part reaches alpha 1'),
+    `${lattice.report.artCells} art cells, truncated ${truncated}, transparent ${transparent}`,
+    'Half the square survives truncation. Comparing the missing bytes to a threshold silently discards the other half.',
+  );
+
+  const spec = { mask, margin: 0, tolerance: 0.25, threshold: 1, maxVertices: 8 };
+  const measured = buildContourMesh({ ...spec, pageScale: 1 }).contour;
+  const wide = measureContourFit(mask, 1, traceAlphaOutline(mask, 1).filled,
+    [[0, 0], [4, 0], [4, 4], [0, 4]], [0, 1, 2, 0, 2, 3], 32);
+  const zeroScale = refusalOf(() => buildContourMesh({ ...spec, pageScale: 0 }));
+  const badMargin = refusalOf(() => buildContourMesh({ ...spec, margin: Infinity }));
+  bad += say(
+    'MO14_CONTOUR_DISTANCES_NEED_A_POSITIVE_PAGE_SCALE_AND_FINITE_MARGIN',
+    measured?.coverage === 1 && wide.overshoot === Number(Math.SQRT2.toFixed(6)) &&
+      zeroScale.startsWith('MeshError: the simplification tolerance') &&
+      zeroScale.includes('scale: 0 ') && badMargin.startsWith('MeshError: the margin must be 0 or more pixels, got Infinity'),
+    `unit-scale coverage ${measured?.coverage}, corner overshoot ${wide.overshoot}, zero scale ${zeroScale}, infinite margin ${badMargin}`,
+    'A scale of zero silently cancels the requested tolerance and margin before the outline is simplified.',
+  );
+
+  const collapsed = refusalOf(() => buildGridMesh({ size: [8, 8], us: [0, 1e-8, 1], vs: [0, 1] }));
+  const width = refusalOf(() => buildGridMesh({ size: [Infinity, 8], us: [0, 1], vs: [0, 1] }));
+  bad += say(
+    'MO15_DISTINCT_GRID_FRACTIONS_MUST_STILL_BE_DISTINCT_IN_PART_PIXELS',
+    collapsed.startsWith('MeshError: "us" positions 0 and 1') && width.startsWith('MeshError: the part window is Infinityx8'),
+    `rounded columns ${collapsed}, infinite window ${width}`,
+    'Two increasing fractions can round to one pixel coordinate on the six-decimal grid, collapsing both triangles of a cell.',
+  );
+
+  const brokenRing = refusalOf(() => buildRingMesh({
+    hull: [[NaN, 3], [2, 2], [6, 2], [7, 4], [6, 6], [2, 6]], center: [4, 4], size: [8, 8], inner: 0.5,
+  }));
+  bad += say(
+    'MO16_A_FINITE_RAY_PARAMETER_DOES_NOT_CERTIFY_BOTH_HULL_COORDINATES',
+    brokenRing.startsWith('MeshError: hull point (NaN,3)'),
+    brokenRing,
+    'The y component alone lets the window ray converge while the x component poisons the seam and UVs.',
+  );
+
+  const pointDistance = segmentDistance([3, 4], [0, 0], [0, 0]);
+  const missing = refusalOf(() => influenceShares([0, 0], [], { radius: 5, shape: 'smooth', max: 2, across: true }));
+  const invalid = refusalOf(() => segmentDistance([NaN, 1], [0, 0], [0, 1]));
+  bad += say(
+    'MO17_A_NEAREST_SEGMENT_NEEDS_A_CANDIDATE_AND_FINITE_COORDINATES',
+    pointDistance === 5 && missing.startsWith('MeshError: influence needs at least one segment') && invalid.startsWith('MeshError: segmentDistance'),
+    `point distance ${pointDistance}, missing link ${missing}, invalid point ${invalid}`,
+    'A zero-length link is a point. With no link, a nearest bone of zero at infinite distance would invent a candidate.',
   );
   return bad;
 }

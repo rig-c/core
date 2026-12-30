@@ -26,34 +26,19 @@ import { parseJsonWithPosition } from './json-position.ts';
 // The "did you mean" list on a missing atlas region, from the one implementation
 // of it — the same search serves `refuseUnknownKeys`, and a second copy here with
 // a threshold edited is how such a pair drifts apart.
+import { nearMisses } from './keys.ts';
 import {
-  dottedPath,
-  nearMisses,
-  refuseNumbersTheFileCannotCarry,
-  refuseValuesOfTheWrongType,
-  refuseValuesOutsideTheirSet,
-  type ShapeVisit,
-} from './keys.ts';
-import {
-  MANIFEST_ENUMS,
-  MANIFEST_TYPES,
   type CompileResult,
   type DroppedState,
   type FaceManifest,
   type MotionSpec,
-  type MotionDeformTrack,
-  type MotionIkTrack,
-  type MotionSequenceTrack,
-  type MotionTransformTrack,
   type MotionValueTrack,
 } from './types.ts';
-import { EVERY_GLOBAL_PHYSICS, parseMotionSpec } from './motion.ts';
+import { parseMotionSpec } from './motion.ts';
 import {
-  constraintAt,
-  declaresNoStage,
-  deformSliderCombinationProblem,
   parseRigSpec,
-  RIG_SKIN_CONSTRAINT_KEYS, RIG_INFLUENCE_SHAPES,
+  RIG_SKIN_CONSTRAINT_KEYS,
+  RIG_INFLUENCE_SHAPES,
   type RigDepthMap,
   type RigAttachment,
   type RigBoundingBoxAttachment,
@@ -70,10 +55,10 @@ import {
   bindWeightedVertices,
   MeshError,
   ringControlAngles,
-  type MeshBoneRef, type SegmentsInfluence,
+  type MeshBoneRef,
+  type SegmentsInfluence,
 } from './mesh.ts';
-import { float32Step, SLOT_COLOR_CHANNELS } from './timelines.ts';
-import { type DeformSoftMask } from './deformgen.ts';
+import { float32Step } from './timelines.ts';
 import {
   computeExactFrameTransforms,
   computeWorldTransforms,
@@ -83,15 +68,13 @@ import {
   type BoneTransform,
 } from './transform.ts';
 import { emitSkeleton, type SkeletonHeader } from './emit_spine.ts';
-import { PHYSICS_PARAMS, UNSTATED_REFERENCE_SCALE } from './keyorder.ts';
+import { UNSTATED_REFERENCE_SCALE } from './keyorder.ts';
 import { setupBounds, type CoreBounds } from './core/raw.ts';
 import { CoreInputError, readModel } from './core/index.ts';
 import {
   modelDocument,
   type CarriedFromCompileResult,
-  type CompiledAnimation,
   type CompiledModel,
-  type ModelAttachmentTimelines,
   type ModelBinding,
   type ModelBone,
   type ModelBoundingBoxAttachment,
@@ -102,36 +85,19 @@ import {
   type ModelKey,
   type ModelMeshAttachment,
   type ModelSkin,
-  type ModelSlot,
   type ModelStage,
-  type ModelTimelines,
   type ModelVertices,
-  type SkinTable,
   type SkinTableEntry,
 } from './model.ts';
 
-import { createEditorOrders, DEFAULT_SKIN, NAME_FOLDER } from './compile/editor-order.ts';
+import { createEditorOrders, NAME_FOLDER } from './compile/editor-order.ts';
 export { keyedOrder, skinsInFileOrder, type OrderedDocument } from './compile/editor-order.ts';
-import {
-  headerBoxNumber,
-  keyTime,
-  checkKeyTime,
-  slotTrackShape,
-  rgbaHex,
-  CHANNEL_WORDS,
-  BONE_TRACKS,
-  CONSTRAINT_TRACK_FAMILIES,
-  type ConstraintTrackFamily,
-  constraintFamilyOf,
-  CONSTRAINT_TIMELINES,
-  PHYSICS_COMPONENTS,
-} from './compile/keys-colour.ts';
+import { headerBoxNumber, keyTime, checkKeyTime, slotTrackShape } from './compile/keys-colour.ts';
 export { headerBoxNumber, SLOT_TRACKS, PHYSICS_COMPONENTS, bezierForChannel } from './compile/keys-colour.ts';
 import { skeletonImagesPath, partPlate, plateAlpha } from './compile/atlas-source.ts';
 export { relativeImagesPath, buildAtlasText } from './compile/atlas-source.ts';
 
 import {
-  resolveLinkedMeshes,
   buildRigLinkedMesh,
   buildRigRegion,
   attachmentPath,
@@ -140,40 +106,33 @@ import {
   sequenceFrames,
   buildSequence,
 } from './compile/texture-attachments.ts';
-import { meshControlBones, checkAxisSelfConsistency, buildMesh, placeRegion } from './compile/manifest-attachments.ts';
+import { meshControlBones, checkAxisSelfConsistency } from './compile/manifest-attachments.ts';
 import { buildBone } from './compile/bones.ts';
-import { withStatedName } from './compile/skin-names.ts';
-import { type PendingLink, type PendingAlphaClip, type AttachmentContext } from './compile/attachment-context.ts';
-import { resolveStageBox, resolveAlphaClips, oneBoneOrderPerAttachment, bindNamedWeights, bindingsOnF32 } from './compile/vertex-attachments.ts';
-import { type DeformGeometry, deformGeometryOf } from './compile/deform-geometry.ts';
-import { checkMotionGroups, resolveTargets, resolveMemberTrack } from './compile/motion-groups.ts';
+import { type AttachmentContext } from './compile/attachment-context.ts';
+import { oneBoneOrderPerAttachment, bindNamedWeights, bindingsOnF32 } from './compile/vertex-attachments.ts';
+import { deformGeometryOf } from './compile/deform-geometry.ts';
 import { authoredHullAndEdges, measureAuthoredFit, drawingOvershoot, generatedHullAndEdges } from './compile/mesh-geometry.ts';
 import { buildRigPath } from './compile/path-attachment.ts';
 import { constraintBuilders, type ConstraintContext, type RigConstraintInput } from './compile/constraints.ts';
-import {
-  compileConstraintTrack,
-  compileDeformTrack,
-  compileDrawOrder,
-  compileEvents,
-  compileSequenceTrack,
-  compileValueTrack,
-} from './compile/motion-tracks.ts';
 import { gatherImages } from './compile/image-inventory.ts';
 import { buildRigInfo } from './compile/rig-info.ts';
 import { sampleDepthSheet, sheetGridOf, type DepthInputs } from './compile/mesh-sheets.ts';
 import { buildContourAttachment, buildGridAttachment, buildSegmentsAttachment, type InfluenceInput } from './compile/plate-meshes.ts';
-import { indexSlotAttachments, compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
+import { compileSlotTrack, type SlotAttachmentIndex } from './compile/slot-track.ts';
 
 export { pathChain, pathCurveLengths } from './compile/vertex-attachments.ts';
 export { sequenceFrameRegion } from './compile/texture-attachments.ts';
 export { deformGeometryOf, type DeformGeometry } from './compile/deform-geometry.ts';
+import { checkInputs } from './compile/spec-inputs.ts';
+import { buildSlots } from './compile/slots.ts';
+import { buildConstraintTable } from './compile/constraint-table.ts';
+import { buildAnimations } from './compile/animations.ts';
+export { droppedStateReason } from './compile/slots.ts';
 
 export { CompileError, NotImplementedError, f32 };
 
 /** The spine-core line the validator round-trips through. */
 export const SPINE_VERSION = '4.3.13';
-
-const FRAME = 1 / 60;
 
 /** An ASCII digit — the characters a run of which the editor reads as a number. */
 const DIGIT = /[0-9]/;
@@ -625,42 +584,6 @@ export interface CompileOptions {
   copyImages?: boolean;
 }
 
-/**
- * What a dropped state says was consulted and came up empty.
- *
- * ⭐ One renderer, because two printers and a refusal all say this same fact and
- * they used to be three separate expressions. The `--atlas-in` half is the
- * reason it matters: a build that resolved parts against a pack opened no PNG,
- * so "no PNG at parts/x.png" would be a false statement about it and would send
- * the reader to a directory instead of to the pack that is short a region.
- */
-export function droppedStateReason(dropped: DroppedState): string {
-  return dropped.why ?? `no PNG at ${dropped.path}`;
-}
-
-/**
- * Every node of a cut manifest that `MANIFEST_TYPES` has a row for, in document
- * order, named by its dotted path (`parts[2].mesh.center[1]`). A node that is
- * not an object is skipped: whether it should have been one is the reader's
- * refusal, and the rows below it have nothing to type.
- */
-function manifestShapeVisits(manifest: unknown): ShapeVisit[] {
-  const visits: ShapeVisit[] = [];
-  const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-  const at = (node: unknown, shape: keyof typeof MANIFEST_TYPES, path: Array<string | number>): void => {
-    if (isRecord(node)) visits.push({ node, shape, name: (tail) => dottedPath([...path, ...tail]) });
-  };
-  if (!isRecord(manifest)) return visits;
-  at(manifest, 'FaceManifest', []);
-  for (const field of ['crop', 'axis', 'stroke', 'roi'] as const) at(manifest[field], `FaceManifest.${field}`, [field]);
-  for (const [i, part] of (Array.isArray(manifest.parts) ? manifest.parts : []).entries()) {
-    at(part, 'FaceManifestPart', ['parts', i]);
-    if (!isRecord(part)) continue;
-    at(part.mesh, 'FaceManifestMesh', ['parts', i, 'mesh']);
-    if (isRecord(part.mesh)) at(part.mesh.bias, 'FaceManifestMesh.bias', ['parts', i, 'mesh', 'bias']);
-  }
-  return visits;
-}
 
 /**
  * Compile a rig spec and a motion spec into Spine 4.3 skeleton data.
@@ -699,52 +622,11 @@ export function compile(opts: CompileOptions): CompileResult {
 }
 
 /**
- * The box the Spine header carries (issue #907): the setup-pose bounding box
- * — what the format says `skeleton.x`, `y`, `width`, `height` are — computed
- * by rigc's own core over the model (`setupBounds` in `src/core/raw.ts`,
- * whose header states each measured rule), each of the four on the model's
- * 1e-6 grid at float32 (`headerBoxNumber`).
- *
- * ⭐ **The stage is not this value and does not move.** `model.stage` — the
- * rig spec's `skeleton.width`/`height` or the manifest's crop, the working
- * area the coordinate transform reads (`src/transform.ts`) — stays the
- * model's and the document's; until issue #907 the emitter copied it into the
- * header, which is the defect the issue names: a reader who takes the header
- * for what the format says it is got the crop.
- *
- * `null` — no box in the header — in two cases, each a statement rather than
- * a number nobody measured:
- *
- *   - the rig declares no stage (`"width": null, "height": null`, issue
- *     #578): the header carried no box before, and the input that asked for
- *     none keeps getting none;
- *   - nothing is drawn at the setup pose: a box around no vertex does not
- *     exist (`getBounds` returns an infinite offset and a negative-infinite
- *     size for it);
- *   - a region the build has no atlas rectangle for (`atlas: null`,
- *     `ModelRegionAttachment.atlas`): its corners read the trim and original
- *     size, which nobody measured, and the build is refused by name anyway —
- *     the emitted atlas has no such region, and
- *     `A08_REGION_NAMES_MATCH_ATTACHMENTS` names it. Refusing the compile
- *     here instead would replace that named failure with a different one;
- *   - a setup pose rigc's core leaves out (`CoreInputError` — measured on the
- *     tree: a slider whose animation keys an ik constraint's timelines, which
- *     the core's constraint cut does not pose). The entry without spine-core
- *     has no other poser, and both entries must write the same bytes, so the
- *     box is absent on both rather than present on one; refusing the compile
- *     would refuse a rig the gate passes. `tools/core_gate.ts` reports such a
- *     row SKIP naming the reason, never IDENTICAL.
- *
- * Every case but the first comes back with `why`, the sentence `build` prints
- * beside its output (`printHeaderBox` in `src/cli/shared.ts`), so an absent
- * box is never silent.
- *
- * The core poses the model through its document — the text `build` writes
- * beside the pair, read back by `readModel` — so the box is of the document a
- * reader holds, not of an object only this process saw. The document's
- * `spine.sha256` names the skeleton written beside it, which does not exist
- * yet; the digest of an empty text stands in for it here, and nothing the box
- * depends on reads it.
+ * Measure the setup pose on the same model document and float32 grid on both
+ * entries (#907). The stage is the authored working area, independent of this
+ * box. Its absence is explicit. Missing geometry, atlas data or poser support
+ * leave a reason for the CLI and never substitute the stage for the bounds.
+ * The skeleton digest is a placeholder here because emission needs this box.
  */
 export function headerBoundsOf(model: CompiledModel, atlasText: string): { box: ModelStage | null; why: string | null } {
   if (model.stage === null) return { box: null, why: null };
@@ -830,92 +712,11 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
   // and which refusals it deliberately leaves in this file.
   const motion = parseMotionSpec(readJson<unknown>(motionPath, MOTION_INPUT), motionPath);
   const manifest = manifestPath === null ? null : readJson<FaceManifest>(manifestPath, MANIFEST_INPUT);
-  // The manifest is the record of what was measured, and its numbers become
-  // bone positions and the stage: a `crop.h` of 1e309 built as `"height": null`
-  // before issue #881. The rig spec's walk is `parseRigSpec`'s; this is the
-  // same rule over the other file whose numbers reach the skeleton.
-  // Its values of the wrong type first (issue #890): `crop.h: "806"` built
-  // green, the string coerced by whatever arithmetic read it.
-  if (manifest !== null && manifestPath !== null) {
-    const visits = manifestShapeVisits(manifest);
-    refuseValuesOfTheWrongType(visits, MANIFEST_TYPES, manifestPath);
-    // Then a name outside a stated set (issue #900): `mesh.kind: "foo"` was
-    // read as a ribbon by one reader and a ring by two others.
-    refuseValuesOutsideTheirSet(visits, MANIFEST_TYPES, MANIFEST_ENUMS, manifestPath);
-  }
-  if (manifest !== null && manifestPath !== null) refuseNumbersTheFileCannotCarry(manifest, manifestPath, dottedPath);
-
-  // The rig spec names its own path in every message `parseRigSpec` throws (its
-  // `where` argument, above). The motion spec gets no such treatment below —
-  // every "animation … bone … property" refusal is built from data alone — so a
-  // reader with two input files and one error has no way to tell which one is at
-  // fault. This wraps the motion-only regions (the version/archetype check right
-  // below, the physics table and the animation loop further down) and prefixes
-  // the motion path onto any `CompileError` that escapes them, unless the
-  // message already names it.
-  const withMotionSource = <T>(fn: () => T): T => {
-    try {
-      return fn();
-    } catch (err) {
-      if (err instanceof CompileError && !err.message.includes(motionPath)) {
-        throw new CompileError(`${motionPath}: ${err.message}`, err.code);
-      }
-      throw err;
-    }
-  };
-
-  withMotionSource(() => {
-    // The version tag is `parseMotionSpec`'s, and so is every shape under it.
-    // What is left in this block is the one question the motion file cannot
-    // answer on its own.
-    // The motion spec was authored against one formation. Pairing it with another
-    // rig would aim its keys at bones whose names happen to match and whose meaning
-    // does not — the class of wrongness that loads, plays and lies.
-    if (motion.archetype !== rig.name) {
-      throw new CompileError(
-        `motion spec names archetype "${motion.archetype}" but the rig spec at ${rigPath} is called "${rig.name}"`, 'CE_COMPILE_MOTION_ARCHETYPE_MISMATCH',
-      );
-    }
-  });
-
-  // The stage. The rig may state it outright (a foreign skeleton has no crop);
-  // otherwise the manifest's crop is it. With neither there is nothing to
-  // measure a full-frame mesh against, so the compile stops rather than guess.
-  //
-  // ⭐ The third state is the rig saying there is no stage at all — `width` and
-  // `height` stated `null` (issue #578). That is a claim rather than a silence,
-  // so it beats the manifest's crop the way a stated number already does, and
-  // the header below emits none of the four fields. Omitting them is still the
-  // refusal underneath: a transcriber who has no stage to copy can now say so,
-  // and one who simply has not looked still cannot.
-  const noStage = declaresNoStage(rig.skeleton);
-  const stageWidth = noStage ? undefined : (rig.skeleton?.width ?? manifest?.crop.w);
-  const stageHeight = noStage ? undefined : (rig.skeleton?.height ?? manifest?.crop.h);
-  if (!noStage && (stageWidth === undefined || stageHeight === undefined)) {
-    throw new CompileError(
-      'no stage size: give the rig spec a `skeleton.width`/`skeleton.height`, or compile against a cut manifest whose `crop` states them, ' +
-        'or state `"width": null, "height": null` for a skeleton that declares no stage', 'CE_COMPILE_STAGE_SIZE_MISSING',
-    );
-  }
-  /**
-   * Crop height, for the y-down -> y-up flip. Only manifest data uses it, and
-   * `cropPointOf` refuses every bone that asks for manifest data when there is
-   * no manifest — so the two states that can be read here both have one, or a
-   * stage.
-   *
-   * ⚠️ `NaN` for the third, unreachable state (no manifest and a rig that
-   * declares no stage) rather than 0. A plausible number is the failure this
-   * compiler exists to refuse; if the guard above it ever moved, a NaN
-   * coordinate is a named failure and an origin-flipped bone is not.
-   */
-  const cropH = manifest?.crop.h ?? stageHeight ?? Number.NaN;
+  const { stageWidth, stageHeight, cropH, withMotionSource } = checkInputs(rig, rigPath, motion, motionPath, manifest, manifestPath);
   const imagesDir = opts.imagesDir !== undefined ? resolve(opts.imagesDir) : resolve(dirname(rigPath), rig.images ?? '.');
 
   // -- 1–2. gather images and build the atlas
-  const {
-    images, atlasIn, atlasText, partDirs, parts, absentParts, meshBudget,
-    slotAttachments, rigAttachmentNames, skinNames, skinParts,
-  } = gatherImages(rig, manifest, manifestDir, imagesDir, outDir, opts, droppedStates, (part) => {
+  const inventory = gatherImages(rig, manifest, manifestDir, imagesDir, outDir, opts, droppedStates, (part) => {
     const spec = part.mesh!;
     if (!part.polygon?.length) {
       throw new CompileError(`slot "${part.slot}" declares a ring mesh but has no polygon to use as its rim`, 'CE_COMPILE_RING_POLYGON_MISSING');
@@ -927,6 +728,8 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
       throw new CompileError(`slot "${part.slot}": a ring mesh needs mesh.center and mesh.inner`, 'CE_COMPILE_RING_PARAMETERS_MISSING');
     }
   });
+
+  const { images, atlasIn, atlasText, partDirs, parts, absentParts, skinParts } = inventory;
 
   // -- 3. bones --------------------------------------------------------------
   //
@@ -967,859 +770,18 @@ function compileInto(opts: CompileOptions, droppedStates: DroppedState[]): Compi
     }
   }
 
-  // -- 4. slots + skins ------------------------------------------------------
-  // Draw order IS the slots array order. No separate field,
-  // and the rig's array is that order.
-  const slots: ModelSlot[] = [];
-  // Every attachment is a model record (`SkinTableEntry`); the emitter turns the
-  // tables into Spine's at assembly, and `CompiledModel.skins` holds them.
-  const skinTables = new Map<string, SkinTable>();
-  const tableFor = (skinName: string): SkinTable => {
-    let table = skinTables.get(skinName);
-    if (!table) {
-      table = {};
-      skinTables.set(skinName, table);
-    }
-    return table;
-  };
-  /** Linked meshes to resolve once every skin exists — see `resolveLinkedMeshes`. */
-  const pendingLinks: PendingLink[] = [];
-  // 🔑 **A `default` skin is emitted exactly when the spec has one** (issue #801):
-  // the rig spec's `skins` carries the key — empty or not — or a manifest part
-  // files its states under it (the loop below). Otherwise there is none, which is
-  // the shape the editor's own export has: a rig whose art all lives in named
-  // skins came back from 4.3.26 with `skins` 3 → 2, the empty `default` gone,
-  // and `SkeletonBinary.readSkin` returns null for a default skin with no slots,
-  // so the binary half cannot even hold one. The runtime treats the two
-  // spellings alike — `SkeletonData.defaultSkin` is null or an empty skin, and
-  // `Skeleton.getAttachment` finds nothing in either (`Skeleton.js:335-346`).
-  // This line used to create it unconditionally, "even when it is empty", which
-  // made every rebuild of such an export differ from it by one skin — a value
-  // the spec never stated.
-  //
-  // Created HERE, before the slot loop, rather than lazily by the first part
-  // that fills it, so `skinTables` keeps `default` first whichever of the two
-  // put it there, and every refusal that lists the emitted skins lists them in
-  // the order it did before.
-  const partsFillDefault = rig.slots.some(
-    (rigSlot) =>
-      partBySlot.has(rigSlot.name) &&
-      (slotAttachments.get(rigSlot.name) ?? rigAttachmentNames.get(rigSlot.name) ?? []).length > 0,
+  const slotData = buildSlots({
+    rig, motion, manifest, imagesDir, droppedStates, stageWidth, stageHeight, inventory, partBySlot,
+    bones, transforms, exactFrames, withMotionSource, buildRigAttachment,
+  });
+  const { slots, skinTables, meshBones, meshes, stageBox, alphaClips } = slotData;
+  const constraintData = buildConstraintTable(
+    rig, rigPath, motion, boneNames, skinTables, meshBones, withMotionSource, sliderAnimationTheEditorRepoints, buildRigConstraint,
   );
-  // The stage box (issue #1168): resolved before the slots, so every refusal
-  // names the field before any slot is built — and a `default` skin is one it
-  // files the box under, so it is created here with the others.
-  const stageBox = resolveStageBox(rig, { stageWidth, stageHeight, bones, partBySlot, slotAttachments, rigAttachmentNames });
-  if (skinNames.includes(DEFAULT_SKIN) || partsFillDefault || stageBox !== null) tableFor(DEFAULT_SKIN);
-  // ...and every skin the rig declares: a skin can carry `bones`/constraint lists
-  // with no attachments at all, and a skin that only switches bones on would
-  // otherwise never reach the emitted array.
-  for (const skinName of skinNames) tableFor(skinName);
-  const meshBones = new Set<string>();
-  const meshes: CompileResult['meshes'] = [];
-  // `skin/slot/attachment` -> per-vertex z, for the attachments that named a
-  // depth map. Read at deform-key time; never emitted. See `AttachmentContext`.
-  const attachmentDepths = new Map<string, number[] | { z: number[]; geometry: DeformGeometry }>();
-  const pendingAlphaClips: PendingAlphaClip[] = [];
-  // The same for a `soft` mask's per-vertex level, which a deform envelope's
-  // `mask` reads (issue #1413). Never emitted either.
-  const attachmentSoftMasks = new Map<string, DeformSoftMask>();
-  // `skin/slot/attachment` -> per-axis narrowing mode when a deform turn key on
-  // that attachment declares `narrowing: false` (issue #1584), so `sampleMeshDepth`
-  // evaluates `turnCeiling` with the `asin(|A₀ / A_axis|)` closed form that
-  // matches `A39` on the keyed turn.
-  const attachmentTurnNarrowing = new Map<string, { yaw?: boolean; pitch?: boolean }>();
-  const attachmentTurnNarrowingBy = new Map<string, { yaw?: { mode: boolean; anim: string }; pitch?: { mode: boolean; anim: string } }>();
-  withMotionSource(() => {
-    for (const [turnAnimName, turnAnim] of Object.entries(motion.animations ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      for (const turnTrack of turnAnim.deform ?? []) {
-        const turnDeformSkin = turnTrack.skin ?? DEFAULT_SKIN;
-        const turnTriple = `${turnDeformSkin}/${turnTrack.slot}/${turnTrack.attachment}`;
-        for (const turnKey of turnTrack.keys ?? []) {
-          const turnSpec = turnKey.transform as { kind?: unknown; narrowing?: unknown } | undefined;
-          if (turnSpec && (turnSpec.kind === 'yaw' || turnSpec.kind === 'pitch')) {
-            const turnAxis = turnSpec.kind;
-            const turnNarrowMode = turnSpec.narrowing !== false;
-            const turnPrev = attachmentTurnNarrowingBy.get(turnTriple)?.[turnAxis];
-            if (turnPrev !== undefined && turnPrev.mode !== turnNarrowMode) {
-              const turnFalseAnim = turnNarrowMode ? turnPrev.anim : turnAnimName;
-              const turnTrueAnim = turnNarrowMode ? turnAnimName : turnPrev.anim;
-              throw new CompileError(
-                `deform ${turnTriple} keys "${turnAxis}" with narrowing=false in animation "${turnFalseAnim}" and with narrowing=true in animation "${turnTrueAnim}". ` +
-                  'An attachment\'s turn ceiling on one axis is either asin(|A₀ / A_axis|) (without narrowing) or atan(|A₀ / A_axis|) (with narrowing) — ' +
-                  `mixing both on one attachment and axis would report one ceiling where two apply. Use one "narrowing" setting across every "${turnAxis}" key on ${turnTriple}.`,
-                'CE_COMPILE_DEFORM_TURN_NARROWING_MIXED',
-              );
-            }
-            const curBy = attachmentTurnNarrowingBy.get(turnTriple) ?? {};
-            if (curBy[turnAxis] === undefined) curBy[turnAxis] = { mode: turnNarrowMode, anim: turnAnimName };
-            attachmentTurnNarrowingBy.set(turnTriple, curBy);
-            if (!turnNarrowMode) {
-              const cur = attachmentTurnNarrowing.get(turnTriple) ?? {};
-              cur[turnAxis] = false;
-              attachmentTurnNarrowing.set(turnTriple, cur);
-            }
-          }
-        }
-      }
-    }
-  });
-
-  for (const rigSlot of rig.slots) {
-    const part = partBySlot.get(rigSlot.name);
-    const boxHere = stageBox !== null && stageBox.slot === rigSlot.name;
-    const names = boxHere ? [stageBox.attachment] : (slotAttachments.get(rigSlot.name) ?? rigAttachmentNames.get(rigSlot.name) ?? []);
-    // 🔑 A slot nothing fills is EMITTED, empty — it is not dropped (issue #575).
-    // A `continue` stood here instead, and what it bought was the format's own
-    // silence: the emitted array came back a slot short with no line saying
-    // which, and every slot after it moved down one. That index is what a
-    // `drawOrder` key's offsets are counted against and what an index-keyed
-    // consumer splits on, so the drop is not a smaller file, it is a different
-    // rig. Two production exports declaring 53 and 61 slots built green at 51
-    // and 57 and read 0.962 / 0.934 against the file they were transcribed from.
-    //
-    // The shape emitted here is the editor's own: `SkeletonJson`'s slot reader
-    // takes `attachment` with a `null` default, so a slot with no `attachment`
-    // key is a slot that shows nothing — 34 of the 52 slots in the official
-    // `spineboy-pro` export omit the key.
-    const empty = names.length === 0;
-
-    const setup = motion.setup?.[rigSlot.name];
-    // ⚠️ The entry's SHAPE is `parseMotionSpec`'s now (issue #307), and it had to
-    // move: this loop used to `continue` past a slot with no attachments before
-    // reaching here, so the #293 shapes — `"lid_l": null` and, far worse,
-    // `"lid_l": "plate"`, which reads `.attachment` off a string as `undefined`
-    // and hides the slot in silence — stayed GREEN for exactly the slots a
-    // reader is most likely to be halfway through wiring up. Everything from
-    // here down is the half that needs the rig in front of it.
-    if (setup !== undefined && rigSlot.attachment !== undefined) {
-      throw new CompileError(
-        `slot "${rigSlot.name}" has a setup attachment in the rig spec AND in the motion spec; the setup pose has one author`, 'CE_COMPILE_SETUP_ATTACHMENT_AUTHORS_CONFLICT',
-      );
-    }
-    let setupAttachment: string | null;
-    if (setup !== undefined) setupAttachment = setup.attachment ?? null;
-    else if (rigSlot.attachment !== undefined) setupAttachment = rigSlot.attachment;
-    // Nothing fills the slot, so there is nothing to choose between and nothing
-    // to guess: the setup pose of an empty slot is "show nothing", which is the
-    // one value the format can express for it. The refusal below stays exactly
-    // where it was for a slot that HAS attachments and states no setup pose.
-    else if (empty) setupAttachment = null;
-    else {
-      throw new CompileError(
-        `no setup pose for slot "${rigSlot.name}": give the motion spec a \`setup\` entry or the rig slot an \`attachment\` — the compiler will not guess one`, 'CE_COMPILE_SETUP_ATTACHMENT_MISSING',
-      );
-    }
-    if (setupAttachment !== null && !names.includes(setupAttachment)) {
-      // 🚨 The slot can be empty for two different reasons and the sentence
-      // below used to state only one of them (issue #671). "no skin and no
-      // manifest part fills it" is FALSE when a manifest part does fill it and
-      // its art was not found: every art-bearing state of that part was
-      // dropped, which is why `names` came back empty, and the drop record is
-      // the only place the path lives. An author handed the old sentence
-      // applied its remedy — setup pose `null` — and shipped a rig with the
-      // part missing, green, because the compiler had described the wrong
-      // object. `empty` with no drops keeps that sentence: there the claim is
-      // true.
-      const dropped = droppedStates.filter((d) => d.slot === rigSlot.name);
-      let message: string;
-      if (!empty) {
-        message = `setup attachment "${setupAttachment}" for slot "${rigSlot.name}" is not one of [${names.join(', ')}]`;
-      } else if (dropped.length === 0) {
-        message =
-          `the setup pose shows attachment "${setupAttachment}" on slot "${rigSlot.name}", which no skin and no ` +
-          'manifest part fills — the slot is emitted empty, so there is no such attachment to show. Give the ' +
-          'slot an attachment, or state the setup pose as null';
-      } else {
-        // Every state listed here has no art AND the slot is empty, which is
-        // not a coincidence: a state whose art WAS found puts a region in
-        // `names`, so a slot reaching this branch has had all of them dropped.
-        // That is what lets the sentence quantify rather than hedge.
-        const many = dropped.length > 1;
-        const found = dropped.map((d) => `"${d.state}" (${droppedStateReason(d)})`).join(', ');
-        // ⚠️ The remedy is read off the DELIVERY, not off the shape of the
-        // message: an `--atlas-in` build opened no file, so "restore the file"
-        // would be advice about a directory nobody consulted — the same wrong
-        // subject one step further on. It is `atlasIn` that decides, because
-        // `atlasIn` is also what decided the `why` above.
-        const supply =
-          atlasIn === null
-            ? many
-              ? 'restore the files'
-              : 'restore the file'
-            : many
-              ? 'add the regions to the pack'
-              : 'add the region to the pack';
-        message =
-          `the setup pose shows attachment "${setupAttachment}" on slot "${rigSlot.name}", and the slot is emitted ` +
-          `empty because ${many ? `all ${dropped.length} manifest states that fill it have` : 'the one manifest state that fills it has'} ` +
-          `no art: ${found} — ${supply}, ${many ? 'fix the paths' : 'fix the path'} in the manifest, or state the ` +
-          'setup pose as null';
-      }
-      throw new CompileError(message, 'CE_COMPILE_SETUP_ATTACHMENT_UNAVAILABLE');
-    }
-    if (setup?.color && rigSlot.color !== undefined) {
-      throw new CompileError(`slot "${rigSlot.name}" has a setup colour in the rig spec AND in the motion spec`, 'CE_COMPILE_SETUP_COLOUR_AUTHORS_CONFLICT');
-    }
-    // The setup attachment is held as the value it is, `null` included; leaving
-    // the key out for `null` is the emitter's (`emitSlots`).
-    const slot: ModelSlot = { name: rigSlot.name, bone: rigSlot.bone, setup: setupAttachment };
-    if (setup?.color) slot.color = rgbaHex(setup.color);
-    else if (rigSlot.color !== undefined) slot.color = rigSlot.color;
-    if (rigSlot.dark !== undefined) slot.dark = rigSlot.dark;
-    // As stated: `parseRigSpec` refused every spelling the runtime would read as no mode (issue #946).
-    if (rigSlot.blend !== undefined) slot.blend = rigSlot.blend;
-    slots.push(slot);
-    // The stage box is the slot's one attachment, in the `default` skin (issue #1168).
-    if (boxHere) {
-      tableFor(DEFAULT_SKIN)[rigSlot.name] = { [stageBox.attachment]: stageBox.record };
-      continue;
-    }
-    // ...and nothing below this line has anything to build. An empty entry in a
-    // skin's attachment table would be rigc writing a key the editor does not,
-    // so the skins array is left exactly as it was before #575 for every slot
-    // that IS filled, and gains nothing for one that is not.
-    if (empty) continue;
-
-    if (part) {
-      const perSlot: Record<string, SkinTableEntry> = {};
-      const mesh = part.mesh ? buildMesh(part, manifest!, bones, transforms, exactFrames, rigSlot.bone) : null;
-      for (const name of names) {
-        const img = images.find((im) => im.region === name);
-        if (!img) throw new CompileError(`internal: no image for attachment ${name}`, 'CE_COMPILE_INTERNAL_ATTACHMENT_IMAGE_MISSING');
-        if (mesh) {
-          // Every state of a mesh slot gets the SAME geometry. That is what makes
-          // an attachment swap mid-deform safe: the control bone's pose means the
-          // same thing under all of them, so the swap and the deform do not fight.
-          perSlot[name] = { ...mesh.attachment };
-          continue;
-        }
-        perSlot[name] = placeRegion(part, manifest!, transforms.get(rigSlot.bone)!, img);
-      }
-      if (mesh) {
-        const controls = meshControlBones(part);
-        meshBones.add(rigSlot.bone);
-        for (const name of controls) meshBones.add(name);
-        meshes.push({
-          slot: rigSlot.name,
-          kind: mesh.kind,
-          attachments: names,
-          vertices: mesh.attachment.uvs.length / 2,
-          triangles: mesh.attachment.triangles.length / 3,
-          bones: [rigSlot.bone, ...controls],
-        });
-      }
-      tableFor('default')[rigSlot.name] = perSlot;
-      continue;
-    }
-
-    for (const skinName of skinNames) {
-      const placeholders = skinParts.get(skinName)!.attachments[rigSlot.name];
-      if (!placeholders) continue;
-      const perSlot: Record<string, SkinTableEntry> = {};
-      for (const [placeholder, att] of Object.entries(placeholders)) {
-        const where = `skin "${skinName}" slot "${rigSlot.name}" attachment "${placeholder}"`;
-        const built = buildRigAttachment(att, placeholder, where, {
-          images,
-          pendingAlphaClips,
-          bones,
-          transforms,
-          exactFrames,
-          meshBones,
-          meshes,
-          slotName: rigSlot.name,
-          anchorBone: rigSlot.bone,
-          skinName,
-          imagesDir,
-          depths: attachmentDepths,
-          softMasks: attachmentSoftMasks,
-          turnNarrowing: attachmentTurnNarrowing.get(`${skinName}/${rigSlot.name}/${placeholder}`),
-          slotNames: new Set(rig.slots.map((s) => s.name)),
-          atlasRegions: atlasIn === null ? null : atlasIn.byName,
-          links: pendingLinks,
-        });
-        // The name is put on AFTER the builder rather than inside it: six
-        // builders write six shapes, the rule is one rule, and a rule that has
-        // to be remembered in six places is a rule that will be kept in five.
-        // It is the spec's own `name`, or nothing (issue #796).
-        perSlot[placeholder] = withStatedName(built, att);
-      }
-      tableFor(skinName)[rigSlot.name] = perSlot;
-    }
-  }
-  // Every skin is built, so every `source` can now be looked up — and until this
-  // line a linked mesh is the one construct in a rig spec whose name has not been
-  // resolved yet.
-  resolveLinkedMeshes(pendingLinks, skinTables);
-  const alphaClips = resolveAlphaClips(pendingAlphaClips, skinTables, rig, motion);
-  // 📐 The implicit budget of 0 is a statement about rigc's own GENERATORS:
-  // geometry rigc built is geometry rigc will not ship unmeasured, and
-  // `A13_MESH_BUDGET` has nothing to measure a generated mesh against until the
-  // rig states a budget out loud. It is not a statement about geometry somebody
-  // else drew — `RigInvariants.meshTriangles` says the same thing in words:
-  // a number baked in here would be one project's frame time masquerading as a
-  // property of the format. So authored meshes count against a budget the rig
-  // states out loud, and against nothing when it states none: rigc did not draw
-  // them, so leaving them unmeasured is the author's call (issue #44's rule).
-  // #277's coverage report splits the same way and lands on the other side of it:
-  // both kinds are MEASURED, and only rigc's own output gets a wall.
-  //
-  // ⚠️ The message has to name the field, because the three doc places a reader
-  // checks all read as "you do not need this" and one of them is §3.4's own
-  // worked example (issue #274).
-  const budgeted = rig.invariants?.meshSlots === undefined ? meshes.filter((m) => m.kind !== 'authored') : meshes;
-  if (budgeted.length > meshBudget) {
-    throw new CompileError(
-      `${budgeted.length} mesh slot(s) emitted but the rig "${rig.name}" allows ${meshBudget}` +
-        (rig.invariants?.meshSlots === undefined
-          ? ' — a mesh rigc GENERATED counts against `invariants.meshSlots`, and this rig declares none, which is a ' +
-            'budget of 0. Add `"invariants": { "meshSlots": ' +
-            `${budgeted.length}, "meshTriangles": <triangles one mesh may carry> }\` to the rig spec: geometry rigc ` +
-            'built is geometry it will not ship unmeasured, and `A13_MESH_BUDGET` has nothing to measure against ' +
-            'until that budget is stated. (Authored geometry is exempt — rigc did not draw it.)'
-          : ' — raise `invariants.meshSlots` in the rig spec if that budget is the thing being changed'), 'CE_COMPILE_GENERATED_MESH_SLOT_BUDGET',
-    );
-  }
-
-  // -- 4b. constraints -------------------------------------------------------
-  // One top-level `constraints` array, `type` per entry. Rig-declared first
-  // (structure), then the motion spec's physics table (tuning). A name in both is
-  // refused: `mix` timelines resolve by name, and two constraints answering to
-  // one name is a timeline driving something nobody chose.
-  const constraints: ModelConstraint[] = [];
-  const physicsReport: CompileResult['physics'] = [];
-  // Deform keys that stated a model instead of a run (issue #294). Declared here
-  // rather than inside the animation loop because `explain` reports it across
-  // every animation, and appended in emit order so the report reads in the order
-  // the file does.
-  const deformTransforms: CompileResult['deformTransforms'] = [];
-  /** Group-track keys whose per-member values were stated or derived (issue #295). */
-  const trackDerivations: CompileResult['trackDerivations'] = [];
-  // `ik` and `transform` timelines resolve their target by name AND by type —
-  // `findConstraint(name, IkConstraintData)` returns null for a transform
-  // constraint of the same name and the parser then throws. So the table this
-  // compiler resolves against is keyed by BOTH (issue #692): a name alone is not
-  // a constraint in this format, and a rig may declare `leg` once per kind.
-  /** `<kind> constraint "<name>"` -> declared. The key is the format's namespace. */
-  const constraintDeclared = new Set<string>();
-  /** name -> the kinds that declare it, for the refusal that has to say which. */
-  const constraintKinds = new Map<string, string[]>();
-  /** kind -> the names it declares, for the "the rig declares: …" half of one. */
-  const constraintNamesOfKind = new Map<string, string[]>();
-  const declareConstraint = (name: string, type: string): void => {
-    // Reserved, because a track's `"physics": "*"` is the timeline that names no
-    // constraint (issue #726): a physics constraint of that name is one no track
-    // could key by name without meaning every global one instead.
-    if (type === 'physics' && name === EVERY_GLOBAL_PHYSICS) {
-      throw new CompileError(
-        `physics constraint "${EVERY_GLOBAL_PHYSICS}": the name is reserved — a motion spec's \`"physics": ` +
-          `"${EVERY_GLOBAL_PHYSICS}"\` is the timeline that names no constraint and drives every physics constraint ` +
-          'declaring the keyed property global, so a constraint called that could not be keyed by name. Rename it', 'CE_COMPILE_PHYSICS_NAME_RESERVED',
-      );
-    }
-    constraintDeclared.add(constraintAt(type, name));
-    constraintKinds.set(name, [...(constraintKinds.get(name) ?? []), type]);
-    constraintNamesOfKind.set(type, [...(constraintNamesOfKind.get(type) ?? []), name]);
-  };
-  /**
-   * ik constraint -> its three booleans IN EFFECT: the value it declares, or
-   * the parser's default where it declares none. Issue #273.
-   *
-   * 🚨 `SkeletonJson` reads `bendPositive`, `compress` and `stretch` in TWO
-   * places with the same defaults: once on the constraint (`:155`) and once on
-   * **every timeline key** (`:912`). A key that omits one does not inherit the
-   * constraint's value — it asserts the parser's default. So a rig that declares
-   * `bendPositive: false` and an `ik` timeline that keys only `mix` produce a
-   * constraint that bends the other way for the whole animation, with the field
-   * still in the file and inert: four builds differing only in these flags posed
-   * one pose. So a key that states no flag takes the constraint's from this
-   * map, and the model's ik key holds all three flags in effect (`ModelKey`).
-   * Which of them the file carries is the Spine emitter's: only those that
-   * differ from the per-key default (`emitAnimations`, issue #921), which is
-   * what this map held before — a rig that says nothing and a key that says
-   * nothing already agree, so nothing is written for them.
-   */
-  const ikFlagsInEffect = new Map<string, Record<string, boolean>>();
-  // Which slots can actually show a path, for the path constraint's own check.
-  // Read off the skin tables — the model records the file is emitted from —
-  // rather than the spec, so it answers the question the runtime asks: is
-  // there an attachment of that kind on that slot? (By `kind` since issue #919.)
-  const pathSlots = new Map<string, string[]>();
-  for (const [skinName, table] of skinTables) {
-    for (const [slotName, perSlot] of Object.entries(table)) {
-      for (const att of Object.values(perSlot)) {
-        if (att.kind !== 'path') continue;
-        pathSlots.set(slotName, [...(pathSlots.get(slotName) ?? []), skinName]);
-        break;
-      }
-    }
-  }
-  const constraintCtx: ConstraintContext = {
-    sliderAnimationTheEditorRepoints,
-    boneNames,
-    slotNames: new Set(rig.slots.map((s) => s.name)),
-    pathSlots,
-    animationNames: new Set(Object.keys(motion.animations ?? {})),
-    animationDurations: new Map(Object.entries(motion.animations ?? {}).map(([name, anim]) => [name, anim.duration])),
-  };
-  // Read as the raw records they are on disk: `buildRigConstraint` checks every
-  // field itself, because a spec that came off a file has whatever the author
-  // wrote in it and the union above is a claim about a correct one.
-  for (const spec of (rig.constraints ?? []) as unknown as RigConstraintInput[]) {
-    constraints.push(buildRigConstraint(spec, constraintCtx));
-    declareConstraint(spec.name, spec.type);
-    if (spec.type === 'ik') {
-      // `flag.dflt` is the per-key default, and the constraint's own parser
-      // default is the same value for each of the three
-      // (`PARSER_DEFAULTS['ik constraint']` and `['ik key']` in keyorder.ts).
-      const inEffect: Record<string, boolean> = {};
-      for (const flag of CONSTRAINT_TIMELINES.ik.flags) {
-        const declared = spec[flag.field];
-        inEffect[flag.field] = typeof declared === 'boolean' ? declared : flag.dflt;
-      }
-      ikFlagsInEffect.set(spec.name, inEffect);
-    }
-  }
-  withMotionSource(() => {
-    for (const [name, spec] of Object.entries(motion.physics ?? {})) {
-      // Per kind, like everything else about a constraint name: a rig-declared
-      // `ik` and a tuned `physics` constraint of one name are two objects, and
-      // two PHYSICS constraints of one name are the pair no timeline can tell
-      // apart.
-      if (constraintDeclared.has(constraintAt('physics', name))) {
-        throw new CompileError(
-          `physics constraint "${name}" is declared in both the rig spec and the motion spec's physics table`, 'CE_COMPILE_PHYSICS_DECLARATION_DUPLICATE',
-        );
-      }
-      declareConstraint(name, 'physics');
-      if (!boneNames.has(spec.bone)) {
-        throw new CompileError(`physics constraint "${name}" targets unknown bone "${spec.bone}"`, 'CE_COMPILE_PHYSICS_BONE_UNKNOWN');
-      }
-      // A stop's copy and clamps sit right after the rig constraint that swings
-      // each link (`src/stop.ts`); this table is emitted after every rig
-      // constraint, so a swing here would run after the clamp meant to hold it.
-      const stop = (rig.stops ?? []).find((s) => s.links.includes(spec.bone));
-      if (stop !== undefined) {
-        throw new CompileError(
-          `physics constraint "${name}" drives "${spec.bone}", a link stop "${stop.chain}" holds, from the physics table — ` +
-            "the table is emitted after every rig constraint, past the stop's copy and clamp, which would read the link " +
-            'before this swings it; declare the constraint in the rig spec\'s "constraints"', 'CE_COMPILE_PHYSICS_STOP_ORDER_INVALID',
-        );
-      }
-      // Every component and parameter the table states is held, 0 and the
-      // parser's default included; which of them Spine leaves out is the
-      // emitter's (`emitConstraint`). `components` is the report's list of the
-      // ones that DRIVE, as it always was.
-      const entry: ModelConstraint = { kind: 'physics', name, declaredIn: 'motion', bone: spec.bone };
-      const components: string[] = [];
-      for (const comp of PHYSICS_COMPONENTS) {
-        const v = spec[comp];
-        if (v === undefined) continue;
-        entry[comp] = f32(v);
-        if (v !== 0) components.push(comp);
-      }
-      if (!components.length) {
-        // The parser is happy with this and the constraint does nothing at all.
-        // A23 catches it too; refusing here means it never reaches the gate.
-        throw new CompileError(
-          `physics constraint "${name}" drives no component — set at least one of ${PHYSICS_COMPONENTS.join('/')}`, 'CE_COMPILE_PHYSICS_COMPONENTS_EMPTY',
-        );
-      }
-      for (const [param] of PHYSICS_PARAMS) {
-        const v = spec[param as keyof typeof spec] as number | undefined;
-        if (v === undefined) continue;
-        entry[param] = f32(v);
-      }
-      constraints.push(entry);
-      physicsReport.push({
-        name,
-        bone: spec.bone,
-        components,
-        mix: spec.mix ?? 1,
-        drivesMesh: meshBones.has(spec.bone),
-      });
-    }
-  });
-
-  const combinationProblem = deformSliderCombinationProblem(
-    rig.invariants?.deformSliderCombinations,
-    'invariants.deformSliderCombinations',
-    (name) => constraintKinds.get(name) ?? [],
+  const { constraints, physicsReport } = constraintData;
+  const { animations, declaredDurations, deformTransforms, trackDerivations } = buildAnimations(
+    rig, motion, bones, boneNames, transforms, slotData, constraintData, withMotionSource, refuseKeyOrder, compileTrack,
   );
-  if (combinationProblem !== undefined) throw new CompileError(`${rigPath}: ${combinationProblem}`, 'CE_RIG_DEFORM_SLIDER_COMBINATIONS');
-
-  // -- 5. animations ---------------------------------------------------------
-  const attachmentIndex = indexSlotAttachments(skinTables);
-  // The model's animations, in the motion spec's order; `emitAnimations` keys
-  // them in the editor's at assembly.
-  const animations = new Map<string, CompiledAnimation>();
-  const declaredDurations: Record<string, number> = {};
-  const slotNames = new Set(slots.map((s) => s.name));
-  // Which slots an `rgba2` timeline may be keyed on: the model slots with a
-  // `dark` — the slots the file is emitted from, which `emitSlots` writes each
-  // `dark` of (issue #919) — for the same reason `attachmentIndex` is built off
-  // the skin tables: what the runtime does with a timeline depends on the file,
-  // not on the spec that produced it. A slot whose `dark` never reached the
-  // artifact is a slot the runtime allocates no dark colour for (issue #690).
-  const darkSlots = new Set(slots.filter((s) => s.dark !== undefined).map((s) => s.name));
-
-  withMotionSource(() => {
-    checkMotionGroups(motion);
-    for (const [animName, anim] of Object.entries(motion.animations)) {
-      declaredDurations[animName] = anim.duration;
-      const slotTimelines = new Map<string, ModelTimelines>();
-      const boneTimelines = new Map<string, ModelTimelines>();
-      /**
-       * One table per constraint family, target -> timelines. The physics
-       * timeline that names no constraint is filed under its own target,
-       * `EVERY_GLOBAL_PHYSICS`, in the position its track holds among the
-       * named ones (`CompiledAnimation`).
-       */
-      const familyTimelines: Record<ConstraintTrackFamily, Map<string, ModelTimelines>> = {
-        physics: new Map(),
-        path: new Map(),
-        slider: new Map(),
-      };
-      /** `targets.get(target)`, made on first use — the map keeps the order targets are first keyed in. */
-      const timelinesOf = (targets: Map<string, ModelTimelines>, target: string): ModelTimelines => {
-        let timelines = targets.get(target);
-        if (timelines === undefined) targets.set(target, (timelines = new Map()));
-        return timelines;
-      };
-      const claimed = new Set<string>();
-      let compiledDuration = 0;
-
-      for (const track of anim.tracks) {
-        const family = constraintFamilyOf(track);
-        const isBoneTrack = family === null && track.property in BONE_TRACKS;
-        const targets = resolveTargets(track, motion, animName);
-        // Per-member values are one statement about every member, so they are
-        // resolved for the whole track before any target is compiled — and the
-        // resolved keys are what everything below sees, which is why `v` means
-        // one thing from here down (`MotionValueTrack`).
-        const perMember = resolveMemberTrack(track, animName, targets, bones, trackDerivations);
-        targets.forEach((target, index) => {
-          const resolved = perMember.get(target)!;
-          // The timeline that names no constraint (issue #726). Resolved against
-          // the constraints' own `…Global` flags rather than a name, and refused
-          // when it reaches none — the runtime would walk every physics
-          // constraint, skip each one, and the file would parse and do nothing.
-          const everyGlobal = family === 'physics' && target === EVERY_GLOBAL_PHYSICS;
-          if (everyGlobal && track.physics === undefined) {
-            throw new CompileError(
-              `animation "${animName}": group "${String(track.group)}" lists "${EVERY_GLOBAL_PHYSICS}", which is not a ` +
-                `constraint but the target that names none — write it as the track's \`"physics": "${EVERY_GLOBAL_PHYSICS}"\``, 'CE_COMPILE_PHYSICS_GLOBAL_GROUP_MEMBER',
-            );
-          }
-          if (everyGlobal) {
-            const physics = constraints.filter((one) => one.kind === 'physics');
-            const flag = `${track.property}Global`;
-            const reached =
-              track.property === 'reset'
-                ? physics
-                : physics.filter((one) => one[flag] === true);
-            if (reached.length === 0) {
-              throw new CompileError(
-                `animation "${animName}" keys physics "${EVERY_GLOBAL_PHYSICS}" ${track.property}, the timeline that ` +
-                  `names no constraint and drives every physics constraint ` +
-                  (track.property === 'reset' ? 'the rig has' : `declaring "${flag}": true`) +
-                  ', and ' +
-                  (physics.length === 0
-                    ? 'the rig declares no physics constraint'
-                    : `none of ${physics.map((one) => `"${one.name}"`).join(', ')} does`) +
-                  ' — it would parse and move nothing. ' +
-                  (track.property === 'reset'
-                    ? 'Declare a physics constraint, or remove the track'
-                    : `Set "${flag}": true on the constraints it is for, or key one by name`), 'CE_COMPILE_PHYSICS_GLOBAL_TRACK_INERT',
-              );
-            }
-          } else if (family !== null) {
-            const label = CONSTRAINT_TRACK_FAMILIES[family].label;
-            // Resolved by name AND by type in the parser
-            // (`findConstraint(name, PathConstraintData)`), which returns null on
-            // a type mismatch and makes `readAnimation` throw in the consumer's
-            // process. Named here instead, where the motion file can be named too
-            // — and looked up the same way, so a rig that declares `leg` under two
-            // kinds sends each track to its own constraint.
-            if (!constraintDeclared.has(constraintAt(family, target))) {
-              const kinds = constraintKinds.get(target) ?? [];
-              if (kinds.length > 0) {
-                throw new CompileError(
-                  `animation "${animName}" keys "${target}" as a ${label}, but the rig declares it as a "${kinds.join('"/"')}" ` +
-                    'constraint — a timeline group resolves its target by name AND type, misses, and the loader throws', 'CE_COMPILE_CONSTRAINT_TRACK_TYPE_MISMATCH',
-                );
-              }
-              const known = constraintNamesOfKind.get(family) ?? [];
-              throw new CompileError(
-                `animation "${animName}" keys unknown ${label} "${target}"` +
-                  (known.length ? ` (the rig declares: ${known.join(', ')})` : `, and the rig declares no ${family} constraint at all`), 'CE_COMPILE_CONSTRAINT_TRACK_TARGET_UNKNOWN',
-              );
-            }
-          } else if (isBoneTrack) {
-            if (!boneNames.has(target)) {
-              throw new CompileError(`animation "${animName}" keys unknown bone "${target}"`, 'CE_COMPILE_ANIMATION_BONE_UNKNOWN');
-            }
-          } else if (!slotNames.has(target)) {
-            throw new CompileError(`animation "${animName}" targets unknown slot "${target}"`, 'CE_COMPILE_ANIMATION_SLOT_UNKNOWN');
-          }
-          // A timeline is a kind, a name and a property — `physics.leg.mix` and
-          // `path.leg.mix` are two timelines on two constraints, so the claim
-          // carries the family the target was resolved in (issue #692). The
-          // sentence still names the pair the author wrote.
-          const claim = `${family ?? (isBoneTrack ? 'bone' : 'slot')} ${target}.${track.property}`;
-          if (claimed.has(claim)) {
-            throw new CompileError(
-              `animation "${animName}" has two tracks on ${target}.${track.property}; merge them into one track`, 'CE_COMPILE_ANIMATION_TRACK_DUPLICATE',
-            );
-          }
-          claimed.add(claim);
-          // Two colour timelines of one slot that pose a shared channel are not
-          // two layers of it: each poses its channels at every time, the setup
-          // value before its first key included, so the one the file states
-          // later overwrites the other everywhere (`SLOT_COLOR_CHANNELS`). The
-          // claim above cannot see it — `rgba` and `alpha` are two properties —
-          // and before issue #730 nothing could reach it, because `rgba` and
-          // `rgba2` were the only two and a slot keying both was already a
-          // slot keying its light colour twice. Raised before any key is shaped:
-          // the fault is the pair, not a key.
-          if (family === null && !isBoneTrack) {
-            const mine = SLOT_COLOR_CHANNELS[track.property] ?? [];
-            for (const other of slotTimelines.get(target)?.keys() ?? []) {
-              const shared = (SLOT_COLOR_CHANNELS[other] ?? []).filter((channel) => mine.includes(channel));
-              if (shared.length === 0) continue;
-              throw new CompileError(
-                `animation "${animName}" slot "${target}": tracks "${other}" and "${track.property}" both key the slot's ` +
-                  `${shared.map((channel) => CHANNEL_WORDS[channel]).join(' and ')} — a colour timeline poses its ` +
-                  'channels at every time, its setup value before its first key included, so the one the file states ' +
-                  'later overwrites the other everywhere and the first one\'s keys there are read by nothing. Key each ' +
-                  'channel once: "rgb" and "alpha" move the light colour\'s two halves on their own key times, "rgba" ' +
-                  'moves them together, and "rgb2" / "rgba2" add the dark colour', 'CE_COMPILE_COLOUR_TRACK_CHANNEL_OVERLAP',
-              );
-            }
-          }
-
-          const shift = (track.lag ?? 0) + (track.stagger ?? 0) * index;
-          const keys =
-            family !== null
-              ? compileValueTrack(
-                  refuseKeyOrder,
-                  resolved,
-                  motion,
-                  animName,
-                  anim.duration,
-                  target,
-                  shift,
-                  CONSTRAINT_TRACK_FAMILIES[family].tracks,
-                  CONSTRAINT_TRACK_FAMILIES[family].label,
-                )
-              : isBoneTrack
-                ? compileValueTrack(refuseKeyOrder, resolved, motion, animName, anim.duration, target, shift, BONE_TRACKS, 'bone')
-                : compileTrack(resolved, motion, animName, anim.duration, target, shift, attachmentIndex, darkSlots);
-          for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
-          // The every-global physics timeline under its own target, `*`
-          // (`everyGlobal`); the empty name is the Spine emitter's spelling.
-          if (family !== null) timelinesOf(familyTimelines[family], target).set(track.property, keys);
-          else if (isBoneTrack) timelinesOf(boneTimelines, target).set(track.property, keys);
-          else timelinesOf(slotTimelines, target).set(track.property, keys);
-        });
-      }
-
-      // -- constraint timelines: one unnamed timeline per constraint ---------
-      //
-      // `ik` and `transform` sit beside `tracks` rather than in it because their
-      // keys carry named fields instead of one `v` — see `MotionAnimation.ik`.
-      // The target is resolved by name AND by type: `findConstraint(name,
-      // IkConstraintData)` misses a transform constraint of the same name and the
-      // parser throws in the consumer's process, so the mismatch is named here.
-      const constraintTimelines: Record<'ik' | 'transform', Map<string, ModelKey[]>> = {
-        ik: new Map(),
-        transform: new Map(),
-      };
-      for (const group of ['ik', 'transform'] as const) {
-        // The array, the entries and their `constraint` names are shapes, so
-        // they are `parseMotionSpec`'s; what is left here needs the rig's
-        // constraint table.
-        const tracks: Array<MotionIkTrack | MotionTransformTrack> = anim[group] ?? [];
-        for (const track of tracks) {
-          const name = track.constraint;
-          if (!constraintDeclared.has(constraintAt(group, name))) {
-            const kinds = constraintKinds.get(name) ?? [];
-            if (kinds.length > 0) {
-              throw new CompileError(
-                `animation "${animName}" keys "${name}" as ${group === 'ik' ? 'an' : 'a'} ${group} constraint, but the rig declares it as a ` +
-                  `"${kinds.join('"/"')}" constraint — the parser looks a timeline's target up by name AND type, misses, and throws`, 'CE_COMPILE_CONSTRAINT_TIMELINE_TYPE_MISMATCH',
-              );
-            }
-            const known = constraintNamesOfKind.get(group) ?? [];
-            throw new CompileError(
-              `animation "${animName}" keys unknown ${group} constraint "${name}"; ` +
-                (known.length
-                  ? `the rig declares ${group} constraint(s): ${known.join(', ')}`
-                  : `the rig declares no ${group} constraint at all`), 'CE_COMPILE_CONSTRAINT_TIMELINE_TARGET_UNKNOWN',
-            );
-          }
-          if (constraintTimelines[group].has(name)) {
-            throw new CompileError(
-              `animation "${animName}" has two ${group} timelines on constraint "${name}"; ` +
-                'the group holds one timeline per constraint, so merge them into one', 'CE_COMPILE_CONSTRAINT_TIMELINE_DUPLICATE',
-            );
-          }
-          const keys = compileConstraintTrack(
-            refuseKeyOrder,
-            group,
-            track,
-            motion,
-            animName,
-            anim.duration,
-            // The ik table, asked only by the ik group: `leg` may also be a
-            // transform constraint, and a transform key set carries no flag for
-            // the rig's booleans to be stamped onto (issue #692).
-            group === 'ik' ? (ikFlagsInEffect.get(name) ?? {}) : {},
-          );
-          for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
-          constraintTimelines[group].set(name, keys);
-        }
-      }
-
-      // -- deform timelines: keyed on a skin/slot/attachment triple ----------
-      // skin -> slot -> attachment -> its `deform` and `sequence` keys: the two
-      // timelines an attachment can carry, which is why the last level exists.
-      const deformTimelines = new Map<string, Map<string, Map<string, ModelAttachmentTimelines>>>();
-      /** The triple's entry, made on first use in the order triples are first keyed. */
-      const attachmentTimelinesOf = (skin: string, slot: string): Map<string, ModelAttachmentTimelines> => {
-        let bySlot = deformTimelines.get(skin);
-        if (bySlot === undefined) deformTimelines.set(skin, (bySlot = new Map()));
-        let byAttachment = bySlot.get(slot);
-        if (byAttachment === undefined) bySlot.set(slot, (byAttachment = new Map()));
-        return byAttachment;
-      };
-      const deformTracks: MotionDeformTrack[] = anim.deform ?? [];
-      for (const track of deformTracks) {
-        const skinName = track.skin ?? 'default';
-        const at = `animation "${animName}" deform ${skinName}/${String(track.slot)}/${String(track.attachment)}`;
-        const table = skinTables.get(skinName);
-        if (!table) {
-          throw new CompileError(
-            `${at}: this rig emits no skin called "${skinName}" (it emits: ${[...skinTables.keys()].join(', ')})`, 'CE_COMPILE_ATTACHMENT_TIMELINE_SKIN_UNKNOWN',
-          );
-        }
-        const perSlot = table[track.slot];
-        if (!perSlot) {
-          throw new CompileError(
-            `${at}: skin "${skinName}" gives slot "${String(track.slot)}" no attachments` +
-              (slotNames.has(track.slot) ? '' : ', and this rig does not declare that slot at all'), 'CE_COMPILE_ATTACHMENT_TIMELINE_SLOT_EMPTY',
-          );
-        }
-        const attachment = perSlot[track.attachment];
-        if (!attachment) {
-          throw new CompileError(
-            `${at}: slot "${track.slot}" in skin "${skinName}" has no attachment "${String(track.attachment)}" ` +
-              `(it has: ${Object.keys(perSlot).join(', ')})`, 'CE_COMPILE_ATTACHMENT_TIMELINE_ATTACHMENT_UNKNOWN',
-          );
-        }
-        if (deformTimelines.get(skinName)?.get(track.slot)?.has(track.attachment)) {
-          throw new CompileError(`${at}: two deform timelines on one attachment; merge them into one`, 'CE_COMPILE_DEFORM_TIMELINE_DUPLICATE');
-        }
-        const sampledDepth = attachmentDepths.get(`${skinName}/${track.slot}/${track.attachment}`);
-        const keys = compileDeformTrack(
-          refuseKeyOrder,
-          track,
-          motion,
-          animName,
-          anim.duration,
-          {
-            ...deformGeometryOf(attachment, at, transforms),
-            depth: (Array.isArray(sampledDepth) ? sampledDepth : sampledDepth?.z) ?? null,
-            soft: attachmentSoftMasks.get(`${skinName}/${track.slot}/${track.attachment}`) ?? null,
-          },
-          deformTransforms,
-          sampledDepth !== undefined && !Array.isArray(sampledDepth) ? sampledDepth.geometry : null,
-        );
-        for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
-        attachmentTimelinesOf(skinName, track.slot).set(track.attachment, { deform: keys });
-      }
-
-      // -- sequence timelines: the other attachment timeline (issue #729) -----
-      // Same triple, same table: `readAnimation` reads both names out of one
-      // attachment map, and one attachment may carry both. `deform` is written
-      // first where both exist, which is the order the parser tests them in.
-      const sequenceTracks: MotionSequenceTrack[] = anim.sequence ?? [];
-      for (const track of sequenceTracks) {
-        const skinName = track.skin ?? 'default';
-        const at = `animation "${animName}" sequence ${skinName}/${String(track.slot)}/${String(track.attachment)}`;
-        const table = skinTables.get(skinName);
-        if (!table) {
-          throw new CompileError(
-            `${at}: this rig emits no skin called "${skinName}" (it emits: ${[...skinTables.keys()].join(', ')})`, 'CE_COMPILE_ATTACHMENT_TIMELINE_SKIN_UNKNOWN',
-          );
-        }
-        const perSlot = table[track.slot];
-        if (!perSlot) {
-          throw new CompileError(
-            `${at}: skin "${skinName}" gives slot "${String(track.slot)}" no attachments` +
-              (slotNames.has(track.slot) ? '' : ', and this rig does not declare that slot at all'), 'CE_COMPILE_ATTACHMENT_TIMELINE_SLOT_EMPTY',
-          );
-        }
-        const attachment = perSlot[track.attachment];
-        if (!attachment) {
-          throw new CompileError(
-            `${at}: slot "${track.slot}" in skin "${skinName}" has no attachment "${String(track.attachment)}" ` +
-              `(it has: ${Object.keys(perSlot).join(', ')})`, 'CE_COMPILE_ATTACHMENT_TIMELINE_ATTACHMENT_UNKNOWN',
-          );
-        }
-        const keys = compileSequenceTrack(refuseKeyOrder, track, anim.duration, attachment, at);
-        for (const key of keys) compiledDuration = Math.max(compiledDuration, key.time);
-        const slot = attachmentTimelinesOf(skinName, track.slot);
-        if (slot.get(track.attachment)?.sequence) {
-          throw new CompileError(`${at}: two sequence timelines on one attachment; merge them into one`, 'CE_COMPILE_SEQUENCE_TIMELINE_DUPLICATE');
-        }
-        slot.set(track.attachment, { ...(slot.get(track.attachment) ?? {}), sequence: keys });
-      }
-
-      const drawOrder = anim.drawOrder ? compileDrawOrder(refuseKeyOrder, anim.drawOrder, animName, anim.duration, slots) : [];
-      for (const key of drawOrder) compiledDuration = Math.max(compiledDuration, key.time);
-
-      const eventKeys = anim.events ? compileEvents(anim.events, animName, anim.duration, rig.events ?? {}) : [];
-      // An event timeline counts towards the animation's length the same as any
-      // other: `readAnimation` takes the duration from the longest timeline it
-      // built, and `EventTimeline.getDuration()` is its last frame like the rest.
-      for (const key of eventKeys) compiledDuration = Math.max(compiledDuration, key.time);
-
-      // Rule 4: the declared duration is verified, because skeleton JSON does not
-      // carry one — the loader takes the max key time.
-      //
-      // This arm is about the DECLARED DURATION being wrong, so it compares one
-      // number per animation and tolerates a frame of it. The other arm —
-      // `checkKeyTime`, above, per key — is about a key landing past the end, and
-      // a frame is 16,667 times too coarse to see one. Both are needed: this one
-      // catches an animation that stops a second early, and only that one catches
-      // a key on a track whose neighbour already sits on the declared duration.
-      if (Math.abs(compiledDuration - anim.duration) > FRAME) {
-        throw new CompileError(
-          `animation "${animName}" declares duration ${anim.duration}s but its last key is at ${compiledDuration}s`, 'CE_COMPILE_ANIMATION_DURATION_MISMATCH',
-        );
-      }
-      // The model's record of the animation. Which groups the file carries, in
-      // what order and under what spelling is the Spine emitter's
-      // (`emitAnimation`: `readAnimation`'s reading order, each group only when
-      // non-empty).
-      animations.set(animName, {
-        duration: anim.duration,
-        bones: boneTimelines,
-        slots: slotTimelines,
-        constraints: {
-          ik: constraintTimelines.ik,
-          transform: constraintTimelines.transform,
-          path: familyTimelines.path,
-          physics: familyTimelines.physics,
-          slider: familyTimelines.slider,
-        },
-        attachments: deformTimelines,
-        drawOrder,
-        events: eventKeys,
-      });
-    }
-  });
 
   // -- 6. assemble -----------------------------------------------------------
   //

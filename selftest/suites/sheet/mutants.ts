@@ -1,4 +1,8 @@
-import { sheetPackFaults, SHEET_PADDING } from '../../../src/sheet.ts';
+import { Plate } from '../../../tools/plate.ts';
+import {
+  buildSheetSet, sheetPackFaults, SHEET_PADDING, SHEET_PAGE_SIZE, SheetInvariantError,
+  SheetUsageError, trimTransparentFrame, verifySheetPack, type SheetSetPack,
+} from '../../../src/sheet.ts';
 import { ORIGIN, type SheetFixture, type PackFixture } from './fixture.ts';
 
 export function checkPackMutants(say: (name: string, ok: boolean, detail: string, why: string) => void, fixture: SheetFixture, packs: PackFixture): void {
@@ -108,4 +112,89 @@ export function checkPackMutants(say: (name: string, ok: boolean, detail: string
       ORIGIN,
     );
   }
+
+  checkSheetBoundaries(say);
+}
+
+// Blank frames make malformed cells indistinguishable from valid cells by
+// pixels alone. Keep both frames on one page so we can also break membership.
+function blankPack(): SheetSetPack {
+  return buildSheetSet({
+    rigName: 'constructor', setName: '__proto__', animation: '__proto__', fps: 12, maxSide: 8,
+    viewport: { minX: 1, minY: 1, maxX: 9, maxY: 9, width: 8, height: 8, scale: 1 },
+    frames: [{ index: 0, time: 0, pieces: [] }, { index: 1, time: 1 / 12, pieces: [] }],
+    atlasPages: new Map(),
+    pageEdges: 'free',
+  });
+}
+
+function checkSheetBoundaries(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const why = 'issue #1968: sheet verification must cover every rendered frame even when the canvas is transparent';
+  const badSizes: string[] = [];
+  for (const width of [0, NaN, 0.5]) {
+    try {
+      trimTransparentFrame(new Plate(width, 1));
+      badSizes.push(`${width}x1 accepted`);
+    } catch (error) {
+      if (!(error instanceof SheetUsageError && error.message.includes(`trim source is ${width}x1, required positive`))) {
+        badSizes.push(String(error));
+      }
+    }
+  }
+  say('SH26_INVALID_TRIM_DIMENSIONS_ARE_NOT_EMPTY_SENTINELS', badSizes.length === 0,
+    badSizes.join(', ') || 'zero, nonfinite and fractional widths refused by value', why);
+
+  function refusal(mutate: (pack: SheetSetPack) => void, ...required: string[]): string[] {
+    const pack = blankPack();
+    mutate(pack);
+    try {
+      verifySheetPack(pack.pages, pack.manifest, pack.untrimmedPlates, pack.setName);
+      return [`accepted, expected ${required.join(', ')}`];
+    } catch (error) {
+      if (error instanceof SheetInvariantError && required.every(part => error.message.includes(part))) return [];
+      return [`expected ${required.join(', ')}, got ${String(error)}`];
+    }
+  }
+  function check(name: string, ...problems: string[][]): void {
+    const failures = problems.flat();
+    say(name, failures.length === 0, failures.join(' / ') || `${problems.length} named refusal(s)`, why);
+  }
+  check('SH27_MISSING_REFERENCE_CANNOT_SKIP_RECONSTRUCTION',
+    refusal(p => { delete p.untrimmedPlates[1]; }, 'expectedUntrimmed[1]', 'required a rendered canvas', 'f0001'));
+  check('SH28_MANIFEST_CANNOT_RELAX_GUTTER_OR_PAGE_LIMITS',
+    refusal(p => { p.manifest.padding = 0; }, `manifest.padding is 0, required ${SHEET_PADDING}`),
+    refusal(p => { p.manifest.pageSize *= 2; }, `manifest.pageSize is ${2 * SHEET_PAGE_SIZE}, required ${SHEET_PAGE_SIZE}`));
+  check('SH29_ANIMATION_MUST_BE_AN_OWN_KEY',
+    refusal(p => {
+      const { json } = p.pages[0];
+      json.animations = Object.create(json.animations);
+    }, 'animations["constructor/__proto__"]', 'missing own key', 'required own frame key array'));
+  check('SH30_MANIFEST_PAGE_MEMBERSHIP_AND_ROWS_MUST_BE_COMPLETE',
+    refusal(p => {
+      const page = p.manifest.pages[0];
+      page.frames = [page.frames[0], page.frames[0]];
+    }, 'manifest.pages[0].frames', 'required', 'f0001'),
+    refusal(p => { delete p.manifest.pages[0]; }, 'manifest.pages[0]', 'required page record'),
+    refusal(p => { delete p.manifest.frames[0]; }, 'manifest.frames[0]', 'required frame', 'f0000'));
+  check('SH31_NONFINITE_ANCHOR_CANNOT_PASS_DRIFT_CHECK',
+    refusal(p => {
+      const f = p.manifest.frames[0];
+      f.anchor.x = p.pages[f.page].json.frames[f.key].anchor.x = NaN;
+    }, 'f0000', 'anchor (NaN,', 'required finite coordinates'));
+  check('SH32_EMPTY_FRAME_STILL_NEEDS_POSITIVE_CELL_DIMENSIONS',
+    ...[0, -1, NaN].map(width => refusal(p => {
+      const f = p.manifest.frames[0];
+      const row = p.pages[f.page].json.frames[f.key];
+      f.frame.w = f.spriteSourceSize.w = row.frame.w = row.spriteSourceSize.w = width;
+    }, 'f0000', `${width}x1`, 'positive safe integer pixel dimensions')));
+  check('SH33_NONFINITE_FRAME_TIME_CANNOT_SERIALIZE_AS_NULL',
+    refusal(p => { p.manifest.frames[0].time = Infinity; }, 'manifest.frames[0].time is Infinity', 'required finite seconds'));
+  check('SH34_SAMPLED_AND_TABLE_COUNTS_MUST_MATCH_THE_MANIFEST',
+    refusal(p => { p.manifest.sampled++; }, 'manifest.sampled is 3', 'required a matching positive count'),
+    refusal(p => {
+      p.manifest.frames.pop();
+      p.untrimmedPlates.pop();
+      p.manifest.sampled--;
+      p.manifest.duration = 0;
+    }, 'sheet tables have 2 distinct frame keys', 'required 1'));
 }

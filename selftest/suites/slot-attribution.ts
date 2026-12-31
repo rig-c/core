@@ -1,4 +1,4 @@
-import { componentField, matchSlots } from '../../src/check.ts';
+import { CheckError, componentField, matchSlots } from '../../src/check.ts';
 import { isContent } from '../../src/framing.ts';
 import { BACKGROUND, EMPTY_FOOTPRINT, fill, type Footprint } from '../../src/render.ts';
 import { Plate, type RGBA } from '../../tools/plate.ts';
@@ -18,7 +18,7 @@ import { Plate, type RGBA } from '../../tools/plate.ts';
 // pixel was below the set's mean, and the drift was the distance from the course's
 // centroid to a five-part blob's.
 //
-// ⚠️ These two controls draw their own reference frame instead of using the
+// ⚠️ These controls draw their own reference frame instead of using the
 // corpus, and that is the point: the defect is a property of the REFERENCE's
 // labelling, so it needs a blob one part dominates, and no committed frame set
 // that the check suite already uses has one. Drawn here, the whole thing is
@@ -173,5 +173,80 @@ export function runSlotSuite(): number {
         `tracks ${JSON.stringify(separateTracks.map((t) => ({ slot: t.slot, method: t.method, drift: t.drift })))}`,
     );
   }
+
+  function refuses(id: string, expected: string, read: () => unknown): void {
+    let found = 'returned a result';
+    try {
+      read();
+    } catch (error) {
+      if (error instanceof CheckError && error.message === expected) {
+        console.log(`  PASS  ${id}  (${expected})`);
+        return;
+      }
+      found = String(error);
+    }
+    bad++;
+    console.log(`  FAIL  ${id}  expected CheckError "${expected}", found ${found}`);
+  }
+
+  // NaN bypassed the nearest-distance comparison and left a measured NaN drift.
+  const candidate = (foot: Footprint) => matchSlots(new Map([['wide', foot]]), separate, null);
+  refuses('SA03_NONFINITE_CENTROID', 'slot "wide" footprint.cx is NaN, expected a finite coordinate',
+    () => candidate({ ...wide, cx: NaN }));
+  refuses('SA04_NEGATIVE_COVERAGE', 'slot "wide" footprint.pixels is -1, expected a finite non-negative weight',
+    () => candidate({ ...wide, pixels: -1 }));
+  refuses('SA05_INFINITE_BOUND', 'slot "wide" footprint.maxX is Infinity, expected a finite coordinate',
+    () => candidate({ ...wide, maxX: Infinity }));
+  refuses('SA06_NONFINITE_BACKGROUND', 'reference background[0] is NaN, expected a finite channel in 0..255',
+    () => componentField(inkFrame([SLOT_WIDE]), [NaN, 0, 0, 255]));
+
+  // Hiding the small slot's label must never reinstate the false drift from SA01.
+  const pair = new Map([['wide', wide], ['small', small]]);
+  const components = merged.components.slice();
+  const hole = components.length;
+  components.length += 1;
+  refuses('SA07_SPARSE_COMPONENTS',
+    `reference component[${hole}] is undefined, expected a pixel count, centroid and bounds`,
+    () => matchSlots(pair, { ...merged, components }, null));
+  const x = Math.floor(small.cx);
+  const y = Math.floor(small.cy);
+  const at = y * merged.width + x;
+  refuses('SA08_TRUNCATED_LABEL_MAP',
+    `reference field ${merged.width} by ${merged.height} has ${at} labels, expected ${merged.width * merged.height}`,
+    () => matchSlots(pair, { ...merged, labels: merged.labels.slice(0, at) }, null));
+  const labels = merged.labels.slice();
+  labels[at] = merged.components.length;
+  refuses('SA09_UNKNOWN_COMPONENT_LABEL',
+    `reference label at (${x}, ${y}) is ${labels[at]}, expected -1 or an index into ${merged.components.length} component(s)`,
+    () => matchSlots(pair, { ...merged, labels }, null));
+
+  const named = matchSlots(new Map([
+    ['constructor', { ...wide, pixels: wide.pixels - 0.5 }],
+    ['__proto__', apart],
+    ['', EMPTY_FOOTPRINT],
+  ]), separate, null);
+  const byName = new Map(named.tracks.map((track) => [track.slot, track]));
+  const namesOk = named.matchedComponents === 2 && byName.size === 3 &&
+    byName.get('constructor')?.drift === 0 && byName.get('__proto__')?.drift === 0 &&
+    byName.get('')?.candidate === null;
+  if (namesOk) console.log('  PASS  SA10_LITERAL_SLOT_NAMES_AND_FRACTIONAL_COVERAGE');
+  else {
+    bad++;
+    console.log(`  FAIL  SA10_LITERAL_SLOT_NAMES_AND_FRACTIONAL_COVERAGE  ${JSON.stringify(named)}`);
+  }
+
+  refuses('SA11_NONFINITE_REFERENCE_CENTROID', 'reference component[0].cy is Infinity, expected a finite coordinate',
+    () => matchSlots(pair, { ...merged, components: [{ ...blob, cy: Infinity }] }, null));
+  refuses('SA12_TEMPLATE_BACKGROUND_ALPHA', 'template background[3] is NaN, expected a finite channel in 0..255',
+    () => matchSlots(pair, merged, {
+      frame: { index: 0, time: 0, pieces: [] },
+      pages: new Map(),
+      viewport: { ...SLOT_FRAME, minX: 0, minY: 0, maxX: SLOT_FRAME.width, maxY: SLOT_FRAME.height, scale: 1 },
+      background: [0, 0, 0, NaN],
+      reference: inkFrame([SLOT_WIDE, SLOT_SMALL]),
+    }));
+  refuses('SA13_COLLAPSED_DRAWN_BOUNDS',
+    `slot "wide" footprint bounds span 0 by ${wide.maxY - wide.minY}, expected finite positive spans for drawn pixels`,
+    () => candidate({ ...wide, maxX: wide.minX }));
   return bad;
 }

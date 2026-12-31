@@ -712,6 +712,137 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       );
     });
 
+    // Direct users of SkinningCarry can start from a different candidate than the source.
+    const triangleCarry = () => {
+      const source: SourceMesh = {
+        points: [[0, 0], [0, 4], [4, 0]], uvs: [0, 0, 0, 1, 1, 0], hull: 3, triangles: [0, 1, 2],
+        weights: ['__proto__', 'constructor', '__proto__'].map((bone) => [{ bone, weight: 1 }]),
+      };
+      const mesh = {
+        pos: source.points.slice(), uv: source.points.map(([x, y]): [number, number] => [x / 4, y / 4]),
+        weights: structuredClone(source.weights!),
+      };
+      const envelope: SkinningEnvelope = { reference: '__proto__', bones: [{ bone: 'constructor', linear: 1, pivot: [0, 0], translation: 2 }] };
+      const start = (triangles: Array<[number, number, number]> = [[0, 1, 2]], interior = true) =>
+        new SkinningCarry('triangle', mesh, source.points.length, triangles, source, envelope, Uint8Array.of(Number(interior), 0, 0, 0), 2, 2, { width: 4, height: 4 });
+      return { source, mesh, envelope, start };
+    };
+
+    mcGuard('MQ204', () => {
+      const { source, mesh, envelope, start } = triangleCarry();
+      const probes: string[] = [];
+      envelope.bones[0].pivot = [1e200, 0];
+      const overflow = start().reading();
+      if (overflow.state !== 'refused' || overflow.reason !== 'SKINNING_RESIDUAL_NONFINITE: triangle sample 0 has residual NaN; required a finite bound in drawing px on the r6 grid') {
+        probes.push(`overflow: ${JSON.stringify(overflow)}`);
+      }
+      envelope.bones[0].pivot = [1e40, 0];
+      const finite = start().reading();
+      if (finite.state !== 'measured' || finite.value !== 0) probes.push(`finite: ${JSON.stringify(finite)}`);
+      envelope.bones[0].pivot = [0, 0];
+      for (const weight of [NaN, Infinity, -0.25]) {
+        mesh.weights[0] = [{ bone: '__proto__', weight }, { bone: 'constructor', weight: 1 - weight }];
+        const r = start().reading();
+        if (r.state !== 'refused' || r.reason !== `SKINNING_WEIGHT_INVALID: triangle: candidate vertex 0 binds bone "__proto__" with weight ${weight}; required a finite share, 0 or more`) {
+          probes.push(`${weight}: ${JSON.stringify(r)}`);
+        }
+      }
+      mesh.weights[0] = [];
+      const empty = start().reading();
+      if (empty.state !== 'refused' || !empty.reason.startsWith('SKINNING_WEIGHT_SUM: triangle: candidate vertex 0') || !empty.reason.includes('sum to 0; required 1')) probes.push(JSON.stringify(empty));
+      envelope.bones[0].linear = 0; // Isolate the translation at the fully rebound hull vertex.
+      mesh.weights[0] = [{ bone: 'constructor', weight: 0.25 }, { bone: 'constructor', weight: 0.75 }];
+      const check = start().compareWithFull({ ...source, weights: mesh.weights });
+      if (!check.equal || check.full.max !== envelope.bones[0].translation) probes.push(JSON.stringify(check));
+      const malformed = (path: string, create: () => SkinningCarry = start, code = 'REDUCE_INPUT_MISSING'): void => {
+        try {
+          create();
+          probes.push(`accepted ${path}`);
+        } catch (err) {
+          if (!(err instanceof Error) || !err.message.startsWith(`${code}: triangle:`) || !err.message.includes(path) || !err.message.includes('required')) probes.push(String(err));
+        }
+      };
+      malformed('artBits has 0 entries for 2x2', () => new SkinningCarry('triangle', mesh, source.points.length,
+        [[0, 1, 2]], source, envelope, new Uint8Array(0), 2, 2, { width: 4, height: 4 }), 'REDUCE_MASK_SIZE');
+      source.hull = source.points.length + 1;
+      malformed(`source.hull is ${source.hull}`);
+      source.hull = source.points.length;
+      const last = mesh.uv.pop()!;
+      malformed('candidate has 4 UV coordinates for 3 points');
+      mesh.uv.push(last);
+      delete mesh.weights[0][0];
+      malformed('candidate vertex 0 binding 0 is undefined');
+      mesh.weights[0] = source.weights![0];
+      envelope.bones.push(envelope.bones[0]);
+      malformed('envelope.bones[1].bone "constructor" is declared twice');
+      say(
+        'MQ204_CARRY_CHECKS_BINDINGS_AND_THE_IDENTITY_LEVER_BEFORE_REPORTING_ZERO',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'identity refused overflow, retained finite double, accumulated duplicate shares by name and refused invalid bindings and duplicate declarations'),
+        'equal terms can multiply zero by infinity, and a binding omitted by interpolation can otherwise look like an exact match',
+      );
+    });
+
+    mcGuard('MQ205', () => {
+      const { source, mesh, start } = triangleCarry();
+      const c = start();
+      const probes: string[] = [];
+      mesh.pos.push([0, 2]);
+      mesh.uv.push([0, 0.5]);
+      mesh.weights.push([{ bone: '__proto__', weight: 1 }]);
+      for (const axis of [mesh.pos, mesh.uv]) {
+        for (const x of [NaN, Infinity]) {
+          axis[3][0] = x;
+          const trial = c.trial([[0, 1, 2], [0, 1, 3]]);
+          if (trial.state !== 'refused' || !trial.reason.startsWith('SKINNING_SETUP_MISMATCH: triangle:') || !trial.reason.includes(String(x)) || !trial.reason.includes('required within')) {
+            probes.push(`${x}: ${JSON.stringify(trial)}`);
+          }
+          c.rollback();
+          if (!c.compareWithFull(source).equal) probes.push('rollback changed the source reading');
+          axis[3][0] = 0;
+        }
+      }
+      const sparse = c.trial(new Array<[number, number, number]>(1));
+      if (sparse.state !== 'refused' || !sparse.reason.includes('triangle 0 is undefined; required three vertex indices')) probes.push(JSON.stringify(sparse));
+      c.rollback();
+      const valid = c.trial([[0, 1, 2], [0, 1, 3]]);
+      c.commit();
+      const candidate = { ...source, points: mesh.pos, uvs: mesh.uv.flat(), triangles: [...source.triangles, 0, 1, 3], weights: mesh.weights };
+      if (valid.state !== 'measured' || valid.value !== 0 || !c.compareWithFull(candidate).equal) probes.push(JSON.stringify(valid));
+      say(
+        'MQ205_CARRY_CHECKS_INSERTED_COORDINATES_EVEN_WHEN_NO_SAMPLE_READS_THE_VERTEX',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'non-finite point and UV refused, same vertex checked again after rollback, finite collinear insertion retained zero'),
+        'a dead triangle cannot expose malformed setup through sample arithmetic',
+      );
+    });
+
+    mcGuard('MQ206', () => {
+      const { start, source } = triangleCarry();
+      const copies: Array<[number, number, number]> = [[0, 1, 2], [1, 2, 0]];
+      const c = start();
+      const overlap = c.trial(copies);
+      c.rollback();
+      const followed = start();
+      followed.trial(copies);
+      followed.commit();
+      const committed = followed.reading();
+      const hull = start(copies, false);
+      const before = hull.reading();
+      const removed = hull.trial([]);
+      hull.commit();
+      const after = hull.compareWithFull({ ...source, triangles: [] });
+      const held = overlap.state === 'refused' && overlap.reason.startsWith('SKINNING_UV_CARRIER_NOT_UNIQUE:') &&
+        committed.state === 'refused' && committed.reason === overlap.reason &&
+        overlap.reason.includes('uv (0.25, 0.25)') && overlap.reason.includes('required one carrier') && c.compareWithFull(source).equal &&
+        before.state === 'measured' && before.value === 0 && removed.state === 'not-measurable' && after.equal && after.full.uncarried === source.hull;
+      say(
+        'MQ206_REPEATED_TRIANGLE_KEYS_NEITHER_HIDE_OVERLAPS_NOR_STRAND_SAMPLES_AFTER_REMOVAL',
+        held, JSON.stringify({ overlap, committed, before, removed, after }),
+        'a shared hull vertex has one carrier, an interior overlap has none to choose, and removing both copies must remove every carrier',
+      );
+    });
+
     mcGuard('MQ132', () => {
       const probes: string[] = [];
       const ramp = skCase('ramp, strict');

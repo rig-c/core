@@ -25,7 +25,7 @@ export function refsDisagreement(at: string, a: { refList: string[] }, b: { refL
   const spell = (names: string[] | undefined): string =>
     names === undefined ? 'none' : names.map((n) => JSON.stringify(n)).join(', ');
   const parts = fields
-    .filter((f) => (af.get(f) ?? []).join(' ') !== (bf.get(f) ?? []).join(' '))
+    .filter((f) => JSON.stringify(af.get(f)) !== JSON.stringify(bf.get(f)))
     .map((f) => `${f} ${spell(af.get(f))} vs ${spell(bf.get(f))}`);
   return `${at}: ${parts.join(', ')}`;
 }

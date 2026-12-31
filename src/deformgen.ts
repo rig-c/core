@@ -36,13 +36,13 @@
  *    which model produced the numbers: `wavelength: 0`, a determinant at or
  *    below 0, a radius that falls inside the part. Since issue #350 that extends
  *    one step later, to a model whose parameters are each legal and whose
- *    *evaluation* is an all-zero run — the refusal at the bottom of
- *    `evaluateDeformTransform`, whose whole difficulty is telling that apart
+ *    *evaluation* is an all-zero run — the refusal in
+ *    `transformReport`, whose whole difficulty is telling that apart
  *    from a key that means the identity and says so.
  *
  * ## Determinism
  *
- * Every closed form below is a fixed sequence of float64 operations over
+ * Every closed form here is a fixed sequence of float64 operations over
  * numbers read from the spec, in vertex order, with no iteration over an
  * unordered set. The caller quantises with the compiler's `onModelGrid` — a
  * model's own 1e-6 resolution, ending in the float32 name every emitted number
@@ -56,12 +56,11 @@
  */
 
 import { CompileError } from './errors.ts';
-import { hypot2 } from './numeric.ts';
 import { RIG_INFLUENCE_SHAPES } from './rig.ts';
-import { maskWeights, rampWeights } from './deformgen/envelope.ts';
-import { sampleAffine, sampleBend, sampleWave } from './deformgen/planar.ts';
-import { largestOffset, type ModelReading, type Samples } from './deformgen/sampling.ts';
-import { projectTurn } from './deformgen/turn.ts';
+import { deformFields } from './deformgen/fields.ts';
+import { affine, bend, turn, wave } from './deformgen/models.ts';
+import { transformReport } from './deformgen/report.ts';
+import { envelopeFields, envelopeReport, readMask, readRamp } from './deformgen/weights.ts';
 
 /** Which coordinate a bend or a wave reads, and which one it displaces. */
 export type DeformAxis = 'x' | 'y';
@@ -352,23 +351,6 @@ export interface DeformTransformReport {
 /** The compiler's `onModelGrid` (1e-6, then float32), passed in so the quantiser stays in one place. */
 export type Rounder = (n: number) => number;
 
-/** Check both coordinates even when the selected model reads only one. */
-function checkSamples(values: readonly number[], name: string, where: string): void {
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    if (!Number.isFinite(value)) num(value, `${name}[${i}]`, where);
-  }
-}
-
-function setupCount(setup: readonly number[], name: string, where: string, requireVertex: boolean): number {
-  // A report names a maximum vertex, so it needs at least one complete pair.
-  // A standalone envelope can explicitly report an empty reach.
-  if (setup.length === 0 && requireVertex) pair(setup, name, where);
-  if (setup.length % 2 !== 0) pair(setup.slice(-1), `${name}[${setup.length - 1}]`, where);
-  checkSamples(setup, name, where);
-  return setup.length / 2;
-}
-
 /**
  * Evaluate one transform over an attachment's setup geometry.
  *
@@ -417,236 +399,27 @@ export function evaluateDeformTransform(
         'A model that is none of those is still authorable as a "vertices" run.', 'CE_DEFORM_TRANSFORM_KIND',
     );
   }
-  const count = setupCount(setup, 'setup', where, true);
-  const offsets = new Array<number>(setup.length);
+  const fields = deformFields(where, CompileError);
   // An envelope scales each vertex by its own weight, so a proof that holds of
   // the model — an affine's positive determinant, a power-1 bend's shear —
   // says nothing about the enveloped key, and the derived line must not claim it.
   const envelope = transform.envelope;
-  // -- the three values the all-zero refusal at the bottom reads (issue #350) -
-  //
-  // `identity` is whether the transform's own scalars state the identity, and it
-  // is judged on the ROUNDED scalars rather than in float64 — a `degrees: 360`
-  // turn leaves `sin t` at −2.4e−16, which is 0 on the grid a model is evaluated
-  // on (`onModelGrid`), so a spec that states a whole revolution states the identity as
-  // surely as `degrees: 0` does. `band` is the largest magnitude the closed form
-  // reached *before* quantising, which is what separates a model that is
-  // arithmetically zero (a band of float noise, ~1e−15) from one that is real
-  // and smaller than that grid. `sampledTo` is the per-kind diagnosis.
-  let band = 0;
-  const widen = (d: number): number => {
-    const m = Math.abs(d);
-    if (m > band) band = m;
-    return d;
-  };
 
-  // The motion schema names this evaluator as the owner of the wave and
-  // bend axes. Admit their fields here, in the same order as their scalars.
-  const samples: Samples = { setup, count, offsets, round, widen, enveloped: envelope !== undefined };
-  const sampleModel = (): ModelReading => {
+  // The motion schema assigns kind and both coordinate selectors to this entry.
+  return transformReport(fields, kind, setup, round, (samples) => {
     switch (kind) {
       case 'yaw':
-      case 'pitch': {
-        const t = transform;
-        const degrees = num(t.degrees, 'degrees', where);
-        const about = t.about === undefined ? undefined : num(t.about, 'about', where);
-        // -- which surface the turn is projected off (issue #382) --------------
-        //
-        // Two models, one closed form. A cylinder derives `z` from how far off
-        // the axis a vertex sits; a depth map states it per vertex. Everything
-        // below is shared, and the only difference is where `z` comes from — the
-        // reason this is a branch on the input and not a second transform kind.
-        const fromDepth = t.depth === true;
-        if (fromDepth && t.radius !== undefined) {
-          throw new CompileError(
-            `${where}: transform ${kind} states both "depth": true and a radius ${JSON.stringify(t.radius)}. They are ` +
-              'two answers to how far forward each vertex sits — a cylinder derives it, a map states it — and a key ' +
-              'carrying both leaves a reader unable to say which one the output came from. Drop one.', 'CE_DEFORM_DEPTH_RADIUS_CONFLICT',
-          );
-        }
-        if (fromDepth && depth === null) {
-          throw new CompileError(
-            `${where}: transform ${kind} says "depth": true and this attachment has no depth map. The map is named on ` +
-              'an authored attachment or its contour/grid generator, as `"depth": { "image": …, "near": …, "zScale": … }`, because it describes ' +
-              'the art rather than this key. Name it there, or give this key a radius.', 'CE_DEFORM_DEPTH_MAP_REQUIRED',
-          );
-        }
-        if (fromDepth && depth !== null && depth.length !== count) {
-          // Unreachable while the sampler walks the same vertex list the mesh
-          // emitted; stated because a silent mismatch here would turn into a turn
-          // evaluated against another vertex's depth.
-          throw new CompileError(
-            `${where}: transform ${kind} has ${depth.length} sampled depths for ${count} vertices`, 'CE_DEFORM_DEPTH_SAMPLE_COUNT',
-          );
-        }
-        const radius = fromDepth ? 0 : num(t.radius, 'radius', where);
-        if (!fromDepth && radius <= 0) {
-          throw new CompileError(`${where}: transform ${kind} has radius ${radius}; it is the radius of the cylinder the part is painted on, so a positive number`, 'CE_DEFORM_RADIUS_POSITIVE');
-        }
-        if (fromDepth && depth !== null) checkSamples(depth, 'depth', where);
-        return projectTurn(
-          samples, kind, degrees, about, t.narrowing !== false, radius, fromDepth ? depth : null,
-          (v, position, excess) => {
-            throw new CompileError(
-              `${where}: transform ${kind} has radius ${radius}, and vertex ${v} sits at ${kind === 'yaw' ? 'x' : 'y'}=` +
-                `${position}, which is ${round(excess)} past it (about=${about ?? 0}). The cylinder has no ` +
-                'surface there, so its depth would be 0 and the projection would be a different model at that vertex. ' +
-                'Raise the radius to where the part actually sits, or move the vertex.', 'CE_DEFORM_VERTEX_OUTSIDE_CYLINDER',
-            );
-          },
-        );
-      }
-      case 'affine': {
-        const a = transform;
-        const scale = pair(a.scale, 'scale', where);
-        const about = a.about === undefined ? undefined : pair(a.about, 'about', where);
-        const det = scale[0] * scale[1];
-        if (det <= 0) {
-          throw new CompileError(
-            `${where}: transform affine has scale [${scale[0]}, ${scale[1]}], whose determinant is ${round(det)}. ` +
-              'At or below zero the map mirrors or collapses the geometry and EVERY triangle reverses its winding, ' +
-              'which is the fold A39_DEFORM_KEEPS_TRIANGLE_WINDING refuses. A positive determinant is what makes this ' +
-              'kind incapable of folding a mesh.', 'CE_DEFORM_AFFINE_DETERMINANT',
-          );
-        }
-        return sampleAffine(samples, scale, about, det);
-      }
-      case 'wave': {
-        const w = transform;
-        const amplitude = num(w.amplitude, 'amplitude', where);
-        const wavelength = num(w.wavelength, 'wavelength', where);
-        const phase = w.phase === undefined ? 0 : num(w.phase, 'phase', where);
-        if (wavelength === 0) {
-          throw new CompileError(`${where}: transform wave has wavelength 0; one period cannot be zero long`, 'CE_DEFORM_WAVELENGTH_ZERO');
-        }
-        const [along, axis] = axes(w.along, w.axis, 'wave', where);
-        return sampleWave(samples, along, axis, amplitude, wavelength, phase);
-      }
-      default: {
-        const b = transform;
-        const amount = num(b.amount, 'amount', where);
-        const from = num(b.from, 'from', where);
-        const to = num(b.to, 'to', where);
-        const power = b.power === undefined ? 2 : num(b.power, 'power', where);
-        if (!Number.isInteger(power) || power < 1) {
-          throw new CompileError(
-            `${where}: transform bend has power ${power}; it is a whole number ≥ 1 (1 is an affine shear, 2 a cantilever ` +
-              'that is flat at "from"). A fractional power is not evaluated because it has no value on the side of "from" ' +
-              'the part does not reach.', 'CE_DEFORM_BEND_POWER_WHOLE',
-          );
-        }
-        if (to === from) {
-          throw new CompileError(`${where}: transform bend has from ${from} and to ${to}; they are the two ends of the bend, so they differ`, 'CE_DEFORM_BEND_ENDS_EQUAL');
-        }
-        const [along, axis] = axes(b.along, b.axis, 'bend', where);
-        return sampleBend(samples, along, axis, amount, from, to, power);
-      }
+      case 'pitch':
+        return turn(fields, samples, kind, transform, depth);
+      case 'affine':
+        return affine(fields, samples, transform.scale, transform.about);
+      case 'wave':
+        return wave(fields, samples, transform.amplitude, transform.wavelength, transform.phase, transform.along, transform.axis);
+      case 'bend':
+        return bend(fields, samples, transform.amount, transform.from, transform.to, transform.power, transform.along, transform.axis);
     }
-  };
-  const reading = sampleModel();
-  const { identity, identitySpelling, sampledTo, formula, derived } = reading;
-  let { stated } = reading;
-  // Finite inputs can still overflow a power, a reciprocal or the caller's grid.
-  checkSamples(offsets, 'offsets', where);
-
-  // -- a model the geometry sampled to nothing (issue #350) ------------------
-  //
-  // The three refusals above catch a parameter that cannot mean what it says —
-  // `wavelength: 0`, a determinant at or below 0, a radius inside the part. This
-  // is the same principle one step later: every parameter is individually legal,
-  // and the model still evaluates to a run of zeros. The key then claims a
-  // deformation, emits nothing, and *gates green* — `A35` is right that the run
-  // fits and `A39` is right that no triangle moved, so neither can see it and
-  // this is the only place it can be said.
-  //
-  // ⭐ **The distinguishing condition is where the identity is stated.** A key
-  // that MEANS the setup pose says so in its own parameters — `degrees: 0` (or
-  // any whole revolution), `amplitude: 0`, `amount: 0`, `scale: [1, 1]` — or
-  // carries no run at all, which is the format's own `{ "t": … }`. Those pass.
-  // What is refused is the pair that cannot both be true: parameters that state
-  // a deformation, and an evaluation that is the identity. The two are not the
-  // same event, and before this they printed the same line.
-  if (!identity && offsets.every((d) => d === 0)) {
-    throw new CompileError(
-      `${where}: transform ${kind} states ${stated}, and every one of this attachment's ${count} vertices evaluates ` +
-        `to an offset of 0 — the largest value the closed form reached at any of them is ${band.toExponential(3)}, ` +
-        'which quantises to 0 on the 1e-6 grid a model is evaluated on. So the key states a deformation and ' +
-        `emits the identity, and nothing downstream can tell it apart from a key that meant the setup pose. ` +
-        `${sampledTo}. A key that MEANS the identity states it in its own parameters (${identitySpelling}) or carries ` +
-        'no run at all.', 'CE_DEFORM_TRANSFORM_QUANTISED_IDENTITY',
-    );
-  }
-
-  // -- the envelope (issue #1413) --------------------------------------------
-  //
-  // Applied to the run the model emits un-enveloped — the ROUNDED offsets, the
-  // ones a key without the envelope writes — and rounded again, so every
-  // emitted offset is `round(weight × that offset)` and a reader reproduces it
-  // from the report's weights and the model. Applied after the refusal above,
-  // so a model the geometry sampled to nothing keeps that refusal's diagnosis,
-  // and before the two below, which are the envelope's own.
-  let envelopeReport: DeformEnvelopeReport | undefined;
-  if (envelope !== undefined) {
-    const weighed = evaluateDeformEnvelope(envelope, setup, soft, round, where);
-    const plain = offsets.slice();
-    for (let v = 0; v < count; v++) {
-      offsets[2 * v] = round(weighed.weights[v] * plain[2 * v]);
-      offsets[2 * v + 1] = round(weighed.weights[v] * plain[2 * v + 1]);
-    }
-    checkSamples(offsets, 'offsets', where);
-    envelopeReport = weighed;
-    const moving = plain.some((d) => d !== 0);
-    // ⭐ The same principle as the refusal above, one step on: every field is
-    // legal and the envelope still makes the key mean something other than it
-    // says. Weighing every moving vertex 0 states a deformation and emits the
-    // identity; leaving every emitted number where it was is a field that
-    // changes nothing — a reader's false lead about which model produced the
-    // run. A key whose model states the identity is exempt from both: the
-    // envelope multiplies the zeros it already said.
-    if (!identity && moving && offsets.every((d) => d === 0)) {
-      throw new CompileError(
-        `${where}: transform ${kind} states ${stated} and moves ${plain.filter((d, i) => i % 2 === 0 && (d !== 0 || plain[i + 1] !== 0)).length} ` +
-          `of ${count} vertices, and envelope ${weighed.stated} weighs every one of them 0 — so the key states a ` +
-          `deformation and emits the identity. ${weighed.reach}`, 'CE_DEFORM_ENVELOPE_ZERO_WEIGHT',
-      );
-    }
-    if (!identity && moving && offsets.every((d, i) => d === plain[i])) {
-      throw new CompileError(
-        `${where}: transform ${kind} states envelope ${weighed.stated}, and it changes no emitted number: every vertex ` +
-          `the model moves takes weight 1 (${weighed.full} of ${count} vertices at 1, ${weighed.zero} at 0), so the run ` +
-          `is the un-enveloped one and the envelope is a field a reader would credit for an output it did not shape. ` +
-          `${weighed.reach}`, 'CE_DEFORM_ENVELOPE_NO_EFFECT',
-      );
-    }
-    stated = `${stated} envelope(${weighed.stated})`;
-  }
-
-  const { maxOffset, maxOffsetVertex } = largestOffset(offsets, round, num, where);
-  return {
-    kind,
-    stated,
-    derived,
-    formula,
-    vertexCount: count,
-    maxOffset,
-    maxOffsetVertex,
-    offsets,
-    ...(envelopeReport === undefined
-      ? {}
-      : {
-          envelope: {
-            stated: envelopeReport.stated,
-            formula: envelopeReport.formula,
-            weights: envelopeReport.weights,
-            zero: envelopeReport.zero,
-            full: envelopeReport.full,
-          },
-        }),
-  };
+  }, envelope === undefined ? undefined : () => evaluateDeformEnvelope(envelope, setup, soft, round, where));
 }
-
-/** The fields of the two envelope forms, in the order a refusal names them. */
-const ENVELOPE_RAMP_FIELDS = ['axis', 'from', 'to', 'shape'] as const;
 
 /**
  * Each vertex's envelope weight (issue #1413), refused by field name wherever
@@ -665,99 +438,24 @@ export function evaluateDeformEnvelope(
   round: Rounder,
   where: string,
 ): DeformEnvelopeReport & { reach: string } {
-  if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) {
-    throw new CompileError(
-      `${where}: transform field "envelope" is ${JSON.stringify(envelope)}; it is an object — a ramp ` +
-        '`{ "axis", "from", "to", "shape" }` or a mask `{ "mask" }`', 'CE_DEFORM_ENVELOPE_OBJECT',
-    );
-  }
-  const e = envelope as DeformEnvelope;
-  const count = setupCount(setup, 'setup', where, false);
-  const rampStated = ENVELOPE_RAMP_FIELDS.filter((f) => e[f] !== undefined);
-  if (e.mask !== undefined && rampStated.length > 0) {
-    throw new CompileError(
-      `${where}: transform field "envelope" states "mask" ${JSON.stringify(e.mask)} beside the ramp's ` +
-        `${rampStated.map((f) => `"${f}"`).join(', ')}. They are two answers to one question — what weight each vertex ` +
-        'takes — and a key carrying both leaves a reader unable to say which one the output came from. Drop one.', 'CE_DEFORM_ENVELOPE_MASK_RAMP_CONFLICT',
-    );
-  }
-  if (e.mask === undefined && rampStated.length === 0) {
-    throw new CompileError(
-      `${where}: transform field "envelope" is ${JSON.stringify(envelope)}, which states no weight at all. It is a ramp ` +
-        '`{ "axis", "from", "to", "shape" }` or a mask `{ "mask" }`; a key that weighs every vertex 1 carries no envelope.', 'CE_DEFORM_ENVELOPE_WEIGHT_UNSTATED',
-    );
-  }
-
-  let result: ReturnType<typeof maskWeights>;
+  const fields = deformFields(where, CompileError);
+  const { e, count } = envelopeFields(fields, envelope, setup);
   if (e.mask !== undefined) {
-    const mask = e.mask;
-    if (soft === null) {
-      throw new CompileError(
-        `${where}: transform field "envelope.mask" is ${JSON.stringify(mask)}, and this attachment has no "soft" block, ` +
-          'so the mask names nothing. An envelope\'s mask is the attachment\'s own soft mask (AUTHORING §3.4.6), the ' +
-          'one its generator sampled at every vertex when the mesh was built; give the generator a "soft" block, or ' +
-          'state a ramp instead.', 'CE_DEFORM_ENVELOPE_SOFT_REQUIRED',
-      );
-    }
-    if (soft.mask !== mask) {
-      throw new CompileError(
-        `${where}: transform field "envelope.mask" is ${JSON.stringify(mask)}, and this attachment's soft mask is ` +
-          `${JSON.stringify(soft.mask)}, so the mask names nothing it was built with. An envelope reads the mask the ` +
-          'generator sampled at every vertex, and only that one.', 'CE_DEFORM_ENVELOPE_MASK_MISMATCH',
-      );
-    }
-    if (soft.levels.length !== count) {
-      // Unreachable while the sampler walks the same vertex list the mesh
-      // emitted, as for a depth map; stated because a silent mismatch would
-      // weigh one vertex by another's level.
-      throw new CompileError(`${where}: the soft mask "${mask}" has ${soft.levels.length} sampled levels for ${count} vertices`, 'CE_DEFORM_SOFT_SAMPLE_COUNT');
-    }
-    // Check before rounding too. A level just outside the interval can land on an endpoint.
-    checkEnvelopeWeights(soft.levels, 'envelope.mask', where);
-    result = maskWeights(mask, soft.levels, round);
-  } else {
-    const axis = pair(e.axis, 'envelope.axis', where);
-    const from = num(e.from, 'envelope.from', where);
-    const to = num(e.to, 'envelope.to', where);
-    const shape = DEFORM_ENVELOPE_SHAPES.find((name) => name === e.shape);
-    if (shape === undefined) {
-      throw new CompileError(
-        `${where}: transform field "envelope.shape" is ${JSON.stringify(e.shape)}; it is one of ` +
-          `${DEFORM_ENVELOPE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how the weight rises from 0 at ` +
-          '"from" to 1 at "to": "linear" is u, "smooth" is u²(3 − 2u)', 'CE_DEFORM_ENVELOPE_SHAPE',
-      );
-    }
-    const length = hypot2(axis[0], axis[1]);
-    // The model's own resolution decides "unit", rather than a tolerance chosen
-    // here: the diagonal written to seven places, `[0.7071068, 0.7071068]`, is
-    // 1.0000000266 long and is the unit direction it says, and a length the
-    // 1e-6 grid tells apart from 1 would scale every position the ramp
-    // compares with `from` and `to`.
-    if (round(length - 1) !== 0) {
-      throw new CompileError(
-        `${where}: transform field "envelope.axis" is [${axis[0]}, ${axis[1]}], whose length is ${round(length)}; it is a ` +
-          'unit direction, length 1 on the model\'s 1e-6 grid. A longer or shorter one would scale every position the ' +
-          'ramp compares with "from" and "to" — divide it by its length, and state "from" and "to" along the unit one.', 'CE_DEFORM_ENVELOPE_AXIS_UNIT',
-      );
-    }
-    if (from === to) {
-      throw new CompileError(
-        `${where}: transform fields "envelope.from" and "envelope.to" are both ${from}; they are where the weight is 0 ` +
-          'and where it is 1, so they differ — a ramp of no length is a step, and a step is the edge a model exists not to leave.', 'CE_DEFORM_ENVELOPE_ENDS_EQUAL',
-      );
-    }
-    result = rampWeights(setup, axis, from, to, shape, round);
+    return envelopeReport(fields, readMask(fields, e.mask, count, soft, round), true);
   }
-  const { weights, stated, formula, reach } = result;
-  checkEnvelopeWeights(weights, e.mask === undefined ? 'envelope.shape' : 'envelope.mask', where);
-  return {
-    stated,
-    formula,
-    weights,
-    zero: weights.filter((w) => w === 0).length,
-    full: weights.filter((w) => w === 1).length,
-    reach,
-  };
+  const { pair, num } = fields;
+  const axis = pair(e.axis, 'envelope.axis');
+  const from = num(e.from, 'envelope.from');
+  const to = num(e.to, 'envelope.to');
+  const shape = DEFORM_ENVELOPE_SHAPES.find((name) => name === e.shape);
+  if (shape === undefined) {
+    throw new CompileError(
+      `${where}: transform field "envelope.shape" is ${JSON.stringify(e.shape)}; it is one of ` +
+        `${DEFORM_ENVELOPE_SHAPES.map((name) => JSON.stringify(name)).join(', ')} — how the weight rises from 0 at ` +
+        '"from" to 1 at "to": "linear" is u, "smooth" is u²(3 − 2u)', 'CE_DEFORM_ENVELOPE_SHAPE',
+    );
+  }
+  return envelopeReport(fields, readRamp(fields, setup, axis, from, to, shape, round), false);
 }
 
 /**
@@ -773,55 +471,5 @@ export function evaluateDeformEnvelope(
  * selftest can hand it the weight no envelope produces and see it refuse.
  */
 export function checkEnvelopeWeights(weights: readonly number[], field: string, where: string): void {
-  for (let v = 0; v < weights.length; v++) {
-    const w = weights[v];
-    if (!Number.isFinite(w) || w < 0 || w > 1) {
-      throw new CompileError(
-        `${where}: transform field "${field}" weighs vertex ${v} at ${w}; an envelope's weight is in [0, 1] — 0 leaves ` +
-          'the vertex where it is and 1 moves it the whole way the model says, and nothing past either end is a weight.', 'CE_DEFORM_ENVELOPE_WEIGHT_RANGE',
-      );
-    }
-  }
-}
-
-/** One required finite number, refused by field name rather than compiled as a NaN. */
-function num(value: unknown, field: string, where: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new CompileError(`${where}: transform field "${field}" is ${typeof value === 'number' ? String(value) : JSON.stringify(value)}; it is a finite number the spec has to state`, 'CE_DEFORM_FIELD_NUMBER_FINITE');
-  }
-  return value;
-}
-
-/** One required `[a, b]`. */
-function pair(value: unknown, field: string, where: string): [number, number] {
-  if (!Array.isArray(value) || value.length !== 2) {
-    throw new CompileError(`${where}: transform field "${field}" is ${JSON.stringify(value)}; it is a pair, [x, y]`, 'CE_DEFORM_FIELD_PAIR');
-  }
-  return [num(value[0], `${field}[0]`, where), num(value[1], `${field}[1]`, where)];
-}
-
-/**
- * The two axis fields, as indices into an `x, y` pair.
- *
- * `along === axis` is refused: a displacement of x driven by x is a stretch
- * along one axis, which `affine` states as a scale — and states with a
- * determinant, so it carries the proof that this kind cannot.
- */
-function axes(along: unknown, axis: unknown, kind: string, where: string): [0 | 1, 0 | 1] {
-  for (const [name, value] of [
-    ['along', along],
-    ['axis', axis],
-  ] as const) {
-    if (value !== 'x' && value !== 'y') {
-      throw new CompileError(`${where}: transform ${kind} has ${name}=${JSON.stringify(value)}; it is "x" or "y"`, 'CE_DEFORM_COORDINATE_NAME');
-    }
-  }
-  if (along === axis) {
-    throw new CompileError(
-      `${where}: transform ${kind} reads ${String(along)} and displaces ${String(axis)} — the same coordinate, which is a ` +
-        'stretch rather than a bend or a wave. An affine scale states that, and states the determinant that proves it ' +
-        'keeps every triangle\'s winding.', 'CE_DEFORM_SAME_READ_DISPLACE_AXIS',
-    );
-  }
-  return [along === 'x' ? 0 : 1, axis === 'x' ? 0 : 1];
+  deformFields(where, CompileError).checkEnvelopeWeights(weights, field);
 }

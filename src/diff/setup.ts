@@ -184,7 +184,8 @@ function attachmentTypes(root: Json): Map<string, string> {
         // First skin wins. Every skeleton on the ladder has exactly one skin
         // (`default`), and a per-skin type comparison would need a skin
         // correspondence, which is a naming question by another route.
-        if (!out.has(`${slotName}/${attName}`)) out.set(`${slotName}/${attName}`, str(att.type) ?? 'region');
+        const key = JSON.stringify([slotName, attName]);
+        if (!out.has(key)) out.set(key, str(att.type) ?? 'region');
       }
     }
   }
@@ -208,7 +209,7 @@ function slotFacts(root: Json): SlotFacts {
     attachment.set(name, setup);
     blend.set(name, str(s.blend) ?? 'normal');
     hasColor.set(name, 'color' in s);
-    setupType.set(name, setup === null ? 'none' : (types.get(`${name}/${setup}`) ?? 'absent'));
+    setupType.set(name, setup === null ? 'none' : (types.get(JSON.stringify([name, setup])) ?? 'absent'));
   }
   return { order, bone, attachment, blend, hasColor, setupType };
 }

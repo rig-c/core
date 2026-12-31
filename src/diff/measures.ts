@@ -1,3 +1,4 @@
+import { UsageError } from '../cli/args.ts';
 import type { DiffMeasure, DiffSection } from './report-types.ts';
 
 function ratioOf(matched: number, total: number): number {
@@ -132,6 +133,12 @@ export function atPlaces(n: number): number {
 export function rateAgreement(id: string, what: string, unit: string, a: number, b: number, convention: string): DiffMeasure {
   const candidate = atPlaces(a);
   const reference = atPlaces(b);
+  // Even a finite rate can overflow when rounded at RATE_PLACES.
+  for (const [side, rate, rounded] of [['candidate', a, candidate], ['reference', b, reference]] as const) {
+    if (!Number.isFinite(rounded)) {
+      throw new UsageError(`DIFF_NUMBER: ${side} ${id} is ${rate} ${unit}, expected a finite rate at ${RATE_PLACES} decimal places`);
+    }
+  }
   const lo = Math.min(candidate, reference);
   const hi = Math.max(candidate, reference);
   const direction =

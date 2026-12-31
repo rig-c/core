@@ -1,4 +1,7 @@
-import { compareTurnFields, DEPTH_TONE_IDENTITY, type FieldAgreement } from '../../../src/depth.ts';
+import {
+  compareTurnFields, DEPTH_TONE_IDENTITY, DepthError, depthStepLevels, foldPrecedes,
+  turnCeiling, turnDisplacement, type FieldAgreement,
+} from '../../../src/depth.ts';
 import { buildGridMesh } from '../../../src/mesh.ts';
 import type { Say } from './shared.ts';
 
@@ -97,4 +100,60 @@ export function checkFieldConvergence(say: Say): void {
       'this is why the claim above is convergence and not agreement: one reading at one density cannot tell the two models apart, and would have picked the wrong one here',
     );
   }
+
+  // A sparse shift used to poison the mean while leaving the worst error
+  // at zero. Check the offending value as well as the refusal family.
+  const points = [[0, 0], [2, 0], [0, 2]] as const;
+  const triangles = [0, 1, 2];
+  const field = {
+    map: { width: 1, height: 1, level: Uint8Array.of(0) },
+    near: 'white' as const, tone: DEPTH_TONE_IDENTITY, zScale: 1,
+    alpha: Uint8Array.of(255), threshold: 1, points, triangles, degrees: 30,
+  };
+  const sparse = new Array<number>(3);
+  sparse[0] = 0;
+  sparse[2] = 2;
+  const max = Number.MAX_VALUE;
+  const limit = { degrees: 45, triangle: 1 };
+  const refusals: Array<[RegExp, () => unknown]> = [
+    [/degrees is NaN.*finite/, () => compareTurnFields({ ...field, degrees: NaN })],
+    [/alpha has 0.*one byte per pixel/, () => compareTurnFields({ ...field, alpha: new Uint8Array(0) })],
+    [/map has 0.*one byte per pixel/, () => compareTurnFields({ ...field, map: { ...field.map, level: new Uint8Array(0) } })],
+    [/vertex 1 depth is undefined.*finite/, () => compareTurnFields({ ...field, vertexDepths: sparse })],
+    [/vertex 1 depth is Infinity.*finite/, () => turnCeiling(points, [0, Infinity, 1], triangles)],
+    [/triangle 0 index 1 is undefined/, () => turnCeiling(points, [0, 1, 2], sparse)],
+    [/triangle 0 yaw area is Infinity/, () => turnCeiling(points, [0, max, 0], triangles)],
+    [/fold a degrees is -1/, () => foldPrecedes({ ...limit, degrees: -1 }, limit)],
+    [/fold b degrees is NaN/, () => foldPrecedes(limit, { ...limit, degrees: NaN })],
+    [/depthStep is -1/, () => depthStepLevels(-1, 1)],
+    [/"zScale" is 0/, () => depthStepLevels(1, 0)],
+    [/turn radians is Infinity/, () => turnDisplacement(1, 1, Infinity)],
+    [/turn displacement is -Infinity/, () => turnDisplacement(max, 1, Math.PI)],
+  ];
+  const faults: string[] = [];
+  for (const [pattern, run] of refusals) {
+    try {
+      run();
+      faults.push(`accepted ${pattern}`);
+    } catch (err) {
+      if (!(err instanceof DepthError) || !pattern.test(err.message)) faults.push(`${pattern} got ${String(err)}`);
+    }
+  }
+  say(
+    'CS04_INVALID_TURN_INPUTS_AND_OVERFLOW_ARE_REFUSED_BY_NAME',
+    faults.length === 0,
+    faults.length ? faults.join('; ') : `${refusals.length} named depth refusals`,
+    'a missing vertex or non-finite measurement cannot establish agreement or pick a limiting triangle',
+  );
+  const empty = compareTurnFields({ ...field, points: [], triangles: [] });
+  const levels = depthStepLevels(max, max);
+  const flat = turnCeiling(points, [0, 1e-20, 0], triangles).yaw.positive;
+  const steep = turnCeiling(points, [0, 1e20, 0], triangles).yaw.positive;
+  const endpoints = flat?.degrees === 90 && steep?.degrees === 0 && foldPrecedes(steep, flat);
+  say(
+    'CS05_EMPTY_COVERAGE_AND_REPRESENTABLE_EXTREME_STEPS_KEEP_THEIR_MEANING',
+    endpoints && empty.samples === 0 && empty.skipped === 1 && levels === 255 && depthStepLevels(0, 1) === 0,
+    `${empty.samples} samples, ${empty.skipped} skipped, full range spans ${levels} levels, reported grid endpoints ${steep?.degrees} and ${flat?.degrees}`,
+    'an uncovered pixel still counts as skipped and a full step spans the encoding even if its product with 255 overflows',
+  );
 }

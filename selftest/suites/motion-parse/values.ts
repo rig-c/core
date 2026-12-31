@@ -1,10 +1,12 @@
 import { refusalOf } from '../../support/build-probes.ts';
 import { refusal } from '../../support/probe-refusal.ts';
+import { evaluateDeformTransform } from '../../../src/deformgen.ts';
+import { CompileError } from '../../../src/errors.ts';
 import { parseMotionSpec } from '../../../src/motion.ts';
 import { join } from 'node:path';
 import { type MotionProbes } from './probes.ts';
 
-export function checkTimelineValues({ dirs, base, withField, named, say }: MotionProbes): void {
+export function checkTimelineValues({ dirs, base, withField, named, say, rotate, beside }: MotionProbes): void {
   // --- what this parse does NOT decide about a physics number (issue #727) ---
   //
   // `strength` used to be refused at 0 on a KEY as well as at rest, and the
@@ -143,5 +145,77 @@ export function checkTimelineValues({ dirs, base, withField, named, say }: Motio
     '`physics."*"` names a physics constraint "*", and that name is reserved',
     'the table\'s keys are constraint names, and this is the one name a track could not reach: `"physics": "*"` ' +
       'means every constraint declaring the keyed property global. On the branch point it built green',
+  );
+
+  // Exercise the public reader directly. A JSON round trip would replace a
+  // hole with null, erase prototypes and run the getter before the outer parse.
+  const read = (input: unknown): string => {
+    try {
+      parseMotionSpec(input, 'probe.motion.json');
+      return 'parsed';
+    } catch (error) {
+      return error instanceof CompileError ? error.message : String(error);
+    }
+  };
+  const curve = [0.25, 0, 0.75, 1];
+  const sparse = curve.slice();
+  delete sparse[1];
+  const curveRead = (value: unknown) => read(rotate([{ t: 0, v: [0], curve: value }, { t: 1, v: [1] }]));
+  const hole = curveRead(sparse);
+  const text = curveRead([0.25, '0', 0.75, 1]);
+  const dense = curveRead(curve);
+  say(
+    'MP54_RAW_CURVE_ARRAYS_REQUIRE_A_NUMBER_AT_EACH_INDEX',
+    [hole, text].every((message) => message.includes('tracks[0].keys[0].curve[1]` is ') && message.includes('a number is required')) &&
+      dense === 'parsed',
+    `sparse ${hole}, string ${text}, dense ${dense}`,
+    'The finite-number walk skips array holes. A dense curve and its copy with one missing element have the same length.',
+  );
+
+  const inherited = read(withField('animations', { move: Object.assign(Object.create({ duration: 0 }), { tracks: [] }) }));
+  const version = read(Object.create(base));
+  const mix = read(Object.assign(Object.create({ mix: { default: Infinity } }), base));
+  say(
+    'MP55_INHERITED_FIELDS_CANNOT_SUPPLY_MOTION_DATA',
+    inherited.includes('animations."move".duration (inherited)') && version.includes('unknown motion spec version: undefined') &&
+      mix.includes('mix (inherited)'),
+    `${inherited} / ${version} / ${mix}`,
+    'An inherited field disappears from the serialized input and from the own-key validation walks.',
+  );
+
+  const faults: string[] = [];
+  for (const name of ['constructor', '__proto__']) {
+    const motion = rotate([{ t: 0, v: [0], ease: name }, { t: 1, v: [1] }]);
+    const ease = read(motion);
+    const group = read({ ...beside({ tracks: [{ group: name, property: 'rotate', keys: [] }] }), groups: {} });
+    const stated = read({ ...motion, easings: { [name]: curve } });
+    if (!ease.includes(`keys[0].ease\` is the string "${name}"`) || !group.includes(`tracks[0].group\` is the string "${name}"`) ||
+        stated !== 'parsed') faults.push(`${name} easing ${ease}, group ${group}, declared ${stated}`);
+    const transform = refusalOf(() => {
+      const raw = beside({ deform: [{ slot: 'block', attachment: 'block', keys: [{ t: 0, transform: { kind: name } }] }] });
+      const parsed = parseMotionSpec(raw, 'probe.motion.json');
+      evaluateDeformTransform(parsed.animations.move.deform![0].keys[0].transform!, [0, 0], Math.fround, 'block');
+    });
+    if (!transform?.includes(`"transform" has kind "${name}"`)) faults.push(`${name} transform ${transform}`);
+  }
+  say(
+    'MP56_PROTOTYPE_NAMES_ARE_NEITHER_TABLE_ENTRIES_NOR_DEFORM_KINDS',
+    faults.length === 0,
+    faults.join(', ') || 'constructor and __proto__ refused as inherited references, accepted as own easings, diagnosed by the transform evaluator',
+    'The transform evaluator owns an unknown kind. A prototype lookup used to crash in the key scan before reaching it.',
+  );
+
+  const nested = read({
+    ...base,
+    get animations() {
+      parseMotionSpec(base, 'inner.motion.json');
+      return { move: { duration: 0, tracks: [], events: [{ t: 0, name: 'cue', float: '5' }] } };
+    },
+  });
+  say(
+    'MP57_NESTED_PARSE_PRESERVES_THE_OUTER_TYPE_WALK',
+    nested.includes('probe.motion.json: `animations."move".events[0].float` is a string "5"'),
+    nested,
+    'An inner parse must not clear the outer reader’s visit list before it registers the event key.',
   );
 }

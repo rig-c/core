@@ -678,8 +678,11 @@ export function runCoSetup(
     const plants: Array<[string, string, string]> = [
       ['a binding naming no bone', probeWith('weighted', (r) => ((r.vertices as { bindings: Array<Array<Record<string, unknown>>> }).bindings[1][0].bone = 'nowhere')), `${at('weighted')}.vertices.bindings[1][0]: bone "nowhere" is not a bone of this document`],
       ['a weight spelled as a string', probeWith('weighted', (r) => ((r.vertices as { bindings: Array<Array<Record<string, unknown>>> }).bindings[0][2].weight = '0.3')), `${at('weighted')}.vertices.bindings[0][2]: weight is "0.3", not a finite number`],
+      ['a finite weight that overflows float32', probeWith('weighted', (r) => ((r.vertices as CoreWeightedVertices).bindings[0][2].weight = 1e39)), `${at('weighted')}.vertices.bindings[0][2]: weight 1e+39 rounds to Infinity, expected a finite float32 weight`],
+      ['a finite bind coordinate that overflows float32', probeWith('weighted', (r) => ((r.vertices as CoreWeightedVertices).bindings[1][0].y = -1e39)), `${at('weighted')}.vertices.bindings[1][0]: y -1e+39 rounds to -Infinity, expected a finite float32 coordinate`],
       ['a vertex with no binding', probeWith('weighted', (r) => ((r.vertices as { bindings: unknown[][] }).bindings[2] = [])), `${at('weighted')}.vertices.bindings[2] is not a non-empty list of bindings`],
       ['an odd run of coordinates', probeWith('unweighted', (r) => ((r.vertices as { xy: number[] }).xy = [0, 1, 2])), `${at('unweighted')}.vertices.xy is not an even-length list of finite numbers`],
+      ['a finite unweighted coordinate that overflows float32', probeWith('unweighted', (r) => ((r.vertices as { xy: number[] }).xy[1] = 1e39)), `${at('unweighted')}.vertices.xy[1]: 1e+39 rounds to Infinity, expected a finite float32 coordinate`],
       ['a region carrying neither a rectangle nor a sequence', probeWith('trimmed', (r) => delete r.atlas), `${at('trimmed')}: the region carries neither an atlas rectangle nor a sequence`],
       ['a region carrying both', probeWith('sequenced', (r) => (r.atlas = trimmedRect)), `${at('sequenced')}: the region carries both an atlas rectangle and a sequence`],
       ['a sequence one rectangle short', probeWith('sequenced', (r) => (r.sequence as { atlas: unknown[] }).atlas.pop()), `${at('sequenced')}.sequence: atlas is not a list of 3 rectangle(s), one per frame`],
@@ -694,13 +697,30 @@ export function runCoSetup(
       const refusal = coreRefusal(text);
       if (!refusal.includes(expected)) probes.push(`${label}: ${refusal === '' ? 'read' : `refused as "${refusal}"`}, not naming "${expected}"`);
     }
+    // The runtime and core each own their pose refusal. The document must reach both.
+    for (const [slot, field] of [['trimmed', 'originalWidth'], ['sequenced', 'originalHeight']] as const) {
+      const doc = readModel(probeWith(slot, (r) => {
+        const seq = r.sequence as { atlas: Array<typeof trimmedRect>; setup: number } | undefined;
+        const rect = seq === undefined ? r.atlas as typeof trimmedRect : seq.atlas[seq.setup];
+        rect[field] = 0;
+      }));
+      let refusal = '';
+      try {
+        poseSetup(doc);
+      } catch (err) {
+        refusal = err instanceof Error ? err.message : String(err);
+      }
+      if (!refusal.includes(`slot "${slot}" region "a": atlas.${field} is 0, expected a nonzero source dimension`)) {
+        probes.push(`${slot}: ${refusal || 'posed with a zero divisor'}`);
+      }
+    }
     const nulled = coreRefusal(probeWith('trimmed', (r) => (r.atlas = null)));
     if (nulled !== '') probes.push(`a region whose rectangle is null — the model's statement that the build had none (MG06) — was refused: ${nulled}`);
     const ok = probes.length === 0;
     say(
       'CO15_READ_MODEL_READS_EACH_RECORDS_GEOMETRY_AND_REFUSES_EACH_PLANT_BY_NAME',
       ok,
-      probeDetail(ok, probes, `the probe's model read, ${probeSlots.length} slots of every kind; ${plants.length} plants — a binding naming no bone, a string weight, a vertex with no binding, an odd coordinate run, a region with neither a rectangle nor a sequence and one with both, a sequence a rectangle short, a setup frame past the last, a frame missing a field, a linked mesh whose source is missing, is a region, or names no skin, and a clip ending at no slot — each refused naming its path; a null rectangle read`),
+      probeDetail(ok, probes, `the probe's model read, ${probeSlots.length} slots of every kind; ${plants.length} plants — ${plants.map(([label]) => label).join('; ')} — each refused naming its path; two zero divisors refused when posed; a null rectangle read`),
       'issue #931: the vertices read every number of a record\'s geometry, so the reader holds each one to what the writer writes (`attachmentOf` in src/model.ts refuses a region carrying neither or both) and resolves every name — a binding\'s bone, a linked mesh\'s source, a clip\'s end — refusing a miss by name rather than posing around it',
     );
   }

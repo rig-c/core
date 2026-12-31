@@ -338,6 +338,23 @@ function pageControls(say: (name: string, ok: boolean, detail: string, why: stri
     const outputLines = (stdout: string): string[] => stdout.split('\n');
     const framingLines = (stdout: string): string[] => outputLines(stdout).filter((line) => /^ {2}\.\. {4}framing /.test(line));
 
+    // An omitted coordinate must not silently become an authored zero.
+    const stageSource = join(stagelessOpts.outDir, 'skeleton.json');
+    const stageFaults: string[] = [];
+    for (const [index, stage] of [',0,640,480', '0, ,640,480', '0,0,,480', '0,0,640,'].entries()) {
+      const out = join(root, `missing-stage-${index}`);
+      const result = runCli(['ingest', stageSource, '--out', out, '--art', 'none', '--stage', stage]);
+      const expected = `rigc: --stage is ${JSON.stringify(stage)}; give four numbers, x,y,width,height`;
+      if (result.status !== 2 || result.stderr.split('\n')[0] !== expected || existsSync(out)) {
+        stageFaults.push(`${JSON.stringify(stage)}: exit ${result.status}, wrote output=${existsSync(out)}, ${result.stderr.slice(0, 160)}`);
+      }
+    }
+    const explicit = runCli(['ingest', stageSource, '--out', join(root, 'explicit-stage'), '--art', 'none', '--stage', '0, 0,640,480']);
+    if (explicit.status !== 0) stageFaults.push(`explicit zero exited ${explicit.status}: ${explicit.stderr.slice(0, 160)}`);
+    say('CLI130_INGEST_REQUIRES_EVERY_STAGE_COORDINATE', stageFaults.length === 0,
+      probeDetail(stageFaults.length === 0, stageFaults, 'four missing fields refused before writing, explicit zeros accepted'),
+      'an empty field carries no coordinate, even though converting an empty string to a number yields zero');
+
     // CLI91
     const specs = join(root, 'specs');
     const ingested = runCli(['ingest', join(stagelessOpts.outDir, 'skeleton.json'), '--out', specs, '--art', 'none']);

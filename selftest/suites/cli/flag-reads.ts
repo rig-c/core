@@ -20,7 +20,7 @@ function cliFlagReads(sourceOverride?: { path: string; text: string }): {
     ['SPINE_COMMAND_RUNS', ['cli.ts']],
   ]);
   // Follow handlers through imports and re-exports as commands move between CLI modules.
-  const files = readdirSync(join(ROOT, 'src', 'cli')).filter((file) => file.endsWith('.ts'))
+  const files = readdirSync(join(ROOT, 'src', 'cli'), { recursive: true }).map(String).filter((file) => file.endsWith('.ts'))
     .map((file) => join('src', 'cli', file));
   const options: ts.CompilerOptions = {
     noLib: true,

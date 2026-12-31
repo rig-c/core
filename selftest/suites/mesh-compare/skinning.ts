@@ -728,7 +728,7 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       return { source, mesh, envelope, start };
     };
 
-    mcGuard('MQ204', () => {
+    mcGuard('MQ207', () => {
       const { source, mesh, envelope, start } = triangleCarry();
       const probes: string[] = [];
       envelope.bones[0].pivot = [1e200, 0];
@@ -776,14 +776,14 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       envelope.bones.push(envelope.bones[0]);
       malformed('envelope.bones[1].bone "constructor" is declared twice');
       say(
-        'MQ204_CARRY_CHECKS_BINDINGS_AND_THE_IDENTITY_LEVER_BEFORE_REPORTING_ZERO',
+        'MQ207_CARRY_CHECKS_BINDINGS_AND_THE_IDENTITY_LEVER_BEFORE_REPORTING_ZERO',
         probes.length === 0,
         probeDetail(probes.length === 0, probes, 'identity refused overflow, retained finite double, accumulated duplicate shares by name and refused invalid bindings and duplicate declarations'),
         'equal terms can multiply zero by infinity, and a binding omitted by interpolation can otherwise look like an exact match',
       );
     });
 
-    mcGuard('MQ205', () => {
+    mcGuard('MQ208', () => {
       const { source, mesh, start } = triangleCarry();
       const c = start();
       const probes: string[] = [];
@@ -810,14 +810,14 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       const candidate = { ...source, points: mesh.pos, uvs: mesh.uv.flat(), triangles: [...source.triangles, 0, 1, 3], weights: mesh.weights };
       if (valid.state !== 'measured' || valid.value !== 0 || !c.compareWithFull(candidate).equal) probes.push(JSON.stringify(valid));
       say(
-        'MQ205_CARRY_CHECKS_INSERTED_COORDINATES_EVEN_WHEN_NO_SAMPLE_READS_THE_VERTEX',
+        'MQ208_CARRY_CHECKS_INSERTED_COORDINATES_EVEN_WHEN_NO_SAMPLE_READS_THE_VERTEX',
         probes.length === 0,
         probeDetail(probes.length === 0, probes, 'non-finite point and UV refused, same vertex checked again after rollback, finite collinear insertion retained zero'),
         'a dead triangle cannot expose malformed setup through sample arithmetic',
       );
     });
 
-    mcGuard('MQ206', () => {
+    mcGuard('MQ209', () => {
       const { start, source } = triangleCarry();
       const copies: Array<[number, number, number]> = [[0, 1, 2], [1, 2, 0]];
       const c = start();
@@ -837,7 +837,7 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
         overlap.reason.includes('uv (0.25, 0.25)') && overlap.reason.includes('required one carrier') && c.compareWithFull(source).equal &&
         before.state === 'measured' && before.value === 0 && removed.state === 'not-measurable' && after.equal && after.full.uncarried === source.hull;
       say(
-        'MQ206_REPEATED_TRIANGLE_KEYS_NEITHER_HIDE_OVERLAPS_NOR_STRAND_SAMPLES_AFTER_REMOVAL',
+        'MQ209_REPEATED_TRIANGLE_KEYS_NEITHER_HIDE_OVERLAPS_NOR_STRAND_SAMPLES_AFTER_REMOVAL',
         held, JSON.stringify({ overlap, committed, before, removed, after }),
         'a shared hull vertex has one carrier, an interior overlap has none to choose, and removing both copies must remove every carrier',
       );

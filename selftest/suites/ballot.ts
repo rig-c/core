@@ -4,14 +4,19 @@ import { reportCase, probeDetail } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
 import { SLIDE_MOTION } from '../support/slide-probe-motion.ts';
 import {
+  BallotError,
   type BallotManifest,
   MANIFEST_ELEMENT_ID,
   ballotId,
+  ballotManifest,
   BALLOT_SPEC,
   VOTE_SPEC,
   type LedgerLine,
+  parseLedger,
+  readBallotManifest,
   resultFilename,
   TIE,
+  verifyResult,
 } from '../../src/ballot.ts';
 import { atlasPageNames } from '../../src/render.ts';
 import type { RGBA } from '../../tools/plate.ts';
@@ -461,6 +466,107 @@ function runBallotSuite(): number {
     'NOTICE.md: the Spine Runtimes are Esoteric Software\'s and rigc redistributes none of them — a second surface must not be the exception',
   );
 
+  // Exercise the in-memory boundary too. Holes and inherited properties disappear on a JSON round trip.
+  const candidate = (i: number) => ({
+    source: built[i].outDir,
+    skeletonText: skeletons[i],
+    atlasText: atlases[i],
+    pages: pageNames[i].map(name => ({ name, bytes: readFileSync(join(built[i].outDir, name)) })),
+  });
+  const pair = [candidate(0), candidate(1)];
+  const input = { candidates: pair, animation: null, version: '1.0.0' };
+  const question = ballotManifest(input);
+  const [a, b] = question.candidates;
+  const read = (value: unknown) => readBallotManifest(
+    `<script type="application/json" id="${MANIFEST_ELEMENT_ID}">${JSON.stringify(value)}</script>`, 'ballot.html',
+  );
+  const rejects = (name: string, run: () => unknown, expected: string, why: string): void => {
+    try {
+      run();
+      say(name, false, `accepted input that should have named ${expected}`, why);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      say(name, error instanceof BallotError && detail.includes(expected), detail, why);
+    }
+  };
+  const sparse = pair.slice();
+  delete sparse[0];
+  rejects('B14_SPARSE_CANDIDATES_HAVE_NO_PANE', () => ballotManifest({ ...input, candidates: sparse }),
+    'candidates[0] is missing', 'array length alone can count a hole as a candidate');
+  rejects('B15_MANIFEST_CANNOT_ADD_A_FIFTH_PANE', () => read({ ...question, candidates: [a, b, a, b, a] }),
+    'candidates.length is 5', 'the reader and the page must agree on the candidate limit');
+  rejects('B16_MANIFEST_LABELS_ARE_POSITIONAL', () => read({ ...question, candidates: [a, { ...b, label: a.label }] }),
+    'candidates[1].label is "A", expected "B"', 'two A panes would give the first digest every vote for A');
+  rejects('B17_MISSING_ANIMATION_IS_NOT_A_SETUP_POSE', () => read({ ...question, animation: undefined }),
+    'animation is missing', 'an absent field and null hash alike but only null records a setup pose');
+  const edited = structuredClone(question);
+  edited.candidates[0].pages[0].sha256 = b.pages[0].sha256;
+  rejects('B18_PAGE_HASHES_MUST_SUPPORT_THE_DIGEST', () => read(edited),
+    'candidates[0].digest', 'the ballot id alone cannot see a page hash edited under an unchanged digest');
+
+  const answer = JSON.parse(resultFor(question, 'B', 'preferred', '')) as Record<string, unknown>;
+  const firstVote = { attempts: 0, again: false };
+  const refuses = (name: string, result: ReturnType<typeof verifyResult>, rule: string, field: string, why: string): void => {
+    const { refusals, line } = result;
+    say(name, line === null && refusals.length === 1 && refusals[0].rule === rule && refusals[0].detail.includes(field),
+      JSON.stringify(result), why);
+  };
+  const changed = (patch: object) => verifyResult(question, { ...answer, ...patch }, firstVote);
+  refuses('B19_ARRAY_DIGEST_IS_NOT_THE_DIGEST', changed({ candidates: [{ ...a, digest: [a.digest] }, b] }),
+    'V02_CANDIDATE_DIGESTS_ARE_THE_BALLOTS', 'candidates[0].digest', 'a singleton array stringifies like its only member');
+  const inherited = Object.setPrototypeOf({ digest: a.digest }, { label: a.label });
+  refuses('B20_INHERITED_PANE_LABEL_IS_ABSENT', changed({ candidates: [inherited, b] }),
+    'V02_CANDIDATE_DIGESTS_ARE_THE_BALLOTS', 'candidates[0].label', 'the saved JSON must carry the label itself');
+  refuses('B21_RESULT_CANNOT_CHANGE_THE_ANIMATION', changed({ animation: 'slide' }),
+    'V01_RESULT_NAMES_THIS_BALLOT', 'result.animation', 'a claim to have seen motion conflicts with a setup ballot');
+  refuses('B22_AN_ATTEMPT_MUST_SURVIVE_JSON', verifyResult(question, answer, { attempts: NaN, again: true }),
+    'V06_NOT_ALREADY_RECORDED', 'recorded.attempts', 'NaN plus one would silently land as null');
+
+  const repeated = read(ballotManifest({ ...input, candidates: [...pair, ...pair] }));
+  const fourth = verifyResult(repeated, JSON.parse(resultFor(repeated, 'D', 'preferred', '')), firstVote);
+  say('B23_IDENTICAL_DIGESTS_CAN_OCCUPY_DIFFERENT_PANES',
+    fourth.line?.choice === 'D' && fourth.line.winner === b.digest && fourth.line.coverage.length === 4,
+    JSON.stringify(fourth), 'pane labels must differ even when content repeats');
+
+  // Mutate one field at a time in the real CLI ledger, including the interleaved re-vote.
+  if (afterAgain.length === 3) {
+    const tampered = (i: number, patch: Partial<LedgerLine>) => parseLedger(
+      afterAgain.map((line, j) => JSON.stringify(i === j ? { ...line, ...patch } : line)).join('\n'), 'votes.jsonl',
+    );
+    rejects('B24_LEDGER_WINNER_MUST_MATCH_THE_CHOICE', () => tampered(0, { winner: digests[0] }),
+      'votes.jsonl:1 is not a rigc-vote/1 line — winner', 'a label cannot elect a different digest');
+    rejects('B25_LEDGER_TIES_HAVE_NO_WINNER', () => tampered(1, { winner: digests[1] }),
+      'votes.jsonl:2 is not a rigc-vote/1 line — winner', 'a tie cannot name a winner');
+    rejects('B26_LEDGER_ATTEMPTS_COUNT_ONE_BALLOT', () => tampered(2, { attempt: 3 }),
+      'attempt is 3, expected 2', 'a vote on a swapped ballot does not increment this ballot’s attempt');
+    rejects('B27_LEDGER_SEQUENCE_COUNTS_ALL_BALLOTS', () => tampered(2, { seq: 2 }),
+      'seq is 2, expected 3', 'a re-vote cannot reuse the preceding line number');
+    rejects('B28_LEDGER_COVERAGE_IS_REQUIRED', () => tampered(0, { coverage: undefined }),
+      'coverage is missing', 'a ballot id alone cannot tell a reader what was reviewed');
+    rejects('B29_LEDGER_COVERAGE_DERIVES_THE_ID', () => tampered(0, { coverage: afterAgain[1].coverage }),
+      'line — ballot', 'swapping the pane order changes the question even with the same candidate set');
+    rejects('B30_LEDGER_REASON_MUST_FIT_THE_CHOICE', () => tampered(1, { reasonCode: 'preferred' }),
+      'reasonCode is "preferred"', 'a tie with a winner code must also be refused on readback');
+  }
+  const incomplete = { ...answer };
+  delete incomplete.reason;
+  Object.setPrototypeOf(incomplete, { reason: '' });
+  refuses('B31_INHERITED_REASON_IS_NOT_RECORDED', verifyResult(question, incomplete, firstVote),
+    'V00_RESULT_IS_A_RIGC_VOTE', 'result.reason', 'an empty reason is legal but the field must be present');
+  const missingPane = structuredClone(question);
+  delete missingPane.candidates[1];
+  refuses('B32_DIRECT_VERIFICATION_REFUSES_SPARSE_MANIFESTS', verifyResult(missingPane, answer, firstVote),
+    'V03_BALLOT_ID_DERIVES_FROM_ITS_CANDIDATES', 'candidates[1].label', 'direct callers can bypass the HTML reader');
+  const missingPage = pair[0].pages.slice();
+  delete missingPage[0];
+  rejects('B33_PAGE_HOLES_NAME_THE_CANDIDATE', () => ballotManifest({
+    ...input, candidates: [{ ...pair[0], pages: missingPage }, pair[1]],
+  }), 'candidates[0].pages[0].name is missing', 'a sparse page array cannot identify all the pixels');
+  const reread = parseLedger(readIfThere(ledgerPath), 'votes.jsonl');
+  say('B34_LEDGER_ACCEPTS_INTERLEAVED_RE_VOTES',
+    reread.length === 3 && JSON.stringify(reread) === JSON.stringify(afterAgain),
+    `read ${reread.length} line(s) with attempts [${reread.map(line => line.attempt).join(', ')}]`,
+    'the swapped ballot between two attempts must survive ledger validation');
   return bad;
 }
 

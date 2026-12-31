@@ -3,7 +3,10 @@ import { harnessTemp } from '../../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../../support/report.ts';
 import { stageFieldsOf, withoutStageBox } from '../../support/skeleton-probes.ts';
 import { checkAgainstFrames, EXTENT_SPREAD_REACH, type CheckReport } from '../../../src/check.ts';
-import { Plate, readPlate } from '../../../tools/plate.ts';
+import {
+  applyFit, contentBoxOfPlate, ContrastHistogram, fitDistance, fitFraming, frameContentBox, OffsetScan, shiftViewport,
+} from '../../../src/framing.ts';
+import { Plate, readPlate, type RGBA } from '../../../tools/plate.ts';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { BaselineControls } from './baseline.ts';
@@ -155,8 +158,71 @@ function offsetOneAnimation(motionText: string, name: string, dx: number, dy: nu
   return `${JSON.stringify(spec, null, 2)}\n`;
 }
 
+/** Invalid measurements must fail before they can look like a blank or an exact match. */
+function framingBoundaries(): number {
+  const background: RGBA = [0, 0, 0, 255];
+  const blank = new Plate(2, 1);
+  const short = new Plate(2, 1);
+  Object.defineProperty(short, 'data', { value: short.data.subarray(0, 4) });
+  const scan = new OffsetScan();
+  const box = { left: 0, top: 0, right: 2, bottom: 1 };
+  const viewport = { minX: 0, minY: 0, maxX: 2, maxY: 1, width: 2, height: 1, scale: 1 };
+  const fit = fitFraming([{ candidate: box, reference: box }]);
+  const probes: string[] = [];
+  const refusals: Array<[string, () => unknown]> = [
+    ['plate size is 0x1', () => contentBoxOfPlate(new Plate(0, 1), background, 8)],
+    ['plate RGBA buffer has 4 entries, expected 8', () => contentBoxOfPlate(short, background, 8)],
+    ['ContrastHistogram plate RGBA buffer has 4', () => new ContrastHistogram().add(short, background)],
+    ['background[0] is NaN', () => contentBoxOfPlate(blank, [NaN, 0, 0, 255], 8)],
+    ['level is NaN', () => contentBoxOfPlate(blank, background, NaN)],
+    ['window minX is 0.5', () => contentBoxOfPlate(blank, background, 8, { minX: 0.5, maxX: 2, minY: 0, maxY: 1 })],
+    ['OffsetScan radius is NaN', () => new OffsetScan(NaN)],
+    ['OffsetScan candidate is 1x2', () => scan.add(new Plate(1, 2), new Uint8Array(2), blank, background)],
+    ['coverage has 0 entries, expected 2', () => scan.add(blank, new Uint8Array(0), blank, background)],
+    ['coverage[1] is 255', () => scan.add(blank, new Uint8Array([0, 255]), blank, background)],
+    ['candidate box is 0x1', () => fitFraming([{ candidate: { ...box, right: 0 }, reference: box }])],
+    ['reference box is 2x-1', () => fitFraming([{ candidate: box, reference: { ...box, bottom: -1 } }])],
+    ['variance sum is Infinity', () => fitFraming([{ candidate: { ...box, right: 1e200 }, reference: box }])],
+    ['rms is Infinity', () => fitFraming([{ candidate: box, reference: { ...box, right: 1e200 } }])],
+    ['corner displacement is Infinity', () => fitDistance({ ...fit, dx: 1e200 })],
+    ['viewport pixel width is 0', () => shiftViewport({ ...viewport, width: 0 }, 0, 0, 2, 1)],
+    ['framing shift is (Infinity, 0)', () => shiftViewport(viewport, Infinity, 0, 2, 1)],
+    ['framing viewport spans 0x1', () => shiftViewport(viewport, 1e100, 0, 2, 1)],
+    ['framing scale is Infinity', () => applyFit({ ...viewport, scale: Number.MAX_VALUE }, { ...fit, scale: 2 }, 2, 1)],
+    ['slot "probe" projected vertex 0 is (Infinity, 0)', () => frameContentBox({
+      index: 0, time: 0, pieces: [{
+        kind: 'region', slot: 'probe', page: 'probe', tint: [1, 1, 1, 1],
+        world: [2, 1, 2, 0, 3, 0, 3, 1], uvs: [0, 0, 0, 1, 1, 1, 1, 0],
+      }],
+    }, new Map(), { ...viewport, scale: Number.MAX_VALUE }, background, 8)],
+  ];
+  for (const [expected, run] of refusals) {
+    try {
+      run();
+      probes.push(`accepted input requiring "${expected}"`);
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes(expected) || !error.message.includes('expected')) {
+        probes.push(`wanted "${expected}", got ${String(error)}`);
+      }
+    }
+  }
+  if (scan.best() !== null) probes.push('a refused frame changed the scan');
+  scan.add(blank, new Uint8Array(2), blank, background);
+  const gain = scan.best();
+  if (gain?.frames !== 1 || gain.identity !== 0 || gain.best !== 0 || gain.dx !== 0 || gain.dy !== 0) {
+    probes.push(`empty coverage should count once at zero, got ${JSON.stringify(gain)}`);
+  }
+  if (contentBoxOfPlate(blank, background, 8) !== null || fitDistance(fit) !== 0) probes.push('blank or identity control moved');
+  const ok = probes.length === 0;
+  return reportCase(
+    'C51_FRAMING_REFUSES_INVALID_MEASUREMENTS_BEFORE_COUNTING_A_FRAME',
+    ok, probeDetail(ok, probes, `${refusals.length} named refusals, one blank frame at zero and an identity fit`),
+    'a short mask can erase a candidate pixel, and a non-finite threshold can count the background as content',
+  );
+}
+
 function runFramingControls({ faithful, faithfulReport, f }: BaselineControls) {
-  let bad = 0;
+  let bad = framingBoundaries();
 
   // --- framing: an invisible margin must not move a single number ----------
   // The defect this closes (issue #34): the candidate used to be framed by the

@@ -2,10 +2,12 @@ import { checkExtremes } from '../../support/check-extremes.ts';
 import { harnessTemp } from '../../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../../support/report.ts';
 import { stageFieldsOf, withoutStageBox } from '../../support/skeleton-probes.ts';
-import { checkAgainstFrames, EXTENT_SPREAD_REACH, type CheckReport } from '../../../src/check.ts';
+import { checkAgainstFrames, CheckError, EXTENT_SPREAD_REACH, type CheckReport } from '../../../src/check.ts';
 import {
   applyFit, contentBoxOfPlate, ContrastHistogram, fitDistance, fitFraming, frameContentBox, OffsetScan, shiftViewport,
 } from '../../../src/framing.ts';
+import { extentsOf, frameCandidate, framingNotes, pairUpBoxes, refinementOf } from '../../../src/check/framing.ts';
+import type { FramingSource, PreparedSet } from '../../../src/check/types.ts';
 import { Plate, readPlate, type RGBA } from '../../../tools/plate.ts';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -221,8 +223,109 @@ function framingBoundaries(): number {
   );
 }
 
+/** The check layer joins frame pairs and turns measured fits into claims about units and motion. */
+function checkFramingBoundaries(): number {
+  const box = { left: 0, top: 0, right: 2, bottom: 1 };
+  const fit = fitFraming([{ candidate: box, reference: box }]);
+  const sidecar = { x: 0, y: 0, width: 2, height: 1, scale: 1, pixelWidth: 2, pixelHeight: 1 };
+  const viewport = { minX: 0, minY: 0, maxX: 2, maxY: 1, width: 2, height: 1, scale: 1 };
+  const frame = { index: 0, time: 0, pieces: [] };
+  const shot: PreparedSet = {
+    set: { dir: 'still', animation: null, fps: 24, sampled: 1, written: 1, stride: 1, duration: 0 },
+    candidateAnimation: null, candidateFrames: 1, referenceFrames: 1,
+    pairs: [{ index: 0, file: 'f0000.png', frame }], frames: [frame], notes: [], missing: null,
+  };
+  const background: RGBA = [0, 0, 0, 255];
+  const pair = (boxes: Array<typeof box | null>, sets = [shot]) =>
+    pairUpBoxes(sets, new Map(), viewport, background, 8, boxes);
+  const gain = { dx: 1, dy: -1, best: 8, identity: 10, frames: 2, radius: 2 };
+  const report = {
+    fit, passes: 1, settled: true, source: 'declared' as const, cycled: false, agrees: true, applied: true, refinement: null,
+  };
+  const probe = { distance: 2, reach: 3, rms: 1.5, frames: 2, taken: true, clause: 'extent-spread' as const };
+  const overflow = new Float32Array([1e40])[0];
+  type Refusal = [string, () => unknown];
+  const refusals = (name: string, why: string, rows: Refusal[]): number => {
+    const faults: string[] = [];
+    for (const [expected, run] of rows) {
+      try {
+        run();
+        faults.push(`accepted input requiring "${expected}"`);
+      } catch (error) {
+        if (!(error instanceof CheckError) || error.message !== expected) {
+          faults.push(`expected CheckError "${expected}", got ${String(error)}`);
+        }
+      }
+    }
+    return reportCase(name, !faults.length, probeDetail(!faults.length, faults, `${rows.length} exact CheckError refusals`), why);
+  };
+  let bad = refusals('CH1977C01_WORLD_EXTENTS', 'an invalid reference area used to report an exact scale match', [
+    ['framing candidate scale is NaN, expected a finite scale', () => extentsOf(fit, NaN, sidecar)],
+    ['framing reference scale is Infinity, expected a finite scale', () => extentsOf(fit, 1, { ...sidecar, scale: overflow })],
+    ['framing candidate extent is InfinityxInfinity, expected finite positive world spans',
+      () => extentsOf(fit, Number.MIN_VALUE, sidecar)],
+    ['framing extent ratio is Infinity, expected a finite positive ratio',
+      () => extentsOf(fit, 1e-200, { ...sidecar, scale: 1e200 })],
+    ['framing reference box spans 0x1, expected finite positive pixel spans',
+      () => extentsOf({ ...fit, reference: { ...box, right: 0 } }, 1, sidecar)],
+  ]);
+  const hole = 'framing referenceBoxes[0] is missing, expected a content box or null';
+  bad += refusals('CH1977C02_REFERENCE_PAIRING', 'a hole can erase a frame and an extra box can shift the seed', [
+    ['framing referenceBoxes has 0 entries, expected 1 (one per frame pair)', () => pair([])],
+    ['framing referenceBoxes has 2 entries, expected 1 (one per frame pair)', () => pair([box, null])],
+    [hole, () => pair(new Array(1))],
+    [hole, () => pair(Object.setPrototypeOf(new Array(1), [box]))],
+    ['framing referenceBoxes[0].right is undefined, expected a finite pixel coordinate',
+      () => pair([{ left: 0, top: 0, bottom: 1 } as typeof box])],
+    ['framing referenceBoxes[0].right is NaN, expected a finite pixel coordinate',
+      () => frameCandidate([shot], new Map(), [{ ...box, right: NaN }], background, 8, 2, 1, null)],
+    ['framing prepared[0].pairs is undefined, expected a frame pair array', () => pair([], new Array(1))],
+    ['framing prepared[0].pairs[0] has no own frame with pieces, expected a posed frame',
+      () => pair([box], [{ ...shot, pairs: new Array(1) }])],
+  ]);
+  bad += refusals('CH1977C03_OFFSET_GAIN', 'a fabricated offset could move a box or look below threshold', [
+    ['framing gain.best is NaN, expected a finite non-negative MAE', () => refinementOf({ ...gain, best: NaN }, 'derived')],
+    ['framing gain.best is 11, expected at most the identity MAE 10', () => refinementOf({ ...gain, best: 11 }, 'derived')],
+    ['framing gain.dx is Infinity, expected a whole pixel offset within radius 2',
+      () => refinementOf({ ...gain, dx: overflow }, 'derived')],
+    ['framing gain.dy is 0.5, expected a whole pixel offset within radius 2',
+      () => refinementOf({ ...gain, dy: 0.5 }, 'derived')],
+    ['framing gain.dx is 3, expected a whole pixel offset within radius 2', () => refinementOf({ ...gain, dx: 3 }, 'derived')],
+    ['framing gain.radius is -1, expected a non-negative safe integer', () => refinementOf({ ...gain, radius: -1 }, 'derived')],
+    ['framing gain.frames is 0, expected a positive safe integer', () => refinementOf({ ...gain, frames: 0 }, 'derived')],
+    ['framing source is constructor, expected derived, declared or pinned',
+      () => refinementOf(gain, 'constructor' as FramingSource)],
+  ]);
+  bad += refusals('CH1977C04_FIT_NOTES', 'a non-finite number cannot explain a framing decision', [
+    ['framing passes is NaN, expected a non-negative safe integer',
+      () => framingNotes({ ...report, passes: NaN, source: 'derived', settled: false }, null)],
+    ['framing probe.frames is Infinity, expected a non-negative safe integer',
+      () => framingNotes(report, { ...probe, frames: Infinity })],
+    ['framing fit.rms is NaN, expected a finite non-negative residual',
+      () => framingNotes({ ...report, fit: { ...fit, rms: NaN } }, null)],
+    ['framing probe.reach is Infinity, expected a finite non-negative pixel measurement',
+      () => framingNotes(report, { ...probe, reach: Infinity })],
+    ['framing probe.distance is -1, expected a finite non-negative pixel measurement',
+      () => framingNotes(report, { ...probe, distance: -1 })],
+  ]);
+  const ratio = extentsOf(fit, 1e200, { ...sidecar, scale: 2e200 })?.ratio;
+  const largeScale = extentsOf(fit, 1e40, sidecar)?.ratio;
+  const faults: string[] = [];
+  if (ratio === undefined || Math.abs(ratio - 2) > 1e-12 || !Number.isFinite(ratio)) faults.push(`expected 2, got ${ratio}`);
+  if (largeScale === undefined || !(Math.abs(largeScale * 1e40 - 1) < 1e-12)) faults.push(`expected 1e-40, got ${largeScale}`);
+  if (extentsOf(fit, 1, null) !== null) faults.push('missing sidecar produced units');
+  if (pair([null]).length !== 0) faults.push('blank reference contributed a pair');
+  if (!refinementOf(gain, 'derived')?.applied) faults.push('derived box did not move');
+  if (refinementOf(gain, 'pinned')?.declined !== 'pinned') faults.push('pin lost its refusal');
+  if (refinementOf(null, 'derived') !== null) faults.push('absent scan produced a refinement');
+  bad += reportCase('CH1977C05_FINITE_UNITS_AND_ABSENCE', !faults.length,
+    probeDetail(!faults.length, faults, `ratios ${ratio} and ${largeScale}, explicit blank and offset decisions`),
+    'the lengths still determine the scale ratio when the products underflow');
+  return bad;
+}
+
 function runFramingControls({ faithful, faithfulReport, f }: BaselineControls) {
-  let bad = framingBoundaries();
+  let bad = framingBoundaries() + checkFramingBoundaries();
 
   // --- framing: an invisible margin must not move a single number ----------
   // The defect this closes (issue #34): the candidate used to be framed by the

@@ -7,10 +7,12 @@ import { refusal } from '../support/probe-refusal.ts';
 import { gateProbeArtifacts } from '../support/probe-build.ts';
 import { docSlotKeysTwin } from '../support/document-timeline-probes.ts';
 import { stepProbe } from '../support/stepped-probe.ts';
-import type { CompileResult } from '../../src/types.ts';
+import type { CompileResult, MotionSpec, MotionValueKey } from '../../src/types.ts';
 import { join } from 'node:path';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { compile, CompileError } from '../../src/compile.ts';
+import { BONE_TRACKS, PHYSICS_TRACKS } from '../../src/compile/keys-colour.ts';
+import { compileDeformTrack, compileEvents, compileSequenceTrack, compileValueTrack, rawCurve } from '../../src/compile/motion-tracks.ts';
 import { raisedBy } from '../support/plant-faults.ts';
 import { float32Step } from '../../src/timelines.ts';
 
@@ -560,6 +562,70 @@ function runKeyTimeSuite(): number {
       `the phrase and the code appear once each in src/compile.ts, in refuseKeyOrder, which ${compileText.split('refuseKeyOrder(where,').length - 1} call site(s) throw through — plant (a copied throw) raised: ${siteRaised.join('; ')}`,
     ),
     'issue #1506: six sites spelled the text six times, so a change to one would have left five readers on the old wording',
+  );
+
+  // The input walk sees finite operands. The stored time, value and
+  // interpolation handles must still be finite after the track arithmetic.
+  const motion: MotionSpec = {
+    spec: 'rigc-motion/1', archetype: 'static_probe', cut: 'static_probe', animations: {},
+    easings: { wide: [0, 2, 1, 1] },
+  };
+  const ordered = (): never => { throw new Error('unexpected key-order failure'); };
+  const rotate = (keys: MotionValueKey[], shift = 0) => compileValueTrack(
+    ordered, { bone: 'block', property: 'rotate', keys }, motion, 'move', 3.4028235e38, 'block', shift, BONE_TRACKS, 'bone',
+  );
+  const reset = (key: MotionValueKey) => compileValueTrack(
+    ordered, { physics: 'spring', property: 'reset', keys: [key] }, motion, 'move', 0, 'spring', 0, PHYSICS_TRACKS, 'physics constraint',
+  );
+  const sequence = (delay: number) => compileSequenceTrack(
+    ordered, { slot: 'block', attachment: 'tile', keys: [{ t: 0, delay }, { t: 1, mode: 'loop' }] }, 1,
+    { kind: 'region', width: 1, height: 1, sequence: { count: 2, atlas: [] } }, 'move sequence block/tile',
+  );
+  const negative = (id: string, run: () => unknown, code: string, ...parts: string[]): void => {
+    let caught: unknown;
+    try { run(); } catch (error) { caught = error; }
+    const ok = caught instanceof CompileError && caught.code === code && parts.every((part) => caught.message.includes(part));
+    say(id, ok, caught === undefined ? 'accepted' : String(caught), `expected ${code} naming ${parts.join(', ')}`);
+  };
+  const finite = 'CE_KEYS_NUMBER_FLOAT32_FINITE';
+  negative('K18_lag_cannot_saturate_the_key_time', () => rotate([{ t: 2e38, v: [0] }], 2e38),
+    finite, 'block', 'key time', '4e+38', 'float32');
+  negative('K19_scaled_easing_must_fit_float32', () => rotate([{ t: 0, v: [0], ease: 'wide' }, { t: 1, v: [2e38] }]),
+    finite, 'block', 'curve[1]', 'Infinity', 'float32');
+  negative('K20_raw_curve_must_fit_float32', () => rawCurve([0, 1e40, 1, 1], 1, 'block rotate', '0'),
+    finite, 'block', 'curve', '1e+40', 'float32');
+  negative('K21_reset_cannot_drop_a_curve', () => reset({ t: 0, v: null, curve: 'stepped' }),
+    'CE_COMPILE_EVENT_TIMELINE_EASING', 'spring', 'reset', 'stepped', 'cannot carry');
+  negative('K22_an_empty_easing_reference_is_not_linear', () => rotate([{ t: 0, v: [1], ease: '' }, { t: 1, v: [2] }]),
+    'CE_COMPILE_KEY_EASING_UNKNOWN', 'block', 'unknown easing ""');
+  negative('K23_an_inherited_name_is_not_an_easing_even_on_a_hold', () => rotate([{ t: 0, v: [1], ease: 'constructor' }, { t: 1, v: [1] }]),
+    'CE_COMPILE_KEY_EASING_UNKNOWN', 'block', 'unknown easing "constructor"');
+  negative('K24_an_inherited_name_is_not_a_declared_event', () => compileEvents([{ t: 0, name: 'constructor' }], 'move', 0, {}),
+    'CE_COMPILE_EVENT_KEY_EVENT_UNKNOWN', 'move', 'constructor', 'not declared');
+  negative('K25_an_advancing_sequence_cannot_inherit_a_float32_zero', () => sequence(1e-50),
+    'CE_MOTION_SEQUENCE_ADVANCE_ZERO_DELAY', 'block/tile', '1e-50', 'loop', 'delay of 0');
+  negative('K26_a_sparse_curve_has_a_missing_coordinate', () => rawCurve(new Array<number>(4), 1, 'block rotate', '0'),
+    'CE_COMPILE_CURVE_VALUE_NONFINITE', 'block', 'non-finite', 'undefined');
+  negative('K27_inverse_bind_displacement_must_fit_float32', () => compileDeformTrack(
+    ordered, { slot: 'block', attachment: 'tile', keys: [{ t: 0, transform: { kind: 'affine', scale: [2, 1] } }] },
+    motion, 'move', 0, {
+      weighted: true, vertexCount: 1, deformLength: 4, boneCounts: [2], setup: [2e38, 0], setupWhy: null,
+      influenceBones: [
+        { a: 0.5, b: 0, c: 0, d: 1, worldX: 2e38, worldY: 0, worldRotation: 0 },
+        { a: 1, b: 0, c: 0, d: 1, worldX: 2e38, worldY: 0, worldRotation: 0 },
+      ], depth: null, soft: null,
+    }, [],
+  ), finite, 'block/tile', 'vertices[0]', 'Infinity', 'float32');
+
+  const hold = rotate([{ t: 0, v: [4], ease: 'wide' }, { t: 1, v: [4] }]);
+  const taps = compileEvents([{ t: 0, name: 'constructor' }, { t: 0, name: 'constructor' }], 'move', 0, { constructor: {} });
+  const frames = sequence(0.25);
+  const pulse = reset({ t: 0, v: null });
+  say('K28_holds_zero_duration_event_ties_and_carried_delay_survive',
+    hold[0].curve === 'stepped' && taps.length === 2 && frames[0].delay === 0.25 && frames[1].delay === undefined &&
+      frames[1].mode === 'loop' && JSON.stringify(pulse) === '[{"time":0}]',
+    JSON.stringify({ hold, taps, frames, pulse }),
+    'A declared event may share a prototype spelling and a firing time. Holds, inherited delay and plain resets retain their encoding.',
   );
   return bad;
 }

@@ -2,6 +2,7 @@
  * state is allocated once per pose, never during an update. */
 import type { CorePhysicsRecord } from '../core/constraints_physics.ts';
 import { RUNTIME_PI } from '../core/world.ts';
+import { RuntimeInputError } from './model.ts';
 const PI2 = RUNTIME_PI * 2;
 const INV_PI2 = 1 / PI2;
 export interface PhysicsState {
@@ -50,8 +51,26 @@ export function stepRuntimePhysics(r: CorePhysicsRecord, s: PhysicsState, w: Flo
   if (mix === 0) return false;
   const x = r.x > 0, y = r.y > 0, rotateOrShearX = r.rotate > 0 || r.shearX > 0, scaleX = r.scaleX > 0;
   const l = length;
+  // Validate before changing either the clock or the world. Both integration
+  // loops start with the same remainder. At a half-ulp tie the first subtraction
+  // can round down to an even neighbour and the next one can stall there.
+  if (!Number.isFinite(r.step) || r.step <= 0) {
+    throw new RuntimeInputError(`physics "${r.name}": step ${r.step} (1 / fps) must be finite and positive`);
+  }
+  // A23 judges authored mass. A finite signed pose is part of the RP21 oracle.
+  if (!Number.isFinite(r.massInverse)) {
+    throw new RuntimeInputError(`physics "${r.name}": massInverse ${r.massInverse} (1 / mass) must be finite`);
+  }
+  const delta = reset ? 0 : time - s.lastTime;
+  if (!Number.isFinite(time) || !Number.isFinite(delta) || delta < 0) {
+    throw new RuntimeInputError(`physics "${r.name}": time ${time} must be finite and delta ${delta} must be finite and nonnegative`);
+  }
+  const remaining = reset ? 0 : s.remaining + delta;
+  const next = remaining - r.step;
+  if (!Number.isFinite(remaining) || (remaining >= r.step && (next === remaining || next - r.step === next))) {
+    throw new RuntimeInputError(`physics "${r.name}": step ${r.step} (1 / fps) must decrease the finite remaining time ${remaining} on each subtraction`);
+  }
   if (reset) resetPhysicsState(s, time);
-  const delta = Math.max(time - s.lastTime, 0);
   // The interpolation weight of the previous update, before this one's time is added: the rotate and the scale-only inertia read the pose as it was shown.
   const shown = Math.max(0, 1 - s.remaining / r.step);
   s.remaining += delta;

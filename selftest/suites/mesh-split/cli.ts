@@ -7,6 +7,7 @@ import { runCli } from '../../support/run-cli.ts';
 import { type SplitRecord, splitMesh, SplitError } from '../../../src/meshsplit.ts';
 import { type RigSpec, type RigAttachment } from '../../../src/rig.ts';
 import { type MotionSpec } from '../../../src/types.ts';
+import { checkSplitBoundaries } from './boundaries.ts';
 import { SPLIT_PLATE, writeSplitProbe, parsedSplitProbe } from './fixture.ts';
 
 export function checkSplitCli(work: string, say: (...args: Parameters<typeof reportCase>) => void): void {
@@ -199,4 +200,5 @@ export function checkSplitCli(work: string, say: (...args: Parameters<typeof rep
       'issue #1442: the split knows how many mesh slots it adds and the budget it leaves, so the figure the build will refuse on is stated beside the cause, not left for the reader to derive after a second refusal',
     );
   }
+  checkSplitBoundaries(say);
 }

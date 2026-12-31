@@ -1,10 +1,13 @@
 import { checkExtremes } from '../../support/check-extremes.ts';
+import { harnessTemp } from '../../support/harness-temp.ts';
+import { reportCase } from '../../support/report.ts';
 import { ROOT } from '../../support/root.ts';
 import { validate } from '../../support/supplier-journal.ts';
-import { assertFrameReadable, checkAgainstFrames } from '../../../src/check.ts';
-import { readFileSync } from 'node:fs';
+import { assertFrameReadable, checkAgainstFrames, CheckError, locateFrames } from '../../../src/check.ts';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { CHECK_FRAMES, CHECK_TRANSCRIPTION, compileTranscription } from './transcription.ts';
+import { runReportControls } from './reports.ts';
+import { CHECK_FRAMES, CHECK_TRANSCRIPTION, compileTranscription, type TranscriptionBuild } from './transcription.ts';
 
 // ---------------------------------------------------------------------------
 // `rigc check` — the instrument for the thing the gate cannot see
@@ -55,6 +58,81 @@ function reverseMotionTimes(text: string): string {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** Use one real still per directory. A pin must not hide a broken reference grid. */
+function runInputControls(faithful: TranscriptionBuild): number {
+  const source = locateFrames(CHECK_FRAMES).sidecar;
+  if (!source) throw new Error('the check baseline needs its reference sidecar');
+  const framesDir = mkdtempSync(join(harnessTemp(), 'rigc-check-inputs-'));
+  let bad = 0;
+  try {
+    const file = join(framesDir, 'frames.json');
+    const dirs = ['__proto__', 'constructor', 'toString'];
+    const sets = dirs.map((dir) => {
+      mkdirSync(join(framesDir, dir));
+      copyFileSync(join(CHECK_FRAMES, source.sets[0].dir, 'f0000.png'), join(framesDir, dir, 'f0000.png'));
+      return { ...source.sets[0], dir, written: 1 };
+    });
+    const options = { ...faithful, framesDir, viewport: source.viewport };
+    writeFileSync(file, JSON.stringify({ ...source, sets }));
+    const shots = checkAgainstFrames(options).animations;
+    bad += reportCase(
+      'CH1977A01_DISTINCT_PROTOTYPE_NAMES',
+      shots.length === dirs.length && shots.every((shot, i) => shot.dir === dirs[i] && shot.compared === 1),
+      JSON.stringify(shots.map((shot) => [shot.dir, shot.compared])),
+      'one animation may have several sets, each identified by its own directory',
+    );
+    const set = sets[0];
+    const background = [231.5, 232, 232, 255];
+    writeFileSync(file, JSON.stringify({ ...source, sets: [set], background }));
+    const measured = checkAgainstFrames(options).background;
+    bad += reportCase('CH1977A15_FRACTIONAL_RGBA', measured[0] === background[0], JSON.stringify(measured),
+      'the renderer accepts fractional channels and the comparison must retain them');
+    const cases: Array<[string, object | null, string, object?]> = [
+      ['CH1977A02_DUPLICATE_DIR', { sets: [set, set] },
+        'frames.json sets[1].dir is "__proto__", also used by sets[0]; expected distinct frame directories'],
+      ['CH1977A03_NULL_SET', { sets: [set, null] },
+        'frames.json sets[1] is null; expected a frame set object'],
+      ['CH1977A04_EMPTY_DIR', { sets: [{ ...set, dir: '' }] },
+        'frames.json sets[0].dir is ""; expected a nonempty directory name'],
+      ['CH1977A05_MISSING_ANIMATION', { sets: [{ ...set, animation: undefined }] },
+        'frames.json sets[0].animation is absent; expected an animation name or null for setup'],
+      ['CH1977A06_SETUP_RATE', { sets: [{ ...set, animation: null, fps: 0 }] },
+        'frames.json sets[0].fps is 0; expected a finite positive rate'],
+      ['CH1977A07_SCOPE', {}, '--framing is "constructor"; expected "per-shot" or "shared"', { framing: 'constructor' }],
+      ['CH1977A08_RATE', null, '--fps is NaN; expected a finite positive rate',
+        { framesDir: join(framesDir, dirs[0]), fps: NaN }],
+      ['CH1977A09_SHORT_RGBA', { background: [0, 0, 0] },
+        'frames.json background is 0,0,0, expected four RGBA channels'],
+      ['CH1977A10_NULL_CHANNEL', { background: [0, null, 0, 255] },
+        'frames.json background[1] is null, expected a finite channel in 0..255'],
+      ['CH1977A11_OVERFLOW_CHANNEL', { background: [2 ** 128, 0, 0, 255] },
+        `frames.json background[0] is ${2 ** 128}, expected a finite channel in 0..255`],
+      ['CH1977A12_MISSING_GRID', { viewport: null },
+        'frames.json viewport is null; expected a viewport object'],
+      ['CH1977A13_NULL_SPAN', { viewport: { ...source.viewport, width: null } },
+        'frames.json viewport.width is null; expected a finite non-negative span'],
+      ['CH1977A14_PINNED_SCALE', { viewport: { ...source.viewport, scale: 0 } },
+        'frames.json viewport scale is 0, expected a finite positive number'],
+    ];
+    for (const [name, patch, expected, extra] of cases) {
+      if (patch === null) rmSync(file);
+      else writeFileSync(file, JSON.stringify({ ...source, sets: [set], ...patch }));
+      let refusal: unknown;
+      try {
+        checkAgainstFrames({ ...options, ...extra });
+      } catch (error) {
+        refusal = error;
+      }
+      bad += reportCase(name, refusal instanceof CheckError && refusal.message === expected,
+        refusal === undefined ? 'accepted invalid comparison inputs' : String(refusal),
+        'a comparison needs an unambiguous set, sampling rate, background and coordinate system');
+    }
+  } finally {
+    rmSync(framesDir, { recursive: true, force: true });
+  }
+  return bad;
+}
+
 function runBaselineControls() {
   let bad = 0;
 
@@ -96,6 +174,8 @@ function runBaselineControls() {
   // --- positive control ---------------------------------------------------
   const faithful = compileTranscription(null);
   const faithfulReport = checkAgainstFrames({ ...faithful, framesDir: CHECK_FRAMES });
+  bad += runInputControls(faithful);
+  bad += runReportControls(faithfulReport);
   const f = checkExtremes(faithfulReport);
   // Sub-pixel geometry and a colour residual that is only the atlas resampling.
   const faithfulOk = f.sets === 2 && f.drift < 1 && f.frameMae < 0.5 && f.meanMae < 10;

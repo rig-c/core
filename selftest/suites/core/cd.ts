@@ -16,7 +16,7 @@ import {
   uvSourceOf,
   coreDump,
 } from '../../../tools/pose_oracle.ts';
-import { readModel, shownAttachment, type CompiledDocument, underSkin, underNoSkin } from '../../../src/core/index.ts';
+import { poseSetup, readModel, shownAttachment, type CompiledDocument, underSkin, underNoSkin } from '../../../src/core/index.ts';
 import {
   animationCensusOf,
   animationReachLines,
@@ -458,6 +458,73 @@ export function runCd(
       ok,
       probeDetail(ok, probes, `${exact} of ${N} random rigs exact at tolerance 0 at setup and five samples — weighted and not, additive and not, mix 1, 0.5 and in [−1, 2], a slider time before, between and past its keys, with and without a deform in the sample's own animation; the sample's deform dropped under a non-additive slider missed on ${setupFromSetup}`),
       'issue #955: a slider applies its animation\'s deforms after the sample\'s own, from the current deform — current + (target − current)·mix, additive current + (target − setup)·mix, nothing before its first key (src/core/deform.ts: 0 of 300 samples missed)',
+    );
+  }
+
+  // Hand-written model inputs reach the reader and setup poser without the author's float32 checks.
+  if (parent) {
+    const large = Math.fround(3e38);
+    const model = (anims: RSpec['anims'], constraints?: RSpec['constraints']): string => remainderPair({
+      bones: [{ name: 'root', x: 2 }],
+      slots: [{ name: 's', bone: 'root', attachment: 'm' }, { name: 'r', bone: 'root', attachment: 'r' }],
+      skins: { default: { s: { m: { kind: 'mesh', xy: [large, 10, 1, 0, 0, 1] } }, r: { r: { kind: 'region', frames: 3 } } } },
+      anims, constraints,
+    }).model;
+    const deform = (...keys: Obj[]): RAnim => ({ deform: [{ slot: 's', attachment: 'm', keys }] });
+    const sequence = (...keys: Obj[]): RAnim => ({ sequence: [{ slot: 'r', attachment: 'r', keys }] });
+    const late = 1 + 2 ** -23;
+    const tiny = 2 ** -149;
+    const cases: Array<[string, RAnim, string, string]> = [
+      ['time overflow', deform({ time: 1e39 }), '"default/s/m".deform[0]', 'time 1e+39 stores as Infinity'],
+      ['collapsed key times', deform({ time: 1, vertices: [1] }, { time: 1 + 2 ** -26 }), '"default/s/m".deform[1]', "expected a float32 time after the previous key's 1"],
+      ['offset overflow', deform({ time: 0, offset: 1, vertices: [1e39] }), '"default/s/m".deform[0].vertices[0]', 'offset 1e+39 stores as Infinity'],
+      ['position overflow', deform({ time: 0, vertices: [large] }), '"default/s/m".deform[0].vertices[0]', 'stores as Infinity, expected a finite float32 position'],
+      ['nonfinite curve sample', deform({ time: 0, curve: [0.25, 1e100, 0.75, 1e100] }, { time: 1 }), '"default/s/m".deform[0].curve', 'Bézier sample 1 value stores as Infinity'],
+      ['zero-width first curve piece', deform({ time: 1, curve: [1, 0, 1, 1] }, { time: late }), '"default/s/m".deform[0].curve', 'first Bézier sample and key both store at 1'],
+      ['sequence delay overflow', sequence({ time: 0, mode: 'loop', delay: 1e39 }), '"default/r/r".sequence[0]', 'delay 1e+39 stores as Infinity'],
+      ['sequence delay underflow', sequence({ time: 0, mode: 'loop', delay: Number.MIN_VALUE }), '"default/r/r".sequence[0]', 'delay 5e-324 stores as 0 for "loop"'],
+      ['inherited sequence delay underflow', sequence({ time: 0, delay: Number.MIN_VALUE }, { time: 1, mode: 'loop' }), '"default/r/r".sequence[1]', 'inherited delay 5e-324 stores as 0 for "loop"'],
+    ];
+    const probes: string[] = [];
+    for (const [label, a, where, expected] of cases) {
+      const read = coreRefusal(model({ a }));
+      if (!read.includes(where) || !read.includes(expected)) probes.push(`${label}: ${read || 'read'}`);
+    }
+    const valid = model({
+      a: deform({ time: 1, offset: 1, vertices: [0.25] }, { time: late }),
+      b: sequence({ time: 0, mode: 'hold', delay: 0, index: 2 }, { time: 1, mode: 'loop', delay: tiny, index: 1 }),
+    });
+    const validRefusal = coreRefusal(valid);
+    if (validRefusal !== '') probes.push(`valid document: ${validRefusal}`);
+    else {
+      const doc = readModel(valid);
+      const a = doc.animations[0].timelines.attachments[0].deform;
+      const b = doc.animations[1].timelines.attachments[0].sequence;
+      const g = doc.skins[0].attachments.s.m.geometry;
+      if (g?.kind !== 'mesh' || a === null || deformAt(g.vertices, a, 1)?.[1] !== 10.25 || deformAt(g.vertices, a, late)?.[1] !== 10) probes.push('the valid odd run and setup key did not pose');
+      if (b === null || sequenceFrameAt(b, 3, 0) !== 2 || sequenceFrameAt(b, 3, 1) !== 1 || b[1].delay !== tiny) probes.push('the valid hold and subnormal delay did not read');
+    }
+    const poseCases: Array<[RAnim, Obj, string, string]> = [
+      [deform({ time: 0, offset: 1, vertices: [2] }), { time: 0, mix: Number.MAX_VALUE }, 'slider deform coordinate 1', 'produce Infinity, expected a finite coordinate'],
+      [sequence({ time: 0, mode: 'loop', delay: 0.25 }), { time: Number.MAX_VALUE }, 'sequence key 0 at 0', 'produce frame NaN, expected a finite frame index'],
+      [deform({ time: 0, offset: 1, vertices: [1] }, { time: 1 }), { bone: 'root', property: 'x', local: true, loop: true, scale: Number.MAX_VALUE }, 'slider "drive" at slot "s"', 'application time is NaN'],
+    ];
+    for (const [a, slider, where, expected] of poseCases) {
+      const doc = readModel(model({ a }, [{ type: 'slider', name: 'drive', animation: 'a', ...slider }]));
+      let refusal = '';
+      try {
+        poseSetup(doc);
+      } catch (err) {
+        refusal = err instanceof Error ? err.message : String(err);
+      }
+      if (!refusal.includes(where) || !refusal.includes(expected)) probes.push(`${where}: ${refusal || 'posed'}`);
+    }
+    const ok = probes.length === 0;
+    say(
+      'CD16_ATTACHMENT_TIMELINES_REFUSE_UNREPRESENTABLE_NUMBERS_BY_NAME',
+      ok,
+      probeDetail(ok, probes, `${cases.length} model plants and ${poseCases.length} setup pose plants refused naming their values; an odd run, setup key, zero-delay hold and positive subnormal delay posed`),
+      'issue #1972: finite stated numbers can collapse or overflow on storage or evaluation; the model reader and attachment poser name the failed key or coordinate',
     );
   }
 

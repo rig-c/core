@@ -64,5 +64,49 @@ export function runEnvelopeControls(say: (name: string, ok: boolean, detail: str
     say('DM17_DEFORM_MASK_SCALES_THE_TWO_WAVE_EXTREMA_IN_VERTEX_ORDER',
       JSON.stringify(report.offsets) === '[0,-0.5,0,0,0,2]' && report.maxOffset === 2 && report.maxOffsetVertex === 2,
       JSON.stringify(report), 'The two peaks carry different weights, so reversing the sample order changes the maximum vertex.');
+
+    // The prototype belongs to this array alone. The same value in an own
+    // slot is legal, but the prototype cannot supply a missing sample.
+    function inherited(values: number[], i: number): number[] {
+      const copy = values.slice();
+      delete copy[i];
+      Object.setPrototypeOf(copy, Object.assign(Object.create(Array.prototype), { [i]: values[i] }));
+      return copy;
+    }
+    refusals('DM18_DEFORM_HOLES_CANNOT_BORROW_PROTOTYPE_SAMPLES', [
+      ['"setup[1]" is undefined', finite, () => run(inherited(xy, 1))],
+      ['"depth[1]" is undefined', finite, () => depth(inherited([1, 2, 3], 1))],
+      ['vertex 1 at undefined', range, () => mask(inherited([0, 0.5, 1], 1))],
+      ['"envelope.axis[0]" is undefined', finite, () => evaluateDeformEnvelope(
+        { axis: inherited([1, 0], 0), from: -1, to: 1, shape: 'linear' }, xy, null, onModelGrid, 'probe')],
+    ], 'A hole is missing even if a numeric property on the prototype makes a direct index read look valid.');
+
+    const ramp = (from: number, to: number, setup = xy) =>
+      evaluateDeformEnvelope({ axis: [1, 0], from, to, shape: 'linear' }, setup, null, onModelGrid, 'probe');
+    refusals('DM19_DEFORM_SPANS_AND_FLOAT32_RESULTS_MUST_BE_FINITE', [
+      ['"envelope.to − envelope.from" is Infinity', finite, () => ramp(-1e308, 1e308)],
+      ['"envelope.to − envelope.from" is -Infinity', finite, () => ramp(1e308, -1e308)],
+      ['"bend.to − bend.from" is Infinity', finite, () => evaluateDeformTransform(
+        { kind: 'bend', along: 'x', axis: 'y', from: -1e308, to: 1e308, amount: 2 }, xy, onModelGrid, 'probe')],
+      ['"bend.to − bend.from" is Infinity', finite, () => evaluateDeformTransform(
+        { kind: 'bend', along: 'x', axis: 'y', from: -1e308, to: 1e308, amount: 0 }, xy, onModelGrid, 'probe')],
+      ['"offsets[0]" is Infinity', finite, () => evaluateDeformTransform(
+        { kind: 'affine', scale: [3, 1] }, [2e38, 0], onModelGrid, 'probe')],
+    ], 'A span can overflow before division and return zero at the midpoint. A finite displacement can overflow on the grid.');
+
+    const reversed = ramp(1, -1);
+    // A span need not fit float32. It is a divisor in double precision.
+    const wide = ramp(-2e38, 2e38);
+    const empty = ramp(1, -1, []);
+    const duplicate = run([1, 0, 1, 0], { wavelength: -4 });
+    const named = ['__proto__', 'constructor'].map((name) =>
+      evaluateDeformEnvelope({ mask: name }, xy, { mask: name, levels: [0, 0.5, 1] }, onModelGrid, 'probe'));
+    say('DM20_DEFORM_REVERSED_SPANS_EMPTY_REACH_AND_REPEATED_VERTICES_KEEP_THEIR_MEANING',
+      JSON.stringify(reversed.weights) === '[1,0.5,0]' && JSON.stringify(wide.weights) === '[0.5,0.5,0.5]' &&
+      empty.weights.length === 0 &&
+      empty.reach === 'The attachment has no vertices.' && JSON.stringify(duplicate.offsets) === '[0,-2,0,-2]' &&
+      duplicate.maxOffsetVertex === 0 && named.every((row) => JSON.stringify(row.weights) === '[0,0.5,1]'),
+      JSON.stringify({ reversed, wide, empty, duplicate, named }),
+      'Direction can reverse. Equal peaks keep the first vertex, and a mask name is a string even when it names a prototype property.');
   }
 }

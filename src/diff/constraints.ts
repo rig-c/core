@@ -77,7 +77,7 @@ function constraintFacts(root: Json): Map<string, ConstraintFact> {
       }
     }
     const refList = [...refs].sort();
-    out.set(at, { type: str(con.type) ?? '(none)', refs: refList.join(' '), refList });
+    out.set(at, { type: str(con.type) ?? '(none)', refs: JSON.stringify(refList), refList });
   }
   return out;
 }

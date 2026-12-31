@@ -1,4 +1,6 @@
+import { UsageError } from '../cli/args.ts';
 import { walkTimelines } from '../timelines.ts';
+import { splitPairs } from './input.ts';
 import { arr, isObj, type Json, num, objs, str } from './json.ts';
 import { agreement, atPlaces, histogram, jaccard, measure, RATE_PLACES, rateAgreement, sectionOf } from './measures.ts';
 import type { DiffAnimationPair, DiffMeasure, DiffSection } from './report-types.ts';
@@ -9,18 +11,18 @@ interface AnimationFacts {
   names: string[];
   /** `<anim>` -> last key time. Skeleton JSON has no duration field. */
   duration: Map<string, number>;
-  /** `<anim>|<path>` -> 1, one entry per timeline that exists. */
+  /** `[animation, kind]` -> number of timelines. */
   kinds: Map<string, number>;
-  /** `<anim>|<kind>` -> number of keys. */
+  /** `[animation, kind]` -> number of keys. */
   keys: Map<string, number>;
-  /** `<anim>|linear|stepped|bezier` -> number of keys with that curve. */
+  /** `[animation, curve shape]` -> number of keys with that curve. */
   curves: Map<string, number>;
   events: Map<string, number>;
   hasDrawOrder: Map<string, boolean>;
   hasDeform: Map<string, boolean>;
 }
 
-function animationFacts(root: Json): AnimationFacts {
+function animationFacts(root: Json, side: string): AnimationFacts {
   const facts: AnimationFacts = {
     names: [],
     duration: new Map(),
@@ -32,33 +34,39 @@ function animationFacts(root: Json): AnimationFacts {
     hasDeform: new Map(),
   };
   if (!isObj(root.animations)) return facts;
-  for (const name of Object.keys(root.animations)) {
-    facts.names.push(name);
-    facts.duration.set(name, 0);
-    facts.events.set(name, 0);
-    facts.hasDrawOrder.set(name, false);
-    facts.hasDeform.set(name, false);
-  }
   const bump = (m: Map<string, number>, k: string, by = 1) => m.set(k, (m.get(k) ?? 0) + by);
-  walkTimelines(root, (path, kind, name, keys) => {
-    const anim = path.slice(0, path.indexOf('.'));
-    // The path carries the target's name (bone `face`, constraint `probe_ik`),
-    // which is compared under bones/constraints already. Here only the SHAPE
-    // matters, so the target is dropped and the kind kept.
-    bump(facts.kinds, `${anim}|${kind}.${name}`);
-    bump(facts.keys, `${anim}|${kind}.${name}`, keys.length);
-    if (kind === 'drawOrder' || kind === 'drawOrderFolder') facts.hasDrawOrder.set(anim, true);
-    if (kind === 'attachment' && name === 'deform') facts.hasDeform.set(anim, true);
-    if (kind === 'event') facts.events.set(anim, (facts.events.get(anim) ?? 0) + keys.length);
-    for (const key of keys) {
-      if (!isObj(key)) continue;
-      const time = num(key.time) ?? 0;
-      if (time > (facts.duration.get(anim) ?? 0)) facts.duration.set(anim, time);
-      const curve = key.curve;
-      const shape = curve === undefined ? 'linear' : curve === 'stepped' ? 'stepped' : Array.isArray(curve) ? 'bezier' : 'other';
-      bump(facts.curves, `${anim}|${shape}`);
-    }
-  });
+  for (const [anim, body] of Object.entries(root.animations)) {
+    facts.names.push(anim);
+    facts.duration.set(anim, 0);
+    facts.events.set(anim, 0);
+    facts.hasDrawOrder.set(anim, false);
+    facts.hasDeform.set(anim, false);
+
+    // A walk path is a display string. A dot in a shot name cannot delimit it.
+    walkTimelines({ animations: { [anim]: body } }, (path, kind, name, keys) => {
+      // Keep the timeline kind and leave the target to the wiring measures.
+      const timeline = JSON.stringify([anim, `${kind}.${name}`]);
+      bump(facts.kinds, timeline);
+      bump(facts.keys, timeline, keys.length);
+      if (kind === 'drawOrder' || kind === 'drawOrderFolder') facts.hasDrawOrder.set(anim, true);
+      if (kind === 'attachment' && name === 'deform') facts.hasDeform.set(anim, true);
+      if (kind === 'event') bump(facts.events, anim, keys.length);
+      for (const [i, key] of keys.entries()) {
+        const at = `${side}.animations.${path}[${i}]`;
+        if (!Object.hasOwn(keys, i) || !isObj(key)) {
+          throw new UsageError(`DIFF_ENTRY: ${at} is ${Object.hasOwn(keys, i) ? JSON.stringify(key) : 'missing'}, expected a key object`);
+        }
+        const time = num(key.time, `${at}.time`) ?? 0;
+        if (!Number.isFinite(Math.fround(time))) {
+          throw new UsageError(`DIFF_NUMBER: ${at}.time is ${time}, expected a finite float32 key time`);
+        }
+        if (time > (facts.duration.get(anim) ?? 0)) facts.duration.set(anim, time);
+        const curve = key.curve;
+        const shape = curve === undefined ? 'linear' : curve === 'stepped' ? 'stepped' : Array.isArray(curve) ? 'bezier' : 'other';
+        bump(facts.curves, JSON.stringify([anim, shape]));
+      }
+    });
+  }
   return facts;
 }
 
@@ -103,8 +111,9 @@ const EVERY_PHYSICS_CONSTRAINT = '(every physics constraint)';
 function animationRefs(root: Json): AnimationRefs {
   const targets = new Map<string, number>();
   const keyed = new Map<string, number>();
-  const bump = (m: Map<string, number>, k: string): void => {
-    m.set(k, (m.get(k) ?? 0) + 1);
+  const bump = (m: Map<string, number>, ...parts: (string | null)[]): void => {
+    const key = JSON.stringify(parts);
+    m.set(key, (m.get(key) ?? 0) + 1);
   };
   if (!isObj(root.animations)) return { targets, keyed };
   for (const [anim, body] of Object.entries(root.animations)) {
@@ -114,13 +123,12 @@ function animationRefs(root: Json): AnimationRefs {
       if (!isObj(held)) continue;
       for (const [target, timelines] of Object.entries(held)) {
         if (!isObj(timelines)) continue;
-        const named = group === 'physics' && target === '' ? EVERY_PHYSICS_CONSTRAINT : target;
         for (const [timeline, keys] of Object.entries(timelines)) {
           if (!Array.isArray(keys)) continue;
-          bump(targets, `${anim}|${group}|${named}`);
+          bump(targets, anim, group, target);
           if (group === 'slots' && timeline === 'attachment') {
             keys.forEach((key, i) => {
-              if (isObj(key)) bump(keyed, `${anim}|attachment key ${i}|${target}: ${str(key.name) ?? '(none)'}`);
+              if (isObj(key)) bump(keyed, anim, `attachment key ${i}`, target, str(key.name));
             });
           }
         }
@@ -129,7 +137,7 @@ function animationRefs(root: Json): AnimationRefs {
     for (const group of ['ik', 'transform'] as const) {
       const held = body[group];
       if (!isObj(held)) continue;
-      for (const [target, keys] of Object.entries(held)) if (Array.isArray(keys)) bump(targets, `${anim}|${group}|${target}`);
+      for (const [target, keys] of Object.entries(held)) if (Array.isArray(keys)) bump(targets, anim, group, target);
     }
     if (isObj(body.attachments)) {
       for (const [skin, bySlot] of Object.entries(body.attachments)) {
@@ -139,7 +147,7 @@ function animationRefs(root: Json): AnimationRefs {
           for (const [attachment, timelines] of Object.entries(byAttachment)) {
             if (!isObj(timelines)) continue;
             for (const keys of Object.values(timelines)) {
-              if (Array.isArray(keys)) bump(targets, `${anim}|attachments|${skin}/${slot}/${attachment}`);
+              if (Array.isArray(keys)) bump(targets, anim, 'attachments', skin, slot, attachment);
             }
           }
         }
@@ -148,19 +156,29 @@ function animationRefs(root: Json): AnimationRefs {
     const offsets = (label: string, keys: unknown): void => {
       arr(keys).forEach((key, i) => {
         if (!isObj(key)) return;
-        for (const offset of objs(key.offsets)) bump(keyed, `${anim}|${label} key ${i}|${str(offset.slot) ?? '(none)'}`);
+        for (const offset of objs(key.offsets)) bump(keyed, anim, `${label} key ${i}`, str(offset.slot));
       });
     };
     offsets('drawOrder', body.drawOrder);
     objs(body.drawOrderFolder).forEach((folder, f) => {
-      for (const slot of arr(folder.slots)) bump(targets, `${anim}|drawOrderFolder ${f}|${str(slot) ?? '(none)'}`);
+      for (const slot of arr(folder.slots)) bump(targets, anim, `drawOrderFolder ${f}`, str(slot));
       offsets(`drawOrderFolder ${f}`, folder.keys);
     });
     arr(body.events).forEach((key, i) => {
-      if (isObj(key)) bump(keyed, `${anim}|event key ${i}|${str(key.name) ?? '(none)'}`);
+      if (isObj(key)) bump(keyed, anim, `event key ${i}`, str(key.name));
     });
   }
   return { targets, keyed };
+}
+
+// Keep the original note spelling separate from the tuple used for equality.
+// Both a literal "(none)" and a cleared attachment are valid keys.
+function tokenLabel(key: string): string {
+  const [anim, group, ...names]: [string, string, ...(string | null)[]] = JSON.parse(key);
+  const target = group === 'physics' && names[0] === ''
+    ? EVERY_PHYSICS_CONSTRAINT
+    : names.map((name) => name ?? '(none)').join(group === 'attachments' ? '/' : ': ');
+  return `${anim}|${group}|${target}`;
 }
 
 /** How many tokens a names histogram's note spells out per side before it counts the rest. */
@@ -175,11 +193,24 @@ function namesHistogram(id: string, what: string, a: Map<string, number>, b: Map
   if (base.matched === base.total) return base;
   // A token one side holds more often than the other, with how many more — a
   // bone keyed by three timelines on one side and one on the other is `×2`.
+  // Two different tuples may print the same label. Show the tuple itself only
+  // for that collision, so the note still tells the two readings apart.
+  const labels = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const keys of [a.keys(), b.keys()]) {
+    for (const key of keys) {
+      const label = tokenLabel(key);
+      if (labels.has(label) && labels.get(label) !== key) ambiguous.add(label);
+      labels.set(label, key);
+    }
+  }
   const only = (x: Map<string, number>, y: Map<string, number>): string[] => {
     const out: string[] = [];
     for (const [k, v] of x) {
       const extra = v - (y.get(k) ?? 0);
-      if (extra > 0) out.push(`${JSON.stringify(k)}${extra > 1 ? ` ×${extra}` : ''}`);
+      if (extra <= 0) continue;
+      const label = tokenLabel(k);
+      out.push(`${ambiguous.has(label) ? k : JSON.stringify(label)}${extra > 1 ? ` ×${extra}` : ''}`);
     }
     return out;
   };
@@ -227,11 +258,10 @@ function pairAnimations(
 ): { pairs: DiffAnimationPair[]; pairedBy: string } | null {
   const spell = (p: DiffAnimationPair): string => `${p.candidate}=${p.reference}`;
   if (stated.length > 0) {
-    const usable = stated.filter((p) => a.duration.has(p.candidate) && b.duration.has(p.reference));
+    const { usable, dropped } = splitPairs(stated, a.duration, b.duration);
     if (usable.length === 0) return null;
-    const dropped = stated.filter((p) => !usable.includes(p));
     return {
-      pairs: [...usable],
+      pairs: usable,
       pairedBy:
         `paired by --as: ${usable.map(spell).join(', ')}` +
         (dropped.length === 0 ? '' : `; ${dropped.map(spell).join(', ')} named an animation a side does not have and was dropped`),
@@ -263,16 +293,14 @@ function underLabels(f: AnimationFacts, label: ReadonlyMap<string, string>): Ani
     }
     return out;
   };
-  // `kinds`, `keys` and `curves` are keyed `<anim>|<rest>`, so only the head is
-  // relabelled and the tail — the timeline's kind, the curve's shape — is what
-  // the histogram then intersects on.
+  // The name may itself contain "|". Relabel only the first tuple member.
   const prefixed = (m: Map<string, number>): Map<string, number> => {
     const out = new Map<string, number>();
     for (const [k, v] of m) {
-      const bar = k.indexOf('|');
-      const to = label.get(k.slice(0, bar));
+      const [anim, kind]: [string, string] = JSON.parse(k);
+      const to = label.get(anim);
       if (to === undefined) continue;
-      const id = `${to}${k.slice(bar)}`;
+      const id = JSON.stringify([to, kind]);
       out.set(id, (out.get(id) ?? 0) + v);
     }
     return out;
@@ -335,8 +363,8 @@ function agnosticAnimationMeasures(a: AnimationFacts, b: AnimationFacts, pairs: 
 }
 
 export function diffAnimations(c: Json, r: Json, pairsStated: readonly DiffAnimationPair[]): DiffSection {
-  const a = animationFacts(c);
-  const b = animationFacts(r);
+  const a = animationFacts(c, 'candidate');
+  const b = animationFacts(r, 'reference');
   const at = keyingTotals(a);
   const bt = keyingTotals(b);
   const paired = pairAnimations(a, b, pairsStated);

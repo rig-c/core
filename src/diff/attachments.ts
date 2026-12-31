@@ -62,7 +62,7 @@ function attachmentRefTokens(type: string, key: string, att: Json): string[] {
   return out.sort();
 }
 
-export function attachmentFacts(root: Json): { skins: Set<string>; byKey: Map<string, AttachmentFact> } {
+export function attachmentFacts(root: Json, side = 'skeleton'): { skins: Set<string>; byKey: Map<string, AttachmentFact> } {
   const skins = new Set<string>();
   const byKey = new Map<string, AttachmentFact>();
   for (const skin of objs(root.skins)) {
@@ -73,20 +73,26 @@ export function attachmentFacts(root: Json): { skins: Set<string>; byKey: Map<st
       if (!isObj(slotMap)) continue;
       for (const [attName, att] of Object.entries(slotMap)) {
         if (!isObj(att)) continue;
+        // The printable path is ambiguous when a slot or placeholder contains a slash.
+        const key = JSON.stringify([skinName, slotName, attName]);
+        const at = `${side} attachment ${key}`;
         const type = str(att.type) ?? 'region';
+        const refList = attachmentRefTokens(type, attName, att);
+        const width = num(att.width, `${at}.width`);
+        const height = num(att.height, `${at}.height`);
         const uvs = arr(att.uvs);
         const verticesRun = arr(att.vertices);
-        const vertexCount = uvs.length > 0 ? uvs.length / 2 : num(att.vertexCount);
+        const vertexCount = uvs.length > 0 ? uvs.length / 2 : num(att.vertexCount, `${at}.vertexCount`);
         // Weighted versus unweighted carries no marker: the run is longer than
         // 2 numbers per vertex exactly when it holds bone/weight triples.
         const weighted =
           vertexCount === null || verticesRun.length === 0 ? null : verticesRun.length !== vertexCount * 2;
-        byKey.set(`${skinName}/${slotName}/${attName}`, {
+        byKey.set(key, {
           type,
           vertices: type === 'mesh' ? vertexCount : null,
           triangles: type === 'mesh' ? arr(att.triangles).length / 3 : null,
           weighted: type === 'mesh' ? weighted : null,
-          hull: type === 'mesh' ? num(att.hull) : null,
+          hull: type === 'mesh' ? num(att.hull, `${at}.hull`) : null,
           // `'edges' in att` rather than a length test, so a mesh that declares
           // `"edges": []` reads as DECLARED. That is a different statement from
           // omitting the key — the parser stores it as a different thing — and
@@ -94,10 +100,10 @@ export function attachmentFacts(root: Json): { skins: Set<string>; byKey: Map<st
           // the same way, so the corpus census and this measure agree on what
           // "has edges" means.
           edgesPresent: type === 'mesh' ? 'edges' in att : null,
-          size: num(att.width) !== null && num(att.height) !== null ? `${num(att.width)}x${num(att.height)}` : 'unstated',
+          size: width !== null && height !== null ? `${width}x${height}` : 'unstated',
           runtimeName: str(att.name) ?? attName,
-          refs: attachmentRefTokens(type, attName, att).join(' '),
-          refList: attachmentRefTokens(type, attName, att),
+          refs: JSON.stringify(refList),
+          refList,
         });
       }
     }
@@ -105,9 +111,14 @@ export function attachmentFacts(root: Json): { skins: Set<string>; byKey: Map<st
   return { skins, byKey };
 }
 
+function attachmentLabel(key: string): string {
+  const names: string[] = JSON.parse(key);
+  return names.join('/');
+}
+
 export function diffAttachments(c: Json, r: Json): DiffSection {
-  const a = attachmentFacts(c);
-  const b = attachmentFacts(r);
+  const a = attachmentFacts(c, 'candidate');
+  const b = attachmentFacts(r, 'reference');
   const meshes = (m: Map<string, AttachmentFact>) => new Map([...m].filter(([, f]) => f.type === 'mesh'));
   const regions = (m: Map<string, AttachmentFact>) => new Map([...m].filter(([, f]) => f.type === 'region'));
   const am = meshes(a.byKey);
@@ -173,7 +184,7 @@ export function diffAttachments(c: Json, r: Json): DiffSection {
       'each attachment resolves the same region, clipping end and linked-mesh source',
       a.byKey,
       b.byKey,
-      (key) => `attachment ${JSON.stringify(key)}`,
+      (key) => `attachment ${JSON.stringify(attachmentLabel(key))}`,
       '`attachments.names`',
     ),
     wiringAgreement(
@@ -267,7 +278,7 @@ function skinMembers(root: Json): Map<string, { refs: string; refList: string[] 
       }
     }
     refList.sort();
-    out.set(name, { refs: refList.join(' '), refList });
+    out.set(name, { refs: JSON.stringify(refList), refList });
   }
   return out;
 }
@@ -285,7 +296,7 @@ function runtimeNames(a: Map<string, AttachmentFact>, b: Map<string, AttachmentF
     if (other === undefined) continue;
     shared++;
     if (fact.runtimeName === other.runtimeName) agree++;
-    else if (differ.length < 3) differ.push(`${key} "${fact.runtimeName}" vs "${other.runtimeName}"`);
+    else if (differ.length < 3) differ.push(`${attachmentLabel(key)} "${fact.runtimeName}" vs "${other.runtimeName}"`);
   }
   const missed = shared - agree;
   return measure(

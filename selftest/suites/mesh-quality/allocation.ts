@@ -5,7 +5,10 @@ import {
   r6, inClosedPolygon, type ArtFitBounds, measureMeshQuality, reduceMesh, earClip, writeMeshQualityReport,
   measureMeshQualityPlanted,
 } from '../../../src/mesh.ts';
-import { type AllocationPlant, boundaryNecessity } from '../../../src/meshallocation.ts';
+import {
+  type AllocationPlant, type Reading, allocationContrast, boundaryNecessity, boundaryNecessityOnce,
+  deformLoad, gradeMax, minAngleP10, shortcutTest, smallestAngles,
+} from '../../../src/meshallocation.ts';
 import { mqMesh, mqInput, mqRows, mqRow, mqSay, mqSayEnd } from './geometry.ts';
 import { AL_W, AL_H, AL_THETA, alAmplitude, alDistance, type AlFixture, alFixtures } from './allocation-fixtures.ts';
 import type { qualityFixtures } from './fixtures.ts';
@@ -569,6 +572,83 @@ export function runAllocation(fixtures: ReturnType<typeof qualityFixtures>, repl
       held,
       probeDetail(held, probes, `${lines.join('')}; planted gradation-ignored (the need relaxed at 0.75 whatever is declared): ${ignored.join('; ')}`),
       'issue #1291: whether G could leave the declaration — a derivation that drops it has to be one of its limits or a constant, and the limits each lose a separation §8 relies on while the order of two readings already moves inside the range the six fixtures allow',
+    );
+  }
+
+  // #1974: exercise the helpers directly, before traceOutline or the report's input checks can refuse for them.
+  {
+    const points: MqPt[] = [[0, 0], [0, 3], [4, 3], [4, 0]];
+    const triangles = [0, 1, 2, 0, 2, 3];
+    const bits = new Uint8Array(12).fill(1);
+    const art = { mask: { width: 4, height: 3, alpha: bits }, bits, scale: 1 };
+    const weights = ['a', 'a', 'b', 'b'].map((bone) => [{ bone, weight: 1 }]);
+    const motion = (theta: number): MotionAmplitude => ({ tracks: [{ track: 'bend', pairs: [{ bones: ['a', 'b'], theta }], epsilon: 1 }], gradation: 0 });
+    const probes: string[] = [];
+    const throwsNamed = (run: () => unknown, ...parts: string[]): void => {
+      try {
+        run();
+        probes.push(`accepted ${parts.join(' ')}`);
+      } catch (error) {
+        if (!(error instanceof Error) || !parts.every((part) => error.message.includes(part))) probes.push(`expected ${parts.join(' ')}, got ${error}`);
+      }
+    };
+    const unread = (result: Reading<unknown>, ...parts: string[]): void => {
+      if (result.measured || !parts.every((part) => result.reason.includes(part))) probes.push(`expected ${parts.join(' ')}, got ${JSON.stringify(result)}`);
+    };
+
+    const exactOutline = boundaryNecessity(points, 0, art, null);
+    if (exactOutline.count !== 4 || exactOutline.path.join() !== '0,1,2,3' || exactOutline.tests !== 8 || exactOutline.bound !== 8) probes.push(JSON.stringify(exactOutline));
+    const code = 'MQ_BOUNDARY_NECESSARY';
+    for (const n of [0, 1, 2]) throwsNamed(() => boundaryNecessity(points.slice(0, n), 1, art, null), code, `hull has ${n}`, 'at least 3');
+    for (const d of [-1, NaN, Infinity]) throwsNamed(() => shortcutTest(points, d, art, null), code, `delta is ${d}`, 'finite');
+    throwsNamed(() => boundaryNecessityOnce({}, new Array<MqPt>(3), 0, art, null), code, 'hull[0]', 'undefined');
+    throwsNamed(() => boundaryNecessity([[0, 0], [1, Infinity], [1, 1]], 0, art, null), code, 'hull[1]', 'Infinity');
+    throwsNamed(() => shortcutTest(points, 0, art, null).valid(-1, 0), code, '[-1, 0]', 'indices');
+    say(
+      'MQ204_BOUNDARY_NECESSITY_REQUIRES_A_FINITE_HULL_AND_DEVIATION',
+      probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'zero deviation kept all four corners in eight tests; short, sparse and non-finite hulls, invalid deviations and an absent endpoint refused by name'),
+      'issue #1974: the search used to give a two-vertex outline and an invalid deviation could reach the subdivision loop',
+    );
+
+    probes.length = 0;
+    const huge: MqPt[] = [[0, 0], [1e200, 0], [0, 1e200]];
+    const triple = [0, 1, 2];
+    const angle = minAngleP10(points, triangles, null);
+    const grade = gradeMax(points, triangles, null);
+    if (!angle.measured || angle.value.triangle !== 0 || !grade.measured || !Number.isFinite(grade.value.value)) probes.push(JSON.stringify({ angle, grade }));
+    unread(gradeMax([points[0], points[0], points[2]], triple, null), 'zero length');
+    unread(gradeMax(points, new Array<number>(3), null), 'MQ_GRADE', 'triangles[0]', 'undefined');
+    unread(gradeMax(new Array<MqPt>(3), triple, null), 'MQ_GRADE', 'points[0]', 'undefined');
+    unread(gradeMax(huge, triple, null), 'MQ_GRADE', 'edge [0, 1]', 'Infinity');
+    unread(minAngleP10(points, [0, 1, 2, 3], null), 'MQ_MIN_ANGLE_P10', '4 indices', 'triples');
+    unread(minAngleP10(points, [0, 1, 4], null), 'MQ_MIN_ANGLE_P10', 'triangles[2]', '4');
+    unread(minAngleP10(huge, triple, null), 'MQ_MIN_ANGLE_P10', 'triangle 0', 'Infinity');
+    throwsNamed(() => smallestAngles(points, [0, 1]), 'MQ_MIN_ANGLE_P10', '2 indices', 'triples');
+    say(
+      'MQ205_ALLOCATION_GEOMETRY_REFUSES_TRUNCATION_MISSING_VERTICES_AND_OVERFLOW',
+      probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'finite rectangle, first triangle on a tie; zero-length edge, sparse mesh, partial triples, missing vertex and overflowing geometry all named'),
+      'issue #1974: a trailing index disappeared from the percentile and overflowing lengths could leave the initial grade of -1 as a measurement',
+    );
+
+    probes.length = 0;
+    const load = deformLoad(points, triangles, weights, motion(0.25), null);
+    if (!load.measured || load.value.value !== 5 * 0.25 / 4 || load.value.edge?.join() !== '0,2') probes.push(JSON.stringify(load));
+    unread(deformLoad([], [], [], motion(1), null), 'MQ_DEFORM_LOAD', 'no edge');
+    unread(deformLoad(points, triangles, weights.slice(0, 3), motion(1), null), 'MQ_DEFORM_LOAD', 'weights[3]');
+    unread(deformLoad(points, triangles, weights, motion(Number.MAX_VALUE), null), 'MQ_DEFORM_LOAD', 'Infinity');
+    unread(deformLoad(points, triangles, weights, motion(1e304), null), 'MQ_DEFORM_LOAD', 'rounded load Infinity');
+    const contrastAt = (p: MqPt[], g: number, silhouette = [0, 1, 2, 3]) => allocationContrast(p, triangles, 4, weights, 1, art, [], motion(0.25), g, silhouette, null);
+    if (!contrastAt(points, 0).measured) probes.push('zero gradation refused');
+    for (const g of [-1, NaN, Infinity]) unread(contrastAt(points, g), 'MQ_ALLOCATION_CONTRAST', `gradation is ${g}`);
+    unread(contrastAt(points, 0, [0, 1, 4]), 'MQ_ALLOCATION_CONTRAST', 'silhouette[2]', '4');
+    unread(contrastAt([[0, 0], [1, 0], [2, 0], [3, 0]], 0), 'MQ_ALLOCATION_CONTRAST', 'area is 0');
+    say(
+      'MQ206_ALLOCATION_LOAD_AND_CONTRAST_NAME_ABSENT_OR_UNREPRESENTABLE_READINGS',
+      probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'diagonal load and zero gradation measured; no edges, missing bindings, overflowing loads, invalid gradation, missing silhouette vertex and zero area named'),
+      'issue #1974: a maximum over no edges cannot establish zero load, and an area-weighted median needs positive finite mass',
     );
   }
 }

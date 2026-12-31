@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
   boneDistance,
+  BoneDistError,
   BONE_QUANTITIES,
   BONEDIST_SPEC,
   IDENTITY_CORRESPONDENCE,
@@ -233,6 +234,101 @@ function runBoneDistSuite(): number | null {
     'the mapping is an INPUT (a candidate is entitled to its own vocabulary), so a correspondence that were quietly ' +
       'ignored would leave BD01–BD03 all green — they use the identity mapping — while every real run read a renamed ' +
       'rig as a rig that poses wrongly',
+  );
+
+  // Small slot-free rigs isolate the arithmetic from the example's constraints.
+  const fixture = (name: string, bones: object[], idle: object = {}): string => {
+    const path = join(dir, `${name}.json`);
+    writeFileSync(path, JSON.stringify({ skeleton: { spine: '4.3.0' }, bones, animations: { idle } }));
+    return path;
+  };
+  const root = { name: 'root' };
+  const tip = { name: 'tip', parent: 'root', x: 2 };
+  const plain = fixture('plain', [root, tip]);
+  const compare = (candidateSkeleton: string, referenceSkeleton = plain, fps = 2): BoneDistReport =>
+    boneDistance({
+      candidateSkeleton, referenceSkeleton, candidateAtlas: BONEDIST_ATLAS, referenceAtlas: BONEDIST_ATLAS,
+      bones: IDENTITY_CORRESPONDENCE, fps,
+    });
+  const refusal = (measure: () => BoneDistReport): string => {
+    try {
+      measure();
+      return 'returned a report';
+    } catch (error) {
+      if (!(error instanceof BoneDistError)) throw error;
+      return error.message;
+    }
+  };
+
+  const duplicate = fixture('duplicate', [root, tip, { ...tip, x: 1 }]);
+  const left = refusal(() => compare(duplicate));
+  const right = refusal(() => compare(plain, duplicate));
+  bad += reportCase(
+    'BD05_DUPLICATE_BONE_NAMES_ARE_AMBIGUOUS_ON_EITHER_SIDE',
+    left.includes('candidate: duplicate bone "tip"') && right.includes('reference: duplicate bone "tip"'),
+    `${left} / ${right}`,
+    'an identity map would collapse the two tips and each frame would read only the first one',
+  );
+
+  const angled = fixture('angle', [root, { ...tip, rotation: 1e308, shearX: 1e308 }]);
+  const angle = refusal(() => compare(plain, angled));
+  bad += reportCase(
+    'BD06_NONFINITE_SETUP_MATRIX_NAMES_SIDE_BONE_AND_FIELD',
+    angle.includes('reference setup: bone "tip" a is NaN'),
+    angle,
+    'two finite angles can overflow before taking the cosine, leaving a NaN that never wins a worst comparison',
+  );
+
+  const distant = fixture('distant', [root, { ...tip, x: 1e200 }]);
+  const size = refusal(() => compare(distant));
+  bad += reportCase(
+    'BD07_SETUP_SIZE_OVERFLOW_IS_NOT_A_NORMALISER',
+    size.includes('candidate setup: distance from root "root" to bone "tip" is Infinity'),
+    size,
+    'a finite offset can overflow when squared, so every finite position divided by that size would read zero',
+  );
+
+  const scaled = fixture('scale', [root, { ...tip, scaleX: 1e150 }], {
+    bones: { tip: { scale: [{ x: 1e10, y: 1 }] } },
+  });
+  const frame = refusal(() => compare(scaled));
+  bad += reportCase(
+    'BD08_NONFINITE_ANIMATED_SCALE_NAMES_THE_FRAME',
+    frame.includes('candidate "idle" frame 0: bone "tip" scaleX is Infinity'),
+    frame,
+    'the setup scale has a finite square but the keyed scale overflows the world magnitude',
+  );
+
+  const tiny = fixture('tiny', [root, { ...tip, x: 1e-150 }], {
+    bones: { tip: { translate: [{ x: 1e10 }] } },
+  });
+  const position = refusal(() => compare(tiny));
+  bad += reportCase(
+    'BD09_NORMALISED_POSITION_OVERFLOW_NAMES_PAIR_AND_FRAME',
+    position.includes('"idle" frame 0, bone "tip" vs "tip": position distance is Infinity'),
+    position,
+    'both world positions and both sizes can be finite while the squared normalised offset overflows',
+  );
+
+  const interval = refusal(() => compare(plain, plain, Number.MIN_VALUE));
+  bad += reportCase(
+    'BD10_FRAME_INTERVAL_MUST_BE_FINITE',
+    interval.includes(`fps ${Number.MIN_VALUE} gives an infinite frame interval`),
+    interval,
+    'the sampler records frame zero at zero times the interval, which gives NaN for an infinite interval',
+  );
+
+  const singular = fixture('singular', [
+    { name: 'constructor' }, { name: '__proto__', parent: 'constructor', scaleX: 0, scaleY: 0 },
+  ]);
+  const finite = compare(singular, singular);
+  bad += reportCase(
+    'BD11_SINGULAR_TRANSFORMS_AND_PROTOTYPE_NAMES_ARE_MEASURABLE',
+    finite.candidate.size.degenerate && finite.correspondence.pairs === 2 &&
+      finite.animations[0]?.bones.map((b) => b.candidate).join(',') === 'constructor,__proto__' &&
+      finite.animations[0].bones.every((b) => b.frames === 1 && BONE_QUANTITIES.every((q) => b[q].mean === 0)),
+    `${finite.correspondence.pairs} pairs at size ${finite.candidate.size.size}: ${worstLine(finite)}`,
+    'the raw-unit fallback needs no matrix inverse and both names are ordinary keys in the correspondence',
   );
 
   return bad;

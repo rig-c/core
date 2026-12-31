@@ -5,7 +5,12 @@ import { type RigSpec, type RigAttachment } from '../../../src/rig.ts';
 export function splitPartitionFaults(record: SplitRecord, original: { uvs: number[]; triangles: number[] }, proposal: RigSpec, label: string): string[] {
   const faults: string[] = [];
   const seen = new Map<number, string>();
-  for (const v of record.dropped) seen.set(v, 'dropped');
+  if (record.vertices !== original.uvs.length / 2) faults.push(`${label}: record states ${record.vertices} vertices, expected ${original.uvs.length / 2}`);
+  if (record.triangles !== original.triangles.length / 3) faults.push(`${label}: record states ${record.triangles} triangles, expected ${original.triangles.length / 3}`);
+  for (const v of record.dropped) {
+    if (seen.has(v)) faults.push(`${label}: dropped vertex ${v} is listed twice`);
+    seen.set(v, 'dropped');
+  }
   const tris = new Set<number>();
   const skin = proposal.skins?.[record.skin];
   for (const piece of record.pieces) {
@@ -14,6 +19,7 @@ export function splitPartitionFaults(record: SplitRecord, original: { uvs: numbe
       seen.set(v, `"${piece.slot}"`);
     }
     for (const t of piece.triangles) {
+      if (!Number.isInteger(t) || t < 0 || t >= original.triangles.length / 3) faults.push(`${label}: invalid triangle index ${t} in "${piece.slot}"`);
       if (tris.has(t)) faults.push(`${label}: original triangle ${t} is in two pieces`);
       tris.add(t);
     }

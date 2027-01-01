@@ -556,7 +556,7 @@ export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: 
           else reds38.push(`inverted condition: RC36 red on ${read.length} probe(s)`);
         }
         // (b) The table's mark taken off `validate` — the sentence never prints.
-        const unmarked = copyWith('gated-unmarked', false, join('src', 'cli', 'shared', 'commands.ts'), ', rerunsTheGate: true }', ' }');
+        const unmarked = copyWith('gated-unmarked', false, join('src', 'cli', 'shared', 'commands', 'spec.ts'), ', rerunsTheGate: true }', ' }');
         if (unmarked !== null) {
           const read = gatedFaults(unmarked).faults;
           if (read.length === 0) probes.RC38.push("validate's rerunsTheGate mark taken away left RC36 green");

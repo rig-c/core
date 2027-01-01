@@ -27,6 +27,7 @@ import {
   passBar3Faults,
   passSquashFaults,
 } from './pass-through/pass-probe.ts';
+import { runPassBoundaryControls } from './pass-through/boundaries.ts';
 import { runOverlapControls } from './pass-through/overlaps.ts';
 
 // ---------------------------------------------------------------------------
@@ -363,6 +364,7 @@ function runPassThroughSuite(): number {
 
   // The overlap reading's controls (issue #1480) run here rather than as a suite of their own: they read the same
   // kind of thing — which slot a frame draws over which — and a suite of their own is dealt round-robin until the shard base is regenerated.
+  runPassBoundaryControls(say);
   runOverlapControls(say);
 
   return bad;

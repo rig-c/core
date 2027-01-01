@@ -122,14 +122,12 @@ export function checkCompilerBoundary(say: Say): void {
     const probes: string[] = [];
     const root = ROOT;
     const names = spineTypeNames(readFileSync(join(root, 'src', 'types.ts'), 'utf8'));
-    const emissionAndPose = ['src/emit_spine/', 'src/core/clipping/', 'src/core/constraints_slider/'];
     // Measured on the tree #922 landed on, and held: the emitter writes Spine data, and chainfit reads a
     // skeleton file as Spine data. `src/types.ts` declares them and is not an importer.
     const EXPECTED = ['src/chainfit.ts', 'src/emit_spine.ts'];
-    // Keep the original top-level population and follow the facades into their implementations.
-    const implementations = ['src/model/', 'src/core/animation/', 'src/core/raw/', 'src/types/', 'src/render/', 'src/core/index/'];
-    const modules = trackedFiles(root).filter((rel) => rel.endsWith('.ts') && rel !== 'src/types.ts' &&
-      (/^src\/[^/]+$/.test(rel) || [...implementations, ...emissionAndPose].some((prefix) => rel.startsWith(prefix))));
+    // A facade must not hide a shape import. Scan every tracked implementation
+    // and plant once in each directory, even when the directory is new.
+    const modules = trackedFiles(root).filter((rel) => rel.startsWith('src/') && rel.endsWith('.ts') && rel !== 'src/types.ts');
     const texts = new Map(modules.map((rel) => [rel, readFileSync(join(root, rel), 'utf8')] as const));
     const importers = (population: ReadonlyMap<string, string>): string[] => [...population].filter(([, text]) => spineNamesIn(text, names).length > 0).map(([rel]) => rel).sort();
     const found = importers(texts);
@@ -138,13 +136,13 @@ export function checkCompilerBoundary(say: Say): void {
     const planted = new Map(texts);
     planted.set('src/model.ts', `${texts.get('src/model.ts') ?? ''}\nexport type Back = SpineSequence;\n`);
     if (JSON.stringify(importers(planted)) === JSON.stringify(found)) probes.push('a model.ts naming SpineSequence did not join the set');
-    for (const prefix of [...implementations, ...emissionAndPose]) {
-      const member = modules.find((rel) => rel.startsWith(prefix));
-      if (member === undefined) probes.push(`no tracked implementation under ${prefix}`);
-      else {
-        const changed = new Map(texts).set(member, `${texts.get(member)}\nexport type Back = SpineSequence;\n`);
-        if (!importers(changed).includes(member)) probes.push(`a SpineSequence in ${member} was missed`);
-      }
+    const representatives = new Map(modules.map((rel) => [rel.slice(0, rel.lastIndexOf('/')), rel]));
+    for (const dir of ['model', 'core/animation', 'core/raw', 'types', 'render', 'core/index', 'emit_spine', 'core/clipping', 'core/constraints_slider', 'repack', 'cli/repack', 'cli/shared/commands', 'passthrough', 'whirl']) {
+      if (!representatives.has(`src/${dir}`)) probes.push(`no tracked implementation under src/${dir}/`);
+    }
+    for (const member of representatives.values()) {
+      const changed = new Map([[member, `${texts.get(member)}\nexport type Back = SpineSequence;\n`]]);
+      if (!importers(changed).includes(member)) probes.push(`a SpineSequence in ${member} was missed`);
     }
     const commented = new Map(texts);
     commented.set('src/model.ts', `${texts.get('src/model.ts') ?? ''}\n// SpineSequence, in a comment\n`);

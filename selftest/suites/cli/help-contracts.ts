@@ -1,3 +1,4 @@
+import { COMMANDS } from '../../../src/cli/shared/commands.ts';
 import { ROOT } from '../../support/root.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,64 +34,10 @@ function helpContractControls(
   // the strings in the source, so a wording that stops reaching the page fails
   // here even while the table still carries it.
   {
-    // Read the source of the command table shared by both entries.
-    const source = readFileSync(join(ROOT, 'src', 'cli', 'shared', 'commands.ts'), 'utf8');
-
-    /** The text between one bracket and the one that closes it, brackets excluded. */
-    const balanced = (text: string, from: number, open: string, close: string): string => {
-      let depth = 0;
-      for (let i = from; i < text.length; i++) {
-        if (text[i] === open) depth++;
-        else if (text[i] === close && --depth === 0) return text.slice(from + 1, i);
-      }
-      return '';
-    };
-    /** The top-level `{…}` members of a `[…]` region, in order. */
-    const objectsOf = (region: string): string[] => {
-      const out: string[] = [];
-      let depth = 0;
-      let opened = -1;
-      for (let i = 0; i < region.length; i++) {
-        const c = region[i];
-        if (c === '{' || c === '[') {
-          if (depth === 0 && c === '{') opened = i;
-          depth++;
-        } else if ((c === '}' || c === ']') && --depth === 0 && c === '}') out.push(region.slice(opened, i + 1));
-      }
-      return out;
-    };
-    /** The quoted entries of `<field>: [ … ]`. */
-    const listField = (body: string, field: string): string[] => {
-      const at = body.indexOf(`${field}: [`);
-      return at < 0 ? [] : [...balanced(body, body.indexOf('[', at), '[', ']').matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    };
-    /** The top-level keys of `<field>: { … }`. */
-    const keyField = (body: string, field: string): string[] => {
-      const at = body.indexOf(`${field}: {`);
-      if (at < 0) return [];
-      const inner = balanced(body, body.indexOf('{', at), '{', '}');
-      const parts: string[] = [];
-      let depth = 0;
-      let from = 0;
-      for (let i = 0; i < inner.length; i++) {
-        if (inner[i] === '{' || inner[i] === '[') depth++;
-        else if (inner[i] === '}' || inner[i] === ']') depth--;
-        else if (inner[i] === ',' && depth === 0) {
-          parts.push(inner.slice(from, i));
-          from = i + 1;
-        }
-      }
-      parts.push(inner.slice(from));
-      return parts.map((part) => /^\s*'?([A-Za-z-]+)'?\s*:/.exec(part)?.[1] ?? '').filter((key) => key !== '');
-    };
-
-    const declaration = source.indexOf('const COMMANDS: CommandDoc[] = [');
-    const table =
-      declaration < 0 ? [] : objectsOf(balanced(source, source.indexOf('[', source.indexOf('= [', declaration)), '[', ']'));
-    const commands = table.map((body) => ({
-      name: /name: '([^']+)'/.exec(body)?.[1] ?? '',
-      flags: listField(body, 'flags'),
-      overrides: keyField(body, 'overrides'),
+    // Use the assembled declarations, including quoted keys and all command groups.
+    // The independent reading below still comes from the printed CLI pages.
+    const commands = COMMANDS.map(({ name, flags, overrides }) => ({
+      name, flags, overrides: Object.keys(overrides ?? {}),
     }));
 
     /** Every command that documents a flag, from the tables the source carries. */
@@ -162,7 +109,7 @@ function helpContractControls(
       'CLI71_EVERY_PER_COMMAND_FLAG_OVERRIDE_NAMES_A_SHARED_FLAG_AND_CHANGES_WHAT_IT_PRINTS',
       faults.length === 0 && commands.length >= 2 && entries >= 2 && names.size >= 2 && unparsed.length === 0,
       commands.length < 2 || entries < 2 || unparsed.length > 0
-        ? `the source parse found ${commands.length} command(s) and ${entries} override entry(ies), and ` +
+        ? `the command table has ${commands.length} command(s) and ${entries} override entry(ies), and ` +
           `${unparsed.length} documented flag(s) had no help row${unparsed.length > 0 ? ` (${unparsed.join(', ')})` : ''} ` +
           '— this case cannot conclude anything'
         : faults.length === 0
@@ -230,11 +177,11 @@ function helpContractControls(
     // read straight past the word *"Three"* this case exists because of.
     const NUMBER_BEFORE_FLAGS =
       /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:\*\*)?flags?\b/i;
+    const source = readFileSync(join(ROOT, 'src', 'cli', 'shared', 'commands', 'contract.ts'), 'utf8');
     const shape = source.indexOf('interface CommandDoc {');
-    const members = shape < 0 ? '' : balanced(source, source.indexOf('{', shape), '{', '}');
-    const upToOverrides = members.slice(0, members.indexOf('overrides?:'));
-    const opened = upToOverrides.lastIndexOf('/**');
-    const comment = opened < 0 ? '' : upToOverrides.slice(opened);
+    const field = source.indexOf('overrides?:', shape);
+    const opened = source.lastIndexOf('/**', field);
+    const comment = shape >= 0 && opened > shape && field > opened ? source.slice(opened, field) : '';
     const counted = NUMBER_BEFORE_FLAGS.exec(comment);
     const probes = [
       ...(NUMBER_BEFORE_FLAGS.test(`${comment} Three flags earn it.`)

@@ -19,8 +19,11 @@ import {
 } from '../../src/whirl.ts';
 import { loadOracleData } from '../../tools/pose_oracle.ts';
 import { type SkeletonData, Skeleton, AnimationState, AnimationStateData, Physics } from '@esotericsoftware/spine-core';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { posix, join } from 'node:path';
+import { codeOnly } from '../support/code-only.ts';
+import { specifiersOf, srcPopulation } from '../support/core-source-scan.ts';
+import { runWhirlBoundaries } from './whirl/boundaries.ts';
 
 /**
  * The whirl probe (issue #1423): issue #1422's 1-link rotate drive under a
@@ -245,15 +248,16 @@ function runWhirlSuite(): number {
     if (sliderTables.length + figured.length !== turnLines.length) probes.push(`${turnLines.length} turn line(s), ${figured.length} with a figure and ${sliderTables.length} slider table(s)`);
     // The reading decides nothing: `explain` is its one reader, and no module the gate or build runs imports it.
     const importers: string[] = [];
-    const walkDir = (rel: string): void => {
-      for (const entry of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
-        const path = join(rel, entry.name);
-        if (entry.isDirectory()) walkDir(path);
-        else if (path.endsWith('.ts') && /from '[./]*whirl\.ts'/.test(readFileSync(join(ROOT, path), 'utf8'))) importers.push(path);
+    for (const [path, text] of srcPopulation(ROOT)) {
+      if (path === 'src/whirl.ts' || path.startsWith('src/whirl/')) continue;
+      for (const { spec } of specifiersOf(codeOnly(text))) {
+        if (!spec.startsWith('.')) continue;
+        const target = posix.join(posix.dirname(path), spec);
+        if (target === 'src/whirl.ts') importers.push(path);
+        if (target.startsWith('src/whirl/')) probes.push(`${path} imports ${target} directly, bypassing src/whirl.ts`);
       }
-    };
-    walkDir('src');
-    if (JSON.stringify(importers) !== JSON.stringify([join('src', 'cli', 'core_commands.ts')])) probes.push(`src/whirl.ts is imported by [${importers.join(', ')}], required by src/cli/core_commands.ts alone (explain)`);
+    }
+    if (importers.length !== 1 || importers[0] !== 'src/cli/core_commands.ts') probes.push(`src/whirl.ts is imported by [${importers.join(', ')}], required by src/cli/core_commands.ts alone (explain)`);
     const ok = probes.length === 0;
     say(
       'WH02_GALLERY_LOOK_READS_ITS_WHIP_AND_THE_READING_DECIDES_NOTHING',
@@ -317,7 +321,7 @@ function runWhirlSuite(): number {
       'issue #1423: the core passes a non-finite bone matrix on, and a largest-so-far that never sees NaN would print a plausible figure for a bone that left the number line',
     );
   }
-  return bad;
+  return bad + runWhirlBoundaries();
 }
 
 export { runWhirlSuite };

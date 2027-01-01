@@ -2,7 +2,7 @@ import { MV_W, MV_H, MV_BEND, MV_STEP } from '../../support/mesh-quality-probes.
 import { probeDetail } from '../../support/report.ts';
 import {
   measureMeshQuality, measureMeshQualitySkinningPlanted, MeshReductionError, r6, reduceMesh,
-  SkinningCarry, skinningEnvelopeBone, skinningEnvelopeBonePlanted, skinningSamplesOf, termsAt, writeMeshQualityReport,
+  SkinningCarry, skinningEnvelopeBone, skinningEnvelopeBonePlanted, skinningSamplesOf, termsAt, validateReductionSkinning, writeMeshQualityReport,
   artOf, type BoneMotionRange, type EnvelopePlant, type SkinningEnvelope, type SkinningPlant,
   type SkinningResidualInput, type MeasureRow, type MeshMeasureInput, type MeshQualityReport,
   type SourceMesh,
@@ -655,6 +655,38 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
         probes.length === 0,
         probeDetail(probes.length === 0, probes, 'sparse points, UVs, triangles, weights, bindings and reference chain, odd UV count and invalid source weights all named'),
         'array length can stay correct while a vertex or a motion step is absent',
+      );
+    });
+
+    mcGuard('MQ215', () => {
+      const source = skSource(() => ({ ['__proto__']: 1 }));
+      const attachment = { skin: null, slot: '__proto__', attachment: 'constructor' };
+      const setup = { animation: 'idle', attachment, keys: [{ time: 0, kind: 'setup' as const }] };
+      const envelope = { reference: '__proto__', bones: [] };
+      const declared = skDeclared(source, envelope, 0, { deform: [setup] });
+      const measure = (skinning: unknown) => skMeasure(source, skinning as SkinningResidualInput, null, { attachment });
+      const baseline = skRow(measure(declared));
+      const probes: string[] = [];
+      if (baseline?.state !== 'pass' || baseline.value !== 0) probes.push(`identity: ${skSaid(baseline)}`);
+      const check = (path: string, read: () => unknown): void => {
+        try {
+          read();
+          probes.push(`${path} was accepted`);
+        } catch (err) {
+          if (!(err instanceof MeshReductionError) || err.code !== 'REDUCE_INPUT_MISSING' || !err.message.includes(path)) probes.push(`${path}: ${err}`);
+        }
+      };
+      check('skinning.deform[0].attachment', () => measure({ ...declared, deform: [{ ...setup, attachment: {} }] }));
+      check('skinning.deform[0].attachment', () => measure({ ...declared, deform: [{ ...setup, attachment: Object.create(attachment) }] }));
+      check('skinning.envelope.reference', () => measure({
+        ...declared, envelope: Object.assign(Object.create({ reference: envelope.reference }), { bones: [] }),
+      }));
+      check('targets.skinning.maxResidual', () => validateReductionSkinning('skinning declaration', Object.assign(Object.create({ maxResidual: 0 }), { envelope })));
+      say(
+        'MQ215_SKINNING_REQUIRES_STATED_DEFORM_IDENTITIES_AND_ENVELOPE_FIELDS',
+        probes.length === 0,
+        probeDetail(probes.length === 0, probes, 'missing and inherited identities, inherited reference and inherited bound refused by path; explicit names measure zero'),
+        'the report echoes the envelope and deformation declaration used to certify the residual',
       );
     });
 

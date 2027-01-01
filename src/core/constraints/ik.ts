@@ -1,8 +1,136 @@
+/**
+ * ## ik — one bone
+ *
+ * The bone turns so its x axis points at the target. With `v` the target in
+ * the bone's parent frame:
+ *
+ * - `normal`, `noScale`, `noScaleOrReflection`: the parent's world matrix,
+ *   inverted by dividing by its determinant, applied to the target's offset
+ *   from the PARENT's world origin, less the bone's local `x`, `y`.
+ *   `onlyTranslation`: the target's offset from the bone's own world origin,
+ *   as it is. `noRotationOrReflection`: as `normal`, with the parent's
+ *   conformal matrix (x axis kept, y axis at 90° with length |det| / |x|) for
+ *   its matrix, and the parent's x-axis angle added to the angle. Each other
+ *   reading of that mode missed 14 to 200 of 300 probes; the offset from the
+ *   bone's own origin, for `normal`, is the same number up to rounding and
+ *   was exact on every random probe — ⚠️ but a target AT the bone's origin
+ *   has only rounding noise for a direction, and the runtime turned such a
+ *   bone to 56.56° where that reading read 30° (0.3345 off in `b`); the
+ *   parent-origin reading reproduces the noise exactly (`CC04`).
+ * - The rotation it needs is `atan2(v)` less `shearX` less the current
+ *   rotation, plus 180 when `scaleX` is negative, brought once into
+ *   (−180, 180], times `mix`, added to the rotation.
+ * - `compress` / `stretch`: with `len` the bone's `length` times `scaleX` and
+ *   `d` the length of `v` — of the world offset for the two `noScale` modes —
+ *   when `len` is above 0.00001 (issue #966, by bisection: 0.00001 exactly is
+ *   left alone and the double above is scaled; 0.0001, the reading before,
+ *   left every bone between the two unscaled) and the target is nearer (`compress`) or
+ *   farther (`stretch`), `scaleX` is multiplied by `(d / len − 1) · mix + 1`.
+ *   With `scaleY` `uniform` `scaleY` is multiplied by the same `s`; with
+ *   `volume` it is divided by `s`, except below 0.7 where it is divided by
+ *   `0.25 + s · 0.642857`. That constant is measured: a bone of `scaleY`
+ *   100000 compressed to seven lengths read `(1/scaleY − 0.25) / s` =
+ *   0.642857000 to nine places on every one, and the break is between 0.6999
+ *   and 0.7001.
+ * - `mix` 0 leaves the bone alone.
+ *
+ * Measured: 1,000 random probes each over rotated, scaled, reflecting and
+ * sheared parents and bones, all five inherit modes, `compress`, `stretch`,
+ * the three `scaleY` modes and random `mix`, all exact (`CC02`).
+ *
+ * ## ik — two bones
+ *
+ * The public documentation: the second bone must be a child of the first;
+ * the child's tip reaches the target; `bendPositive` picks the side;
+ * `softness` slows the chain as it straightens; `stretch` scales it to reach.
+ * Measured, in the parent's parent frame (the "grandparent", its world
+ * matrix inverted by multiplying by 1 over its determinant):
+ *
+ * - **Either bone not `normal`: the constraint does nothing** (all four
+ *   other modes on each bone, 200 probes each).
+ * - The parent keeps its shear. ⚠️ The public page says the parent's local
+ *   shear is set to 0; spine-core 4.3.13 keeps it (100 sheared probes: 100
+ *   off with the shear zeroed, 0 kept).
+ * - **Uniform** when the parent's |scaleX| and |scaleY| differ by at most
+ *   0.00001 — measured between 9.9e-6 (uniform) and 1.01e-5 (not), at scales
+ *   0.5, 1 and 2. The public page's "nonuniform" was read as 0.0001 at first,
+ *   and a world-edited parent at 1.00005 went 2,261,052 units off at the
+ *   amplifier.
+ * - The child's local `y` is set to 0 when the scale is not uniform or
+ *   `stretch` is on; otherwise it is kept, and it offsets the angles by
+ *   `atan2(y, x)` of the child's local position — unscaled.
+ * - `l1` is the distance, in the grandparent frame, from the parent's local
+ *   origin to the child's world origin (that is, the parent's world matrix
+ *   applied to the child's local `x`, `y`); `l2` is the child's `length`
+ *   times |its scaleX|; the target is read in the same frame.
+ * - **softness**: `s` = `softness` · |parent scaleX| · (|child scaleX| + 1) ·
+ *   0.5; with `d` the target's distance and `sd = d − l1 − l2·|scaleX| + s`,
+ *   when `sd > 0` the target is drawn in toward the parent by
+ *   `(sd − s·(1 − q²)) / d` of itself, `q = min(1, sd / 2s) − 1`: the chain
+ *   reaches `d − sd²/4s` until `sd` is `2s`, and full length after. Measured
+ *   on a straight chain at eleven distances and two softnesses, then at the
+ *   amplifier: the fully softened chain is ill-conditioned (its bend is the
+ *   arc-cosine of 1 − a few ulp), and only this arithmetic, with the
+ *   subtraction in this order and the square root (not `hypot`) for `l1`,
+ *   read it exactly — 132, 102, 59 and 10 of 1,000 missed on the way.
+ * - **Uniform**: the law of cosines, `cos = (d² − l1² − l2²) / (2·l1·l2)`
+ *   with `l2` scaled by |scaleX|; below −1 the bend is π·bend, above 1 it is
+ *   0 and `stretch` multiplies the parent's `scaleX` (and `scaleY` for
+ *   `uniform`, divides it for `volume`) by `(d/(l1+l2) − 1)·mix + 1`. The
+ *   parent's angle is one `atan2` of the target turned back by the bend's
+ *   offset — the difference of two `atan2`s is off by 2π about 1 time in 30,
+ *   and 2π in the runtime's degrees is not 2π.
+ * - **Not uniform**: the child's tip at `(X, Y)` in the parent's scaled frame
+ *   solves `(b² − a²)X² − 2b²·l1·X + b²·l1² + a²·d² − a²b² = 0`
+ *   (`a`, `b` = `l2` times |scaleX|, |scaleY|), solved the numerically stable
+ *   way and taking the root of smaller magnitude; when it has none, the
+ *   nearest reachable pose of the three candidates — folded, straight and the
+ *   ellipse's vertex — on the side of the midpoint of their squared reaches
+ *   the target is. The folded bend is π in the runtime's own π (3.1415927);
+ *   the parent's angle is here the DIFFERENCE of two `atan2`s.
+ * - The parent's rotation is the angle less the offset, plus 180 when its
+ *   `scaleX` is negative, and the child's is `(bend + offset)·deg − shearX`,
+ *   times the product of the parent's scale signs, plus 180 when the child's
+ *   `scaleX` is negative. Each change is brought once into (−180, 180] —
+ *   **−180 goes to 180**: a folded chain under a reflecting parent read the
+ *   same child angle for both bends, measured at `mix` 0.5 — and multiplied
+ *   by `mix`.
+ *
+ * Measured: 2,000 random probes per combination — grandparents rotated,
+ * scaled, reflecting and sheared; parents uniform, reflecting and not
+ * uniform; children offset in `y`, scaled, reflecting and sheared; `stretch`,
+ * `softness`, the `scaleY` modes, both bends, random `mix` — exact at the
+ * amplifier (`CC03`). Degenerate cases (`CC04`): the child at the parent's
+ * origin, the target at the parent's origin, the chain exactly straight,
+ * exactly folded, the softness onset and its end, a child of length 0 — all
+ * exact. The runtime throws on an ik whose (first) bone is the root, so the
+ * reader refuses it. A collapsed grandparent (determinant 0) is left to the
+ * oracle's ill-conditioned rule, which excludes the bone and everything below
+ * it — the one case where the core's value is not the runtime's.
+ *
+ * **A parent whose scale is 0** (issue #966, reducing #959's third class, "a
+ * transform collapsing a bone's scale, with an ik below it", to a two-bone ik
+ * with no transform at all; `CW06`–`CW08`, compared by `Object.is` on every
+ * bone, the ones compare's ill-conditioned rule leaves out included):
+ *
+ * - a scale of 0 counts as POSITIVE in the product of the parent's scale
+ *   signs that turns the child's offset and angle — `Math.sign` read it as 0
+ *   and read 59 of 300 iks over a parent of `scaleY` 0 exact;
+ * - **a child whose origin is nearer the parent's than 0.00001** in the
+ *   grandparent frame (`l1`) makes the constraint a one-bone ik on the parent
+ *   — stretched as the constraint says, never compressed, its `scaleY` mode
+ *   read as none — with the child posed at rotation 0 and the local `y` the
+ *   solver set. A parent `scaleX` of 0 puts every child there (2 of 300
+ *   exact before). By bisection on the parent's x scale at three child
+ *   offsets and three rotations the edge is the distance, not the scale:
+ *   0.00001 exactly solves and the double below folds (`CW07`). The child at
+ *   the parent's origin (`CC04`) is the same fold.
+ */
 import { DEG, type SolverState, bone, modeOf, parentWorld, volumeScaleY, wrap180 } from './frames.ts';
 import type { CoreIkRecord } from './records.ts';
 import { type CoreWorld, RUNTIME_PI } from '../world.ts';
 
-/** A one-bone ik (the header's *ik — one bone*): returns the bone changed, or none. */
+/** A one-bone ik (*ik — one bone* above): returns the bone changed, or none. */
 export function solveOne(state: SolverState, c: CoreIkRecord, frame: CoreWorld | null = null): string[] {
   const b = bone(state, c.bones[0]);
   const p = frame ?? parentWorld(state, b);
@@ -55,7 +183,7 @@ export function solveOne(state: SolverState, c: CoreIkRecord, frame: CoreWorld |
   return [b.name];
 }
 
-/** A two-bone ik (the header's *ik — two bones*): returns the parent changed (the child is below it), or none. */
+/** A two-bone ik (*ik — two bones* above): returns the parent changed (the child is below it), or none. */
 export function solveTwo(state: SolverState, c: CoreIkRecord, frame: CoreWorld | null = null): string[] {
   const parent = bone(state, c.bones[0]);
   const child = bone(state, c.bones[1]);
@@ -181,7 +309,7 @@ export function solveTwo(state: SolverState, c: CoreIkRecord, frame: CoreWorld |
   // A scale of 0 counts as positive (issue #966): `Math.sign` read 0 for it and zeroed both offsets and the child's angle — 59 of 300 two-bone iks over a parent of scaleY 0 exact, against 300 (CW06).
   const signs = state.rules.ikZeroScaleSignPositive ? (psx < 0 ? -1 : 1) * (psy < 0 ? -1 : 1) : Math.sign(psx) * Math.sign(psy);
   const offset = Math.atan2(cy, cx);
-  // The child's offset angle is taken off in radians before the change is turned into degrees (issue #966): `a1·DEG − offset·DEG` agrees on the grid and reads 1–4 ulp off on `spineboy-pro`'s two-bone iks (44 bone findings of a raw compare against 4, the four the ik mix's setup blend below).
+  // The child's offset angle is taken off in radians before the change is turned into degrees (issue #966): `a1·DEG − offset·DEG` agrees on the grid and reads 1–4 ulp off on `spineboy-pro`'s two-bone iks (44 bone findings of a raw compare against 4, the four the ik mix's setup blend in `./timelines.ts`).
   const parentRotation = parent.rotation ?? 0;
   const parentChange = (a1 - signs * offset) * DEG + (psx < 0 ? 180 : 0) - parentRotation;
   parent.rotation = parentRotation + wrap180(parentChange) * c.mix;

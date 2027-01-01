@@ -164,6 +164,16 @@ export function runReportControls(faithful: CheckReport): number {
     a.worstMae = 4;
     a.worstMaeFrame = -1;
   }, 'animations[0].worstMaeFrame: found -1, expected a compared frame index for nonzero worstMae');
+  refusal('C60_REPORT_REFUSES_MISSING_CANDIDATE_ANIMATION', (_, a) => {
+    Reflect.deleteProperty(a, 'candidateAnimation');
+  }, 'animations[0].candidateAnimation: found undefined, expected a string or null');
+  refusal('C61_REPORT_REFUSES_NON_STRING_ANIMATION', (_, a) => {
+    Object.assign(a, { animation: Infinity });
+  }, 'animations[0].animation: found Infinity, expected a string or null');
+  refusal('C62_REPORT_REFUSES_INHERITED_ANIMATION', (_, a) => {
+    Object.setPrototypeOf(a, { animation: 'constructor' });
+    Reflect.deleteProperty(a, 'animation');
+  }, 'animations[0].animation: found undefined, expected a string or null');
 
   const still = structuredClone(base);
   const shot = still.animations[0];

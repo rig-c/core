@@ -18,6 +18,40 @@ export function isPoint(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2 && isFiniteNumber(value[0]) && isFiniteNumber(value[1]);
 }
 
+/** Required declaration fields are stated on the record itself. */
+function stated(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function checkDeform(refuse: Refuse, who: string, deform: unknown): void {
+  if (!Array.isArray(deform)) refuse('REDUCE_INPUT_MISSING', `${who}: skinning.deform is ${shown(deform)}; required the deform timelines keyed on the attachment or its linked meshes (empty when none)`);
+  for (const [i, timeline] of deform.entries()) {
+    const at = `skinning.deform[${i}]`;
+    if (!isObject(timeline)) refuse('REDUCE_INPUT_MISSING', `${who}: ${at} is not { animation, attachment, keys: [{ time, kind }] }; required a DeformTimelineInput`);
+    const animation = stated(timeline, 'animation');
+    const keys = stated(timeline, 'keys');
+    if (typeof animation !== 'string' || animation === '' || !Array.isArray(keys)) {
+      refuse('REDUCE_INPUT_MISSING', `${who}: ${at} is not { animation, attachment, keys: [{ time, kind }] }; required a DeformTimelineInput with a non-empty animation name and a key list`);
+    }
+    const ref = stated(timeline, 'attachment');
+    if (!isObject(ref)) {
+      refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.attachment is ${shown(ref)}; required { skin, slot, attachment }`);
+    }
+    for (const key of ['skin', 'slot', 'attachment'] as const) {
+      const name = stated(ref, key);
+      if (key === 'skin' ? !(name === null || typeof name === 'string') : typeof name !== 'string' || name === '') {
+        const required = key === 'skin' ? 'a skin name or null' : 'a non-empty name';
+        refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.attachment.${key} is ${shown(name)}; required ${required}`);
+      }
+    }
+    for (const [j, key] of keys.entries()) {
+      if (!isObject(key) || typeof stated(key, 'kind') !== 'string' || !isFiniteNumber(stated(key, 'time'))) {
+        refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.keys[${j}] is ${shown(key)}; required a key with a finite time and a kind`);
+      }
+    }
+  }
+}
+
 export function checkDeclaration(refuse: Refuse, who: string, skinning: unknown): void {
   if (skinning === undefined || skinning === null) return;
   const shape = '{ source: { id, mesh }, envelope: { reference, bones }, maxResidual, deform }';
@@ -55,19 +89,8 @@ export function checkDeclaration(refuse: Refuse, who: string, skinning: unknown)
       }
     }
   }
-  validateEnvelopeAndBound(refuse, who, 'skinning', skinning.envelope, skinning.maxResidual);
-  const deform = skinning.deform;
-  if (!Array.isArray(deform)) refuse('REDUCE_INPUT_MISSING', `${who}: skinning.deform is ${shown(deform)}; required the deform timelines keyed on the attachment or its linked meshes (empty when none)`);
-  for (const [i, t] of deform.entries()) {
-    if (!isObject(t) || typeof t.animation !== 'string' || !isObject(t.attachment) || !Array.isArray(t.keys)) {
-      refuse('REDUCE_INPUT_MISSING', `${who}: skinning.deform[${i}] is not { animation, attachment, keys: [{ time, kind }] }; required a DeformTimelineInput`);
-    }
-    for (const [j, key] of t.keys.entries()) {
-      if (!isObject(key) || typeof key.kind !== 'string' || !isFiniteNumber(key.time)) {
-        refuse('REDUCE_INPUT_MISSING', `${who}: skinning.deform[${i}].keys[${j}] is ${shown(key)}; required a key with a finite time and a kind`);
-      }
-    }
-  }
+  validateEnvelopeAndBound(refuse, who, 'skinning', stated(skinning, 'envelope'), stated(skinning, 'maxResidual'));
+  checkDeform(refuse, who, stated(skinning, 'deform'));
 }
 
 /**
@@ -76,18 +99,24 @@ export function checkDeclaration(refuse: Refuse, who: string, skinning: unknown)
  * same words.
  */
 function validateEnvelopeAndBound(refuse: Refuse, who: string, at: string, envelope: unknown, bound: unknown): void {
-  if (!isObject(envelope) || !Array.isArray(envelope.bones)) refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.envelope is ${shown(envelope)}; required { reference, bones: [{ bone, linear, pivot, translation }] }`);
-  if (typeof envelope.reference !== 'string' || envelope.reference === '') refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.envelope.reference is ${shown(envelope.reference)}; required a non-empty bone name — the slot's bone (Q4)`);
+  const bones = isObject(envelope) ? stated(envelope, 'bones') : undefined;
+  if (!isObject(envelope) || !Array.isArray(bones)) refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.envelope is ${shown(envelope)}; required { reference, bones: [{ bone, linear, pivot, translation }] }`);
+  const reference = stated(envelope, 'reference');
+  if (typeof reference !== 'string' || reference === '') refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.envelope.reference is ${shown(reference)}; required a non-empty bone name — the slot's bone (Q4)`);
   const seen = new Set<string>();
-  for (const [i, entry] of envelope.bones.entries()) {
+  for (const [i, entry] of bones.entries()) {
     const entryAt = `${at}.envelope.bones[${i}]`;
-    if (!isObject(entry) || typeof entry.bone !== 'string' || entry.bone === '') refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt} is ${shown(entry)}; required { bone: a non-empty name, linear, pivot, translation }`);
-    if (entry.bone === envelope.reference) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.bone is "${entry.bone}", the envelope's reference; required every bone but the reference — the reference's own terms are 0 by definition`);
-    if (seen.has(entry.bone)) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.bone "${entry.bone}" is declared twice; required one entry per bone`);
-    seen.add(entry.bone);
-    if (!isFiniteNumber(entry.linear) || entry.linear < 0) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.linear is ${shown(entry.linear)}; required a finite number, 0 or more (εk ≥ ‖Ak − A0‖, dimensionless)`);
-    if (!isPoint(entry.pivot)) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.pivot is ${shown(entry.pivot)}; required a pair of finite drawing px`);
-    if (!isFiniteNumber(entry.translation) || entry.translation < 0) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.translation is ${shown(entry.translation)}; required a finite number of drawing px, 0 or more`);
+    const bone = isObject(entry) ? stated(entry, 'bone') : undefined;
+    if (!isObject(entry) || typeof bone !== 'string' || bone === '') refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt} is ${shown(entry)}; required { bone: a non-empty name, linear, pivot, translation }`);
+    if (bone === reference) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.bone is "${bone}", the envelope's reference; required every bone but the reference — the reference's own terms are 0 by definition`);
+    if (seen.has(bone)) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.bone "${bone}" is declared twice; required one entry per bone`);
+    seen.add(bone);
+    const linear = stated(entry, 'linear');
+    const pivot = stated(entry, 'pivot');
+    const translation = stated(entry, 'translation');
+    if (!isFiniteNumber(linear) || linear < 0) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.linear is ${shown(linear)}; required a finite number, 0 or more (εk ≥ ‖Ak − A0‖, dimensionless)`);
+    if (!isPoint(pivot)) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.pivot is ${shown(pivot)}; required a pair of finite drawing px`);
+    if (!isFiniteNumber(translation) || translation < 0) refuse('REDUCE_INPUT_MISSING', `${who}: ${entryAt}.translation is ${shown(translation)}; required a finite number of drawing px, 0 or more`);
   }
   if (bound === undefined) refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.maxResidual is missing; required a finite number of drawing px, 0 or more, or null (declared absent: measured, reported undeclared) — no field has a default`);
   if (bound !== null && (!isFiniteNumber(bound) || bound < 0)) refuse('REDUCE_INPUT_MISSING', `${who}: ${at}.maxResidual is ${shown(bound)}; required a finite number of drawing px, 0 or more, or null`);
@@ -98,5 +127,5 @@ export function checkTarget(refuse: Refuse, who: string, value: unknown): void {
   if (!isObject(value)) {
     refuse('REDUCE_INPUT_MISSING', `${who}: targets.skinning is ${shown(value)}; required { envelope: { reference, bones }, maxResidual }, null, or the field left out — the source it is measured against is the reduction's own source`);
   }
-  validateEnvelopeAndBound(refuse, who, 'targets.skinning', value.envelope, value.maxResidual);
+  validateEnvelopeAndBound(refuse, who, 'targets.skinning', stated(value, 'envelope'), stated(value, 'maxResidual'));
 }

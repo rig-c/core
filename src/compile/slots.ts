@@ -5,7 +5,6 @@ import { type DeformSoftMask } from '../deformgen.ts';
 import { type BoneTransform } from '../transform.ts';
 import { type ModelBone, type ModelSlot, type SkinTable, type SkinTableEntry } from '../model.ts';
 import { DEFAULT_SKIN } from './editor-order.ts';
-import { rgbaHex } from './keys-colour.ts';
 import { resolveLinkedMeshes } from './texture-attachments.ts';
 import { meshControlBones, buildMesh, placeRegion } from './manifest-attachments.ts';
 import { withStatedName } from './skin-names.ts';
@@ -13,20 +12,10 @@ import { type PendingLink, type PendingAlphaClip, type AttachmentContext } from 
 import { resolveStageBox, resolveAlphaClips } from './vertex-attachments.ts';
 import { type DeformGeometry } from './deform-geometry.ts';
 import type { gatherImages } from './image-inventory.ts';
+import { resolveSlotSetup } from './slots/setup.ts';
+import { collectTurnNarrowing, turnAttachmentKey } from './slots/turn-narrowing.ts';
 
-/**
- * What a dropped state says was consulted and came up empty.
- *
- * ⭐ One renderer, because two printers and a refusal all say this same fact and
- * they used to be three separate expressions. The `--atlas-in` half is the
- * reason it matters: a build that resolved parts against a pack opened no PNG,
- * so "no PNG at parts/x.png" would be a false statement about it and would send
- * the reader to a directory instead of to the pack that is short a region.
- */
-export function droppedStateReason(dropped: DroppedState): string {
-  return dropped.why ?? `no PNG at ${dropped.path}`;
-}
-
+export { droppedStateReason } from './slots/setup.ts';
 
 interface SlotInputs {
   rig: RigSpec;
@@ -111,46 +100,7 @@ export function buildSlots(input: SlotInputs) {
   // The same for a `soft` mask's per-vertex level, which a deform envelope's
   // `mask` reads (issue #1413). Never emitted either.
   const attachmentSoftMasks = new Map<string, DeformSoftMask>();
-  // `skin/slot/attachment` -> per-axis narrowing mode when a deform turn key on
-  // that attachment declares `narrowing: false` (issue #1584), so `sampleMeshDepth`
-  // evaluates `turnCeiling` with the `asin(|A₀ / A_axis|)` closed form that
-  // matches `A39` on the keyed turn.
-  const attachmentTurnNarrowing = new Map<string, { yaw?: boolean; pitch?: boolean }>();
-  const attachmentTurnNarrowingBy = new Map<string, { yaw?: { mode: boolean; anim: string }; pitch?: { mode: boolean; anim: string } }>();
-  withMotionSource(() => {
-    for (const [turnAnimName, turnAnim] of Object.entries(motion.animations ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      for (const turnTrack of turnAnim.deform ?? []) {
-        const turnDeformSkin = turnTrack.skin ?? DEFAULT_SKIN;
-        const turnTriple = `${turnDeformSkin}/${turnTrack.slot}/${turnTrack.attachment}`;
-        for (const turnKey of turnTrack.keys ?? []) {
-          const turnSpec = turnKey.transform as { kind?: unknown; narrowing?: unknown } | undefined;
-          if (turnSpec && (turnSpec.kind === 'yaw' || turnSpec.kind === 'pitch')) {
-            const turnAxis = turnSpec.kind;
-            const turnNarrowMode = turnSpec.narrowing !== false;
-            const turnPrev = attachmentTurnNarrowingBy.get(turnTriple)?.[turnAxis];
-            if (turnPrev !== undefined && turnPrev.mode !== turnNarrowMode) {
-              const turnFalseAnim = turnNarrowMode ? turnPrev.anim : turnAnimName;
-              const turnTrueAnim = turnNarrowMode ? turnAnimName : turnPrev.anim;
-              throw new CompileError(
-                `deform ${turnTriple} keys "${turnAxis}" with narrowing=false in animation "${turnFalseAnim}" and with narrowing=true in animation "${turnTrueAnim}". ` +
-                  'An attachment\'s turn ceiling on one axis is either asin(|A₀ / A_axis|) (without narrowing) or atan(|A₀ / A_axis|) (with narrowing) — ' +
-                  `mixing both on one attachment and axis would report one ceiling where two apply. Use one "narrowing" setting across every "${turnAxis}" key on ${turnTriple}.`,
-                'CE_COMPILE_DEFORM_TURN_NARROWING_MIXED',
-              );
-            }
-            const curBy = attachmentTurnNarrowingBy.get(turnTriple) ?? {};
-            if (curBy[turnAxis] === undefined) curBy[turnAxis] = { mode: turnNarrowMode, anim: turnAnimName };
-            attachmentTurnNarrowingBy.set(turnTriple, curBy);
-            if (!turnNarrowMode) {
-              const cur = attachmentTurnNarrowing.get(turnTriple) ?? {};
-              cur[turnAxis] = false;
-              attachmentTurnNarrowing.set(turnTriple, cur);
-            }
-          }
-        }
-      }
-    }
-  });
+  const attachmentTurnNarrowing = withMotionSource(() => collectTurnNarrowing(motion));
 
   for (const rigSlot of rig.slots) {
     const part = partBySlot.get(rigSlot.name);
@@ -171,91 +121,7 @@ export function buildSlots(input: SlotInputs) {
     // `spineboy-pro` export omit the key.
     const empty = names.length === 0;
 
-    const setup = motion.setup && Object.hasOwn(motion.setup, rigSlot.name) ? motion.setup[rigSlot.name] : undefined;
-    // ⚠️ The entry's SHAPE is `parseMotionSpec`'s now (issue #307), and it had to
-    // move: this loop used to `continue` past a slot with no attachments before
-    // reaching here, so the #293 shapes — `"lid_l": null` and, far worse,
-    // `"lid_l": "plate"`, which reads `.attachment` off a string as `undefined`
-    // and hides the slot in silence — stayed GREEN for exactly the slots a
-    // reader is most likely to be halfway through wiring up. Everything from
-    // here down is the half that needs the rig in front of it.
-    if (setup !== undefined && rigSlot.attachment !== undefined) {
-      throw new CompileError(
-        `slot "${rigSlot.name}" has a setup attachment in the rig spec AND in the motion spec; the setup pose has one author`, 'CE_COMPILE_SETUP_ATTACHMENT_AUTHORS_CONFLICT',
-      );
-    }
-    let setupAttachment: string | null;
-    if (setup !== undefined) setupAttachment = setup.attachment ?? null;
-    else if (rigSlot.attachment !== undefined) setupAttachment = rigSlot.attachment;
-    // Nothing fills the slot, so there is nothing to choose between and nothing
-    // to guess: the setup pose of an empty slot is "show nothing", which is the
-    // one value the format can express for it. The refusal below stays exactly
-    // where it was for a slot that HAS attachments and states no setup pose.
-    else if (empty) setupAttachment = null;
-    else {
-      throw new CompileError(
-        `no setup pose for slot "${rigSlot.name}": give the motion spec a \`setup\` entry or the rig slot an \`attachment\` — the compiler will not guess one`, 'CE_COMPILE_SETUP_ATTACHMENT_MISSING',
-      );
-    }
-    if (setupAttachment !== null && !names.includes(setupAttachment)) {
-      // 🚨 The slot can be empty for two different reasons and the sentence
-      // below used to state only one of them (issue #671). "no skin and no
-      // manifest part fills it" is FALSE when a manifest part does fill it and
-      // its art was not found: every art-bearing state of that part was
-      // dropped, which is why `names` came back empty, and the drop record is
-      // the only place the path lives. An author handed the old sentence
-      // applied its remedy — setup pose `null` — and shipped a rig with the
-      // part missing, green, because the compiler had described the wrong
-      // object. `empty` with no drops keeps that sentence: there the claim is
-      // true.
-      const dropped = droppedStates.filter((d) => d.slot === rigSlot.name);
-      let message: string;
-      if (!empty) {
-        message = `setup attachment "${setupAttachment}" for slot "${rigSlot.name}" is not one of [${names.join(', ')}]`;
-      } else if (dropped.length === 0) {
-        message =
-          `the setup pose shows attachment "${setupAttachment}" on slot "${rigSlot.name}", which no skin and no ` +
-          'manifest part fills — the slot is emitted empty, so there is no such attachment to show. Give the ' +
-          'slot an attachment, or state the setup pose as null';
-      } else {
-        // Every state listed here has no art AND the slot is empty, which is
-        // not a coincidence: a state whose art WAS found puts a region in
-        // `names`, so a slot reaching this branch has had all of them dropped.
-        // That is what lets the sentence quantify rather than hedge.
-        const many = dropped.length > 1;
-        const found = dropped.map((d) => `"${d.state}" (${droppedStateReason(d)})`).join(', ');
-        // ⚠️ The remedy is read off the DELIVERY, not off the shape of the
-        // message: an `--atlas-in` build opened no file, so "restore the file"
-        // would be advice about a directory nobody consulted — the same wrong
-        // subject one step further on. It is `atlasIn` that decides, because
-        // `atlasIn` is also what decided the `why` above.
-        const supply =
-          atlasIn === null
-            ? many
-              ? 'restore the files'
-              : 'restore the file'
-            : many
-              ? 'add the regions to the pack'
-              : 'add the region to the pack';
-        message =
-          `the setup pose shows attachment "${setupAttachment}" on slot "${rigSlot.name}", and the slot is emitted ` +
-          `empty because ${many ? `all ${dropped.length} manifest states that fill it have` : 'the one manifest state that fills it has'} ` +
-          `no art: ${found} — ${supply}, ${many ? 'fix the paths' : 'fix the path'} in the manifest, or state the ` +
-          'setup pose as null';
-      }
-      throw new CompileError(message, 'CE_COMPILE_SETUP_ATTACHMENT_UNAVAILABLE');
-    }
-    if (setup?.color && rigSlot.color !== undefined) {
-      throw new CompileError(`slot "${rigSlot.name}" has a setup colour in the rig spec AND in the motion spec`, 'CE_COMPILE_SETUP_COLOUR_AUTHORS_CONFLICT');
-    }
-    // The setup attachment is held as the value it is, `null` included; leaving
-    // the key out for `null` is the emitter's (`emitSlots`).
-    const slot: ModelSlot = { name: rigSlot.name, bone: rigSlot.bone, setup: setupAttachment };
-    if (setup?.color) slot.color = rgbaHex(setup.color);
-    else if (rigSlot.color !== undefined) slot.color = rigSlot.color;
-    if (rigSlot.dark !== undefined) slot.dark = rigSlot.dark;
-    // As stated: `parseRigSpec` refused every spelling the runtime would read as no mode (issue #946).
-    if (rigSlot.blend !== undefined) slot.blend = rigSlot.blend;
+    const slot = resolveSlotSetup(rigSlot, motion.setup, names, droppedStates, atlasIn !== null);
     slots.push(slot);
     // The stage box is the slot's one attachment, in the `default` skin (issue #1168).
     if (boxHere) {
@@ -323,7 +189,7 @@ export function buildSlots(input: SlotInputs) {
           imagesDir,
           depths: attachmentDepths,
           softMasks: attachmentSoftMasks,
-          turnNarrowing: attachmentTurnNarrowing.get(`${skinName}/${rigSlot.name}/${placeholder}`),
+          turnNarrowing: attachmentTurnNarrowing.get(turnAttachmentKey(skinName, rigSlot.name, placeholder)),
           slotNames: new Set(rig.slots.map((s) => s.name)),
           atlasRegions: atlasIn === null ? null : atlasIn.byName,
           links: pendingLinks,

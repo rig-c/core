@@ -226,6 +226,7 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
       writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: ${skillName}\ndescription: ${body}\n---\n\n# ${skillName}\n${body}\n`);
       return skillDir;
     };
+
     const evaluateDiscovery = (runnerScript: string, rootDir: string, labelPrefix: string): string[] => {
       const faults: string[] = [];
       const runWith = (cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } => {
@@ -436,47 +437,52 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
     const plantBase = join(work, 'plant-tree');
     absentTree(plantBase);
     cpSync(join(ROOT, 'skills'), join(plantBase, 'skills'), { recursive: true });
-    const skillsFile = join(plantBase, 'src', 'cli', 'skills_command.ts');
-    const originalSkills = readFileSync(skillsFile, 'utf8');
     const plantRunner = join(plantBase, 'cli_core.ts');
-    const discoveryPlants: Array<{ label: string; target: string; replacement: string; expectedSubstring: string }> = [
+    const discoveryPlants: Array<{ file: string; label: string; target: string; replacement: string; expectedSubstring: string }> = [
       {
+        file: 'skills_command/discovery.ts',
         label: 'scan only PACKAGE_ROOT/skills',
         target: 'for (const nm of nodeModulesRoots(cwd, packageRoot)) {',
         replacement: 'for (const nm of [] as string[]) {',
         expectedSubstring: 'siblings: installed',
       },
       {
+        file: 'skills_command/discovery.ts',
         label: 'accept unscoped directory by rig- name prefix without repository check',
         target: 'function isRigcAliasDir(pkgDir: string): boolean {',
         replacement: 'function isRigcAliasDir(pkgDir: string): boolean {\n  if (basename(pkgDir).startsWith(\'rig-\')) return true;',
         expectedSubstring: 'siblings: third-party rig-foreign was installed or printed',
       },
       {
+        file: 'skills_command/selection.ts',
         label: 'deduplicate by raw path string instead of realpathSync',
         target: 'if (list.some((item) => item.realFrom === realFrom)) {',
         replacement: 'if (list.some((item) => item.source === from)) {',
         expectedSubstring: 'siblings: symlink alias was treated as a second copy',
       },
       {
+        file: 'skills_command/selection.ts',
         label: 'refuse alias beside scoped copy of the same product',
         target: 'if (packageName.startsWith(\'rig-\')) {',
         replacement: 'if (packageName.startsWith(\'__never__\')) {',
         expectedSubstring: 'same-product: exited 1',
       },
       {
+        file: 'skills_command/selection.ts',
         label: 'prefer unscoped alias over scoped package for two project copies',
         target: 'if (a.isScoped !== b.isScoped) return a.isScoped ? -1 : 1;',
         replacement: 'if (a.isScoped !== b.isScoped) return a.isScoped ? 1 : -1;',
         expectedSubstring: 'same-product: rig-parts bytes were not taken from scoped @rig-c/parts',
       },
       {
+        file: 'skills_command/selection.ts',
         label: 'drop duplicate-skill collision refusal',
         target: 'if (collisions.length > 0) {',
         replacement: 'if (collisions.length > 999) {',
         expectedSubstring: 'collision: exited 0; 1 was required',
       },
       {
+        file: 'skills_command.ts',
         label: 'omit package provenance from output lines',
         target: '(${entry.source})  [${entry.packageName}]',
         replacement: '(${entry.source})',
@@ -486,13 +492,20 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
     const plantRegressionProbes: string[] = [];
     const plantNotes: string[] = [];
     for (const [idx, p] of discoveryPlants.entries()) {
+      const skillsFile = join(plantBase, 'src', 'cli', p.file);
+      const originalSkills = readFileSync(skillsFile, 'utf8');
       const firstHit = originalSkills.indexOf(p.target);
       if (firstHit === -1 || firstHit !== originalSkills.lastIndexOf(p.target)) {
-        plantRegressionProbes.push(`plant "${p.label}": target snippet was not unique in src/cli/skills_command.ts`);
+        plantRegressionProbes.push(`plant "${p.label}": target snippet was not unique in src/cli/${p.file}`);
         continue;
       }
-      writeFileSync(skillsFile, originalSkills.replace(p.target, p.replacement));
-      const caughtFaults = raisedBy(evaluateDiscovery(plantRunner, plantBase, `plant-${idx}`), { was: discoveryProbes });
+      let caughtFaults: string[];
+      try {
+        writeFileSync(skillsFile, originalSkills.replace(p.target, p.replacement));
+        caughtFaults = raisedBy(evaluateDiscovery(plantRunner, plantBase, `plant-${idx}`), { was: discoveryProbes });
+      } finally {
+        writeFileSync(skillsFile, originalSkills);
+      }
       if (!caughtFaults.some((f) => f.includes(p.expectedSubstring))) {
         plantRegressionProbes.push(
           `plant "${p.label}" was not caught with "${p.expectedSubstring}": faults were ${JSON.stringify(caughtFaults)}`,
@@ -501,7 +514,6 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
         plantNotes.push(`${p.label} -> caught (${caughtFaults.find((f) => f.includes(p.expectedSubstring))?.slice(0, 90) ?? ''})`);
       }
     }
-    writeFileSync(skillsFile, originalSkills);
     const plantRegressionHeld = plantRegressionProbes.length === 0;
     say(
       'CLI123_SKILLS_INSTALL_DISCOVERY_CONTROLS_CATCH_PLANTED_REGRESSIONS',
@@ -511,8 +523,65 @@ function skillsControls(say: (name: string, ok: boolean, detail: string, why: st
         plantRegressionProbes,
         `${discoveryPlants.length} planted regression(s) each caught by CLI122's evaluator: ${plantNotes.join('; ')}`,
       ),
-      'issue #1672: a gate nobody has seen fail is not a gate — each clause of CLI122 is proven against a planted regression in src/cli/skills_command.ts',
+      'issue #1672: each clause of CLI122 is proven against a planted regression in the skills command or its helpers',
     );
+
+    // CLI136 — skill markers, copy shape, and a destination inside its source.
+    const boundary = ws('skill-boundary');
+    const boundaryPkg = join(boundary, 'node_modules', '@rig-c', 'parts');
+    const proto = writeSkillPkg(boundaryPkg, '@rig-c/parts', '__proto__', 'ordinary skill name');
+    const ctor = writeSkillPkg(boundaryPkg, '@rig-c/parts', 'constructor', 'ordinary skill name');
+    mkdirSync(join(boundaryPkg, 'skills', 'broken-marker', 'SKILL.md'), { recursive: true });
+    symlinkSync(ctor, join(boundaryPkg, 'skills', 'linked-source'), 'dir');
+    symlinkSync('missing.md', join(ctor, 'dangling.md'), 'file');
+    const boundaryCopy = join(boundary, 'copies');
+    const boundaryArgs = ['skills', 'install', '--copy', '--dir', 'copies'];
+    const boundaryFirst = inWs(boundary, boundaryArgs);
+    const boundaryNext = inWs(boundary, boundaryArgs);
+    const boundaryFaults: string[] = [];
+    if (boundaryFirst.status !== 0 || boundaryNext.status !== 0 || !boundaryNext.stdout.includes('nothing to do')) {
+      boundaryFaults.push(`copy and rerun: exits ${boundaryFirst.status}/${boundaryNext.status}; ${boundaryFirst.stderr}${boundaryNext.stderr}`);
+    }
+    for (const [name, source] of [['__proto__', proto], ['constructor', ctor], ['linked-source', ctor]]) {
+      const at = join(boundaryCopy, name);
+      const marker = join(at, 'SKILL.md');
+      if (!existsSync(marker) || !lstatSync(at).isDirectory() || !readFileSync(marker).equals(readFileSync(join(source, 'SKILL.md')))) {
+        boundaryFaults.push(`${name} was not copied as a plain directory with its SKILL.md bytes`);
+      }
+    }
+    const copiedLink = join(boundaryCopy, 'linked-source', 'dangling.md');
+    if (lstatSync(copiedLink, { throwIfNoEntry: false })?.isSymbolicLink() !== true) {
+      boundaryFaults.push('a nested dangling symlink was not preserved as a link');
+    }
+    if (existsSync(join(boundaryCopy, 'broken-marker'))) boundaryFaults.push('a directory named SKILL.md was installed as a skill');
+
+    const occupied = join(boundary, 'occupied');
+    mkdirSync(join(occupied, '__proto__'), { recursive: true });
+    symlinkSync(join(proto, 'SKILL.md'), join(occupied, '__proto__', 'SKILL.md'), 'file');
+    const wrongShape = inWs(boundary, ['skills', 'install', '--copy', '--dir', 'occupied']);
+    if (wrongShape.status !== 1 || !wrongShape.stderr.includes('SKILL.md differs') || !wrongShape.stderr.includes('nothing was written') ||
+        readdirSync(occupied).length !== 1 || !lstatSync(join(occupied, '__proto__', 'SKILL.md')).isSymbolicLink()) {
+      boundaryFaults.push(`same-byte symlink replacing a file: exit ${wrongShape.status}, entries [${readdirSync(occupied)}], stderr ${wrongShape.stderr}`);
+    }
+
+    const sourceAlias = join(boundary, 'source-alias');
+    symlinkSync(ctor, sourceAlias, 'dir');
+    const insideAlias = join(sourceAlias, 'generated');
+    const inside = inWs(boundary, ['skills', 'install', '--dir', insideAlias]);
+    if (inside.status !== 1 || !inside.stderr.includes(insideAlias) || !inside.stderr.includes(ctor) ||
+        !inside.stderr.includes('nothing was written') || existsSync(join(ctor, 'generated'))) {
+      boundaryFaults.push(`destination inside its source: exit ${inside.status}, stderr ${inside.stderr}`);
+    }
+    const boundaryHeld = boundaryFaults.length === 0;
+    say(
+      'CLI136_SKILLS_INSTALL_CHECKS_MARKER_FILES_COPY_SHAPE_AND_SOURCE_OVERLAP',
+      boundaryHeld,
+      probeDetail(boundaryHeld, boundaryFaults,
+        'a directory marker is ignored; __proto__, constructor and a linked skill source copy as directories and rerun unchanged, including a nested dangling link; ' +
+        'a same-byte link in place of a copied file and a destination reached through a link into a source skill both refuse before writing'),
+      'a successful install promises a readable skill, a repeatable copy and a destination outside the shipped source tree',
+    );
+
     rmSync(work, { recursive: true, force: true });
   }
 }

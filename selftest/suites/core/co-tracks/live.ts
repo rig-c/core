@@ -25,6 +25,16 @@ import { openTrack, type TrackOptions } from '../../../../src/core/track.ts';
 import { STEP_FRAMES } from '../../../../src/assertions/bodies/a10.ts';
 import { type TrackContext, type ClipPair, type Walks } from './walks.ts';
 
+const refusal = (f: () => unknown): string => {
+  try {
+    f();
+    return '';
+  } catch (err) {
+    if (err instanceof CoreInputError) return err.message;
+    throw err;
+  }
+};
+
 export function checkLiveTrack({ built, say }: TrackContext, { WALK_DURATIONS, forged, ROOT_OF_MAX }: Walks, clipPair: ClipPair, reportCorpusHole: () => void) {
   // ===========================================================================
   // The live track (issue #1276, `src/core/track.ts`): the raw entry's walk opened and stepped one `dt` at a time, as a player's frame
@@ -379,15 +389,6 @@ export function checkLiveTrack({ built, say }: TrackContext, { WALK_DURATIONS, f
   // --- CO49: the live track refuses a step and a non-finite vertex by name, and a refused track stays refused --
   {
     const probes: string[] = [];
-    const refusal = (f: () => unknown): string => {
-      try {
-        f();
-        return '';
-      } catch (err) {
-        if (err instanceof CoreInputError) return err.message;
-        throw err;
-      }
-    };
     const subject = builtGreen.find((b) => b.name.startsWith('gallery/'));
     let forgedRefused = 0;
     let forgedKept = 0;
@@ -482,7 +483,52 @@ export function checkLiveTrack({ built, say }: TrackContext, { WALK_DURATIONS, f
       'issue #1276: the live track is the raw entry\'s walk, so a value a renderer would draw wrong is refused by name rather than drawn as nothing; a track refused part-way has moved its time and physics, so it is not stepped again',
     );
   }
+  checkLiveStepBoundaries(say);
   return { exactly, builtGreen, liveWalk, say };
+}
+
+function checkLiveStepBoundaries(say: TrackContext['say']): void {
+  const doc = readModel(JSON.stringify({
+    spec: 'rigc-compiled/1', referenceScale: UNSTATED_REFERENCE_SCALE,
+    bones: [{ name: 'root' }], slots: [], skins: [], constraints: [], events: [],
+    animations: [{
+      name: 'move', duration: 1,
+      bones: [{ name: 'root', timelines: [{ name: 'translatex', keys: [{ time: 0, value: 0 }, { time: 1, value: 1 }] }] }],
+      slots: [], constraints: { ik: [], transform: [], path: [], physics: [], slider: [] }, attachments: [], drawOrder: [], events: [],
+    }],
+    images: [], pageGrids: [], droppedStates: [], absentParts: [], meshBones: {}, meshes: {}, physics: [],
+    deformTransforms: [], trackDerivations: [], rig: {}, spine: { sha256: FORGED_SPINE_SHA256 },
+  }), 'the live step boundary probe');
+  const faults: string[] = [];
+  for (const loop of [false, true]) {
+    const track = openTrack(doc, 'move', { loop, reset: 'setup' });
+    const first = track.step(Number.MAX_VALUE);
+    const why = refusal(() => track.step(Number.MAX_VALUE));
+    if (!why.includes('step 2 would make the track time non-finite') ||
+        track.trackTime !== first.trackTime || track.animationTime !== first.animationTime ||
+        refusal(() => track.step(0)) !== '') faults.push(`loop ${loop}: overflow moved or poisoned the track, or was accepted (${why})`);
+  }
+  const clock = openTrack(doc, 'move', { loop: false, reset: 'setup', clock: () => Number.MAX_VALUE });
+  clock.step(0.25);
+  const clockWhy = refusal(() => clock.step(0.25));
+  if (!clockWhy.includes('physics clock is not finite') || !refusal(() => clock.step(0)).includes('refused at step 2')) {
+    faults.push(`cumulative clock overflow was accepted or did not refuse subsequent steps (${clockWhy})`);
+  }
+  let nestedWhy: string | undefined;
+  const nested: ReturnType<typeof openTrack> = openTrack(doc, 'move', {
+    loop: false, reset: 'setup',
+    clock: (dt) => {
+      if (nested.trackTime === 0.5) nestedWhy = refusal(() => nested.step(0.25));
+      return dt;
+    },
+  });
+  const pose = nested.step(0.5);
+  if (!nestedWhy?.includes('step 1 is already in progress') || pose.trackTime !== 0.5 || nested.trackTime !== 0.5 ||
+      nested.step(0.25).trackTime !== 0.75) faults.push(`nested step interrupted the outer step or the next step (${nestedWhy})`);
+  const ok = faults.length === 0;
+  say('CO81_LIVE_STEP_REFUSES_TIME_OVERFLOW_AND_NESTED_STEPS_BY_NAME', ok,
+    probeDetail(ok, faults, 'held and looping tracks recovered from a refused step; custom clock overflow poisoned the track; a caught nested step left its outer pose and next step intact'),
+    'step arithmetic and callbacks must preserve a single ordered walk with finite time');
 }
 
 export type LiveTrack = ReturnType<typeof checkLiveTrack>;

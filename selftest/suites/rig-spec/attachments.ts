@@ -3,16 +3,81 @@ import { contourRefusal, RING_ATTACHMENT } from '../../support/contour-probes.ts
 import { OVERLAY, type Options } from '../../support/legacy-fixtures.ts';
 import { reportCase } from '../../support/report.ts';
 import { compile } from '../../../src/compile.ts';
+import { gatherImages } from '../../../src/compile/image-inventory.ts';
+import { buildSlots } from '../../../src/compile/slots.ts';
+import { CompileError } from '../../../src/errors.ts';
+import { parseMotionSpec } from '../../../src/motion.ts';
+import { parseRigSpec } from '../../../src/rig.ts';
 import { posableFromText } from '../../../src/render.ts';
 import { Skeleton, AnimationState, AnimationStateData, Physics } from '@esotericsoftware/spine-core';
 import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RigContext } from './context.ts';
 
+export function checkSlotTurnIdentity(): number {
+  const first = { slot: '__proto__', attachment: 'line/constructor' };
+  const second = { slot: '__proto__/line', attachment: 'constructor' };
+  const vertices = [0, 0, 4, 0, 0, 4];
+  const box = { type: 'boundingbox', vertexCount: 3, vertices };
+  const rig = parseRigSpec({
+    spec: 'rigc-rig/1', name: 'turn-identity', bones: [{ name: 'root' }],
+    slots: [first, second].map(({ slot, attachment }) => ({ name: slot, bone: 'root', attachment })),
+    skins: { default: { [first.slot]: { [first.attachment]: box }, [second.slot]: { [second.attachment]: box } } },
+  }, 'turn identity rig');
+  const droppedStates: Parameters<typeof buildSlots>[0]['droppedStates'] = [];
+  const inventory = gatherImages(rig, null, null, '.', '.', {}, droppedStates, () => {});
+  const run = (turns: Array<[typeof first, boolean]>) => {
+    const deform = turns.map(([ref, narrowing]) => ({
+      ...ref, keys: [{ t: 0, transform: { kind: 'yaw', radius: 10, degrees: 10, narrowing } }],
+    }));
+    const motion = parseMotionSpec({
+      spec: 'rigc-motion/1', archetype: rig.name, cut: rig.name, easings: {},
+      animations: { turn: { duration: 1, tracks: [], deform } },
+    }, 'turn identity motion');
+    const modes = new Map<string, boolean | undefined>();
+    const { skinTables } = buildSlots({
+      rig, motion, inventory, droppedStates, manifest: null, imagesDir: '.', stageWidth: undefined, stageHeight: undefined,
+      partBySlot: new Map(), bones: [], transforms: new Map(), exactFrames: new Map(),
+      withMotionSource: (read) => read(),
+      buildRigAttachment: (_attachment, _placeholder, _where, ctx) => {
+        modes.set(ctx.slotName, ctx.turnNarrowing?.yaw);
+        return { kind: 'boundingbox', vertexCount: box.vertexCount, vertices: { weighted: false, xy: vertices } };
+      },
+    });
+    const table = skinTables.get('default');
+    return table !== undefined && [first, second].every(({ slot, attachment }) =>
+      Object.hasOwn(table, slot) && Object.hasOwn(table[slot], attachment),
+    ) && modes.has(second.slot) && modes.get(first.slot) === false && modes.get(second.slot) === undefined;
+  };
+  const probes: string[] = [];
+  for (const [label, turns] of [
+    ['one declaration', [[first, false]]],
+    ['opposite modes on distinct tuples', [[first, false], [second, true]]],
+  ] satisfies Array<[string, Array<[typeof first, boolean]>]>) {
+    try {
+      if (!run(turns)) probes.push(`${label}: the identities or modes were merged`);
+    } catch (err) {
+      probes.push(`${label}: ${err}`);
+    }
+  }
+  try {
+    run([[first, false], [first, true]]);
+    probes.push('opposite modes on the same tuple were accepted');
+  } catch (err) {
+    if (!(err instanceof CompileError) || err.code !== 'CE_COMPILE_DEFORM_TURN_NARROWING_MIXED') probes.push(String(err));
+  }
+  return reportCase(
+    'RF168_SLOT_TURN_NARROWING_IS_KEYED_BY_THE_FULL_ATTACHMENT_IDENTITY',
+    probes.length === 0,
+    probes.join('; ') || 'only the first attachment uses narrowing=false, and opposing modes on one identity still refuse',
+    'two distinct slot/placeholder pairs produce the same slash-delimited spelling',
+  );
+}
+
 export function checkAttachments(
   { dir }: RigContext,
 ): number {
-  let bad = 0;
+  let bad = checkSlotTurnIdentity();
   // --- a rig-spec ring whose control bones cannot be told apart (#684) -------
   //
   // Two refusals that were unreachable from a rig spec until this landing,

@@ -6,11 +6,14 @@ import { validateModel, type ModelReport } from '../../../src/assertions/model/i
 import { readModel } from '../../../src/core/index.ts';
 import { coreRefusal } from '../../support/model-probes.ts';
 import { type AtlasContext } from './probe.ts';
+import { checkInventoryBoundaries } from './inventory.ts';
 
-export function checkReader({ greenOf, trimmed, probe, say }: AtlasContext): void {
+export function checkReader({ greenOf, trimmed, probe, say, work }: AtlasContext): void {
+  checkInventoryBoundaries(work, say);
   // --- MG14: the model side reads pma and the stage off a /3 document, and refuses a caller's second source (issue #1026) --
   {
     const probes: string[] = [];
+    const flagFaults: string[] = [];
     let detail = '';
     if (greenOf('trimmed-pack', trimmed, probes)) {
       const out = join(probe.dirs.dir, 'trimmed');
@@ -43,10 +46,28 @@ export function checkReader({ greenOf, trimmed, probe, say }: AtlasContext): voi
       const v2 = withoutStated(text) ?? '';
       const v2Read = run(v2, { stage: { width: 64, height: 64 }, pma: [true] });
       if (!lineOf(v2Read, a06).includes('claims premultiplied alpha')) probes.push(`a /2 document given pma: true read A06 as ${JSON.stringify(lineOf(v2Read, a06))}`);
+      const expected = 'threw: the caller omitted pma[0] for page 0 of rigc-compiled/2; give one boolean per page';
+      const sparse = new Array<boolean>(1);
+      const inherited = new Array<boolean>(1);
+      Object.setPrototypeOf(inherited, [false]);
+      for (const pma of [sparse, inherited]) {
+        const actual = lineOf(run(v2, { stage: null, pma }), a06);
+        if (actual !== expected) flagFaults.push(`expected ${expected}, got ${actual}`);
+      }
+      // The packed probe has a rotated region. A06 must still report it,
+      // just as it does for the flag stated in the /3 document.
+      const dense = lineOf(run(v2, { stage: null, pma: [false] }), a06);
+      if (dense !== lineOf(clean, a06) || !dense.includes('is rotated')) flagFaults.push(`explicit false read as ${dense}`);
       detail =
         `the trimmed probe's /3 document, nothing given: A06 ${lineOf(clean, a06).slice(0, 40)}; its first page stating pma: true, nothing given: "${lineOf(flipped, a06).slice(0, 90)}"; ` +
         `its stage taken away: A19 "${lineOf(stageless, a19).slice(0, 90)}"; given pma and the stage beside it: "${said.slice(0, 120)}"; the same document as /2, given pma: true: "${lineOf(v2Read, a06).slice(0, 60)}"`;
-    }
+    } else flagFaults.push('trimmed pack unavailable');
+    say(
+      'MG18_LEGACY_PAGE_FLAGS_REQUIRE_OWN_BOOLEAN_VALUES',
+      flagFaults.length === 0,
+      probeDetail(flagFaults.length === 0, flagFaults, 'explicit false preserves the /3 rotation verdict and A06 names the missing index for sparse and inherited flags'),
+      'a /2 document has no page flags of its own, so an omitted value cannot establish straight alpha',
+    );
     const ok = probes.length === 0;
     say(
       'MG14_THE_MODEL_SIDE_READS_PMA_AND_THE_STAGE_OFF_A_V3_DOCUMENT_AND_REFUSES_THEM_GIVEN_BESIDE_IT',

@@ -6,6 +6,8 @@ import { optsForFixture } from '../../support/legacy-fixtures.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { packAtlas, parseAtlasText } from '../../../src/atlas.ts';
+import { a19OverlayPngsHaveAlpha } from '../../../src/assertions/bodies/a19.ts';
+import type { AtlasRegionEntry } from '../../../src/assertions/facts/atlas_regions.ts';
 import { Plate, readPlate } from '../../../tools/plate.ts';
 import type { PackerContext } from './context.ts';
 import type { checkArrangement } from './arrangement.ts';
@@ -348,5 +350,63 @@ export function checkScan(
       'every correct pack in this suite carries, and one that fired on them would be refusing rigc\'s own emit. ' +
       'The second half is what keeps it honest — the population is measured to be one the clause could have ' +
       'spoken about, so silence here is a verdict rather than an absence',
+  );
+  checkHugeAlphaBounds(say, flushDir);
+}
+
+export function checkHugeAlphaBounds(say: PackerContext['say'], dir: string): void {
+  const page = { name: 'alpha-intersection.png', width: 3, height: 2, pma: false };
+  const plate = new Plate(page.width, page.height);
+  plate.rect(0, 0, page.width, page.height, [0, 0, 0, 255]);
+  plate.writePng(join(dir, page.name));
+  const base: AtlasRegionEntry = {
+    name: 'base', page, x: 0, y: 0, width: 1, height: 1, degrees: 0,
+    offsetX: 0, offsetY: 0, originalWidth: 1, originalHeight: 1,
+  };
+  const huge = 2 ** 54;
+  const problems: string[] = [];
+  for (const { name, x, y, width, height, want } of [
+    { name: 'outside', x: huge, y: 0, width: huge, height: 1, want: 'is not measured: this rule read 0 of' },
+    { name: 'partial', x: -huge, y: -huge, width: huge + 4, height: huge + 4, want: 'is opaque in every one of the 6 texels' },
+  ]) {
+    let reads = 0;
+    // Bound the plant too: a regression would repeatedly read the same bound
+    // once its coordinate can no longer advance by one.
+    const guarded = (value: number): number => {
+      if (++reads > 16) throw new Error('scan kept reading bounds outside the decoded image');
+      return value;
+    };
+    const region: AtlasRegionEntry = {
+      ...base, name, width, height,
+      get x() { return guarded(x); },
+      get y() { return guarded(y); },
+    };
+    const details: string[] = [];
+    try {
+      a19OverlayPngsHaveAlpha(
+        {
+          fail: (code, detail) => details.push(`${code}: ${detail}`),
+          skip: (code, reason) => details.push(`${code} skipped: ${reason}`),
+          stats: {},
+        },
+        { atlas: { pages: [page], regions: [base, region], findRegion: (key) => key === base.name ? base : null } },
+        { width: page.width, height: page.height },
+        { regionAttachments: [{ name: base.name, width: page.width, height: page.height }] },
+        { atlasDir: dir },
+      );
+    } catch (err) {
+      problems.push(`${name}: ${String(err)}`);
+      continue;
+    }
+    if (details.length !== 1 || !details[0].startsWith(`A19_OVERLAY_PNGS_HAVE_ALPHA: part "${name}" ${want}`)) {
+      problems.push(`${name}: ${details.join(' | ') || 'no verdict'}`);
+    }
+  }
+  const held = problems.length === 0;
+  say(
+    'PK110_A19_CLIPS_HUGE_PACKED_BOUNDS_BEFORE_WALKING',
+    held,
+    probeDetail(held, problems, 'the outside rectangle reads 0 texels and the partial rectangle reads all 6 image texels'),
+    'the rectangles go beyond the point where a coordinate advances by one, but the alpha walk has only the decoded image to read',
   );
 }

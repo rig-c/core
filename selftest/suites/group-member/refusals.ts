@@ -1,5 +1,8 @@
 import { refusal, type ProbeDirs } from '../../support/probe-refusal.ts';
 import { type reportCase } from '../../support/report.ts';
+import { onModelGrid } from '../../../src/compile/keys-colour/number-grid.ts';
+import { CompileError } from '../../../src/errors.ts';
+import { evaluateTrackDerive } from '../../../src/trackgen.ts';
 import { MEMBER_R, MEMBER_BONES, MEMBER_GROUP, memberMotion } from './fixture.ts';
 
 export function checkMemberRefusals(dirs: ProbeDirs, DEG: number, say: (...args: Parameters<typeof reportCase>) => void): void {
@@ -166,5 +169,40 @@ export function checkMemberRefusals(dirs: ProbeDirs, DEG: number, say: (...args:
       `${JSON.stringify(carriedOnScale)} | a member turned edge-on: ${JSON.stringify(pastTheEdge)}`,
     'FACE §2 says the depths are the thing nothing complains about, so every way of stating one that the closed form ' +
       'would read as a DIFFERENT model has to complain here',
+  );
+
+  const scaleAtAxis = (degrees: number) => memberMotion([{
+    bone: 'axis_a',
+    property: 'scalex',
+    keys: [{ t: 0, v: [1] }, { t: 1, derive: { kind: 'yaw', degrees, depth: 10 } }],
+  }]);
+  const collapsed = [90, 89.99999].map((degrees) => refusal(dirs, scaleAtAxis(degrees)));
+  const positive = refusal(dirs, scaleAtAxis(89.99995));
+  say(
+    'GM13_DERIVED_FORESHORTENING_MUST_STAY_POSITIVE_ON_THE_EMITTED_GRID',
+    collapsed.every((message) => message?.includes('gives member "axis_a" a positive scale') && message.includes('that rounds to 0')) && positive === null,
+    `edge and near edge: ${JSON.stringify(collapsed)} | first positive grid step: ${JSON.stringify(positive)}`,
+    'a positive double can still become a zero scale on the emitted grid, collapsing the member',
+  );
+
+  const prototypeDepth: Record<string, number> = Object.create({ constructor: 10 });
+  Object.defineProperty(prototypeDepth, '__proto__', { value: 20, enumerable: true });
+  const members = [{ name: 'constructor', at: 0 }, { name: '__proto__', at: 0 }];
+  const evaluateDepths = (depth: Record<string, number>) =>
+    evaluateTrackDerive({ kind: 'yaw', degrees: 30, depth }, 'translatex', members, onModelGrid, 'depth probe');
+  let inherited: string | null = null;
+  try {
+    evaluateDepths(prototypeDepth);
+  } catch (error) {
+    if (!(error instanceof CompileError)) throw error;
+    inherited = `${error.code}: ${error.message}`;
+  }
+  const own = evaluateDepths({ constructor: 10, ['__proto__']: 20 }).members;
+  say(
+    'GM14_DERIVED_DEPTHS_REQUIRE_OWN_KEYS_AND_KEEP_PROTOTYPE_NAMES',
+    inherited?.startsWith('CE_TRACK_DEPTH_MEMBER_REQUIRED: depth probe: derive yaw states no depth for member "constructor" (it states: __proto__)') === true &&
+      JSON.stringify(own.map(({ member, value }) => [member, value])) === '[["constructor",-5],["__proto__",-10]]',
+    `inherited: ${JSON.stringify(inherited)} | own: ${JSON.stringify(own)}`,
+    'every keyed member needs an authored depth, including members whose names also exist on ordinary objects',
   );
 }

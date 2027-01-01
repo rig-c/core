@@ -1,31 +1,26 @@
-import { cmdDelegate } from './delegate.ts';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { validateEmittedText } from '../assertions/emitted/index.ts';
 import { validateModel } from '../assertions/model/index.ts';
-import { reportLines } from '../assertions/report.ts';
-import { compile, relativeImagesPath } from '../compile.ts';
 import { CoreInputError, readModel } from '../core/index.ts';
-import { leverFractionWhy, leverHeader, leverLines, leverReading, type LeverReading, type WhirlAnimation, WHIRL_HEADER, whirlLines, whirlReading } from '../whirl.ts';
-import { ingest, type IngestFinding, IngestSpecRefused, type IngestStage } from '../ingest.ts';
-import { MODEL_DOCUMENT_FILE, modelDocument } from '../model.ts';
-import { parseMotionSpec } from '../motion.ts';
-import { splitMesh } from '../meshsplit.ts';
-import { cmdRepack } from './repack.ts';
-import { writeWhole } from './write_whole.ts';
-import { runStampClock, spelledDir, spelledInput } from './run_stamp.ts';
 import { GUIDE_FILE, GUIDE_RULE_TABLES_ELSEWHERE, guideAnswer, refusalLine } from '../guide.ts';
-import { type CommandRun, type BuildGate, runBuild, PACKAGE_ROOT, GuideError, readJsonFile, readVersion, documentStageBeside, readPoserFlag, resolveCut, UsageError } from './shared.ts';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { modelDocument } from '../model.ts';
+import type { CompileResult } from '../types.ts';
+import { leverFractionWhy, leverHeader, leverLines, leverReading, type LeverReading, type WhirlAnimation, WHIRL_HEADER, whirlLines, whirlReading } from '../whirl.ts';
 import { cmdDiff, cmdCheck } from './compare_commands.ts';
-import { cmdRender } from './render_command.ts';
-import { cmdTextureScale, cmdInspect } from './inspect_commands.ts';
+import { explainResolvedCut } from './core_commands/explain_command.ts';
+import { printIngestResult, readIngest } from './core_commands/ingest_command.ts';
+import { printCoreBuildReport } from './core_commands/model_text_report.ts';
+import { cmdSplit } from './core_commands/split_command.ts';
+import { cmdDelegate } from './delegate.ts';
 import { cmdPose, cmdChainFit } from './fit_commands.ts';
+import { cmdTextureScale, cmdInspect } from './inspect_commands.ts';
+import { cmdRender } from './render_command.ts';
+import { cmdRepack } from './repack.ts';
+import { runStampClock } from './run_stamp.ts';
+import { type CommandRun, type BuildGate, runBuild, PACKAGE_ROOT, GuideError, readPoserFlag, resolveCut, UsageError } from './shared.ts';
 import { cmdSkills } from './skills_command.ts';
-import { checkExplainArt, deformReportLines } from './core_commands/explain_art.ts';
-import { printExplainSetup, printExplainStructure } from './core_commands/explain_structure.ts';
-import { printExplainTimelines } from './core_commands/explain_timelines.ts';
-import { printIngestResult, resolveIngestSource } from './core_commands/ingest_command.ts';
-import { prepareSplit, writeSplitProposal } from './core_commands/split_command.ts';
+import { writeWhole } from './write_whole.ts';
 
 /**
  * The shared command registry (`CORE_COMMAND_RUNS`) reaches nothing of
@@ -58,70 +53,43 @@ export function cmdExplain(flags: Record<string, string>): void {
   const leverFold = flags['lever-fold'] === undefined ? null : Number(flags['lever-fold']);
   const leverWhy = leverFold === null ? null : leverFractionWhy(leverFold);
   if (leverWhy !== null) throw new UsageError(`--lever-fold ${JSON.stringify(flags['lever-fold'])}: ${leverWhy}`);
-  const { label, opts } = resolveCut(flags, 'explain');
-  console.log(`rigc explain ${label}`);
-  // See the identical pair of lines in `cmdBuild` for why both paths are named
-  // here rather than only the one the header's `label` happens to carry.
-  console.log(`  ..    rig    ${opts.rigPath}`);
-  console.log(`  ..    motion ${opts.motionPath}`);
-  const result = compile(opts);
-  checkExplainArt(result, opts);
-  // `compile` has already parsed this file, so the read below cannot fail — but
-  // it goes through the same parser rather than a cast, because the cast was the
-  // last one in the repository and issue #307 was about exactly that.
-  const motion = parseMotionSpec(readJsonFile(opts.motionPath), opts.motionPath);
-
-  printExplainSetup(result, opts);
-  printExplainTimelines(result, motion);
-
-  // The `DEFORM` block goes after the timelines and before the constraints,
-  // because it is a measurement OF the deform timelines printed above — the keys
-  // it names are the keys the reader has just read, by the same index.
+  const cut = resolveCut(flags, 'explain');
   // RC16 plants the survey default at this call site.
   const surveySource = poser === undefined ? 'auto' : poser === 'core' ? 'model' : 'spine-core';
-  for (const line of deformReportLines(result, new Set(result.rig.deformMayFold), surveySource, label)) console.log(line);
+  explainResolvedCut(cut, surveySource, (result, label) => printExplainTurns(result, label, leverFold));
+}
 
-  if (result.physics.length) {
-    console.log('\nphysics constraints (4.3 top-level `constraints` array, type per entry)');
-    for (const ph of result.physics) {
-      console.log(`  ${ph.name.padEnd(12)} bone=${ph.bone.padEnd(14)} components=[${ph.components.join(', ')}] mix=${ph.mix} drivesMesh=${ph.drivesMesh}`);
-    }
-    // The whirl reading (issue #1423): how far each constraint's bone turns in one step, walked by the core from the
-    // setup pose — `src/whirl.ts` says why that walk and not render's. It decides nothing, so it sits in the report
-    // rather than in the gate, and explain's exit is the same whatever it prints.
-    console.log(`\n${WHIRL_HEADER}`);
-    let reading: WhirlAnimation[] | null = null;
+function printExplainTurns(result: CompileResult, label: string, leverFold: number | null): void {
+  // The whirl reading (issue #1423): how far each constraint's bone turns in one step, walked by the core from the
+  // setup pose — `src/whirl.ts` says why that walk and not render's. It decides nothing, so it sits in the report
+  // rather than in the gate, and explain's exit is the same whatever it prints.
+  console.log(`\n${WHIRL_HEADER}`);
+  let reading: WhirlAnimation[] | null = null;
+  try {
+    reading = whirlReading(readModel(modelDocument(result.model, result.skeletonText, result.atlasText), `the whirl reading of ${label}`));
+  } catch (err) {
+    if (!(err instanceof CoreInputError)) throw err;
+    console.log(`  ..    turn     not read — the core refused the model document: ${err.message}`);
+  }
+  if (reading !== null && reading.length === 0) console.log('  ..    turn     not read — the skeleton declares no animation to walk');
+  for (const line of whirlLines(reading ?? [])) console.log(`  ..    turn     ${line}`);
+  // The lever reading (issue #1427): on the same walk, the steps a scaleX drive's inertia lever divides by a collapsed
+  // divisor, and the steps its scale factor jumps. Only when asked for, because its fraction has no default —
+  // and said so when not asked, rather than left out in silence.
+  if (leverFold === null) {
+    console.log('\n  ..    lever    not read — `--lever-fold <fraction>` states the fraction of its setup divisor a scaleX lever is named for dividing below, and it has no default');
+  } else {
+    console.log(`\n${leverHeader(leverFold)}`);
+    let levers: LeverReading | null = null;
     try {
-      reading = whirlReading(readModel(modelDocument(result.model, result.skeletonText, result.atlasText), `the whirl reading of ${label}`));
+      levers = leverReading(readModel(modelDocument(result.model, result.skeletonText, result.atlasText), `the lever reading of ${label}`), leverFold);
     } catch (err) {
       if (!(err instanceof CoreInputError)) throw err;
-      console.log(`  ..    turn     not read — the core refused the model document: ${err.message}`);
+      console.log(`  ..    lever    not read — the core refused the model document: ${err.message}`);
     }
-    if (reading !== null && reading.length === 0) console.log('  ..    turn     not read — the skeleton declares no animation to walk');
-    for (const line of whirlLines(reading ?? [])) console.log(`  ..    turn     ${line}`);
-    // The lever reading (issue #1427): on the same walk, the steps a scaleX drive's inertia lever divides by a collapsed
-    // divisor, and the steps its scale factor jumps. Only when asked for, because its fraction has no default —
-    // and said so when not asked, rather than left out in silence.
-    if (leverFold === null) {
-      console.log('\n  ..    lever    not read — `--lever-fold <fraction>` states the fraction of its setup divisor a scaleX lever is named for dividing below, and it has no default');
-    } else {
-      console.log(`\n${leverHeader(leverFold)}`);
-      let levers: LeverReading | null = null;
-      try {
-        levers = leverReading(readModel(modelDocument(result.model, result.skeletonText, result.atlasText), `the lever reading of ${label}`), leverFold);
-      } catch (err) {
-        if (!(err instanceof CoreInputError)) throw err;
-        console.log(`  ..    lever    not read — the core refused the model document: ${err.message}`);
-      }
-      if (levers !== null && levers.animations.length === 0 && levers.unread.length < result.physics.length) console.log('  ..    lever    not read — the skeleton declares no animation to walk');
-      for (const line of levers === null ? [] : leverLines(levers)) console.log(`  ..    lever    ${line}`);
-    }
+    if (levers !== null && levers.animations.length === 0 && levers.unread.length < result.physics.length) console.log('  ..    lever    not read — the skeleton declares no animation to walk');
+    for (const line of levers === null ? [] : leverLines(levers)) console.log(`  ..    lever    ${line}`);
   }
-
-  printExplainStructure(result);
-
-  console.log('\nmix table (player config, not skeleton JSON)');
-  console.log(`  default=${motion.mix?.default ?? 0} pairs=${JSON.stringify(motion.mix?.pairs ?? [])}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -154,10 +122,6 @@ export function cmdGuide(flags: Record<string, string>, positional: string[]): v
   // console corrupts at a chunk boundary and a non-blocking pipe cuts short on every Bun (issue #1487, `writeWhole`).
   writeWhole(1, answer.lines.map((line) => `${line}\n`).join(''));
 }
-
-// ---------------------------------------------------------------------------
-// build — the second entry's gate (issue #1060, step 4e of #380)
-// ---------------------------------------------------------------------------
 
 /**
  * The gate `cli_core.ts build` runs (`BuildGate`), where `cli.ts build` runs
@@ -194,23 +158,7 @@ export const MODEL_AND_TEXT_GATE: BuildGate = {
       stats: { ...text.stats, ...model.stats },
       profile,
     };
-    for (const line of reportLines(report)) console.log(line);
-    console.log(
-      `  ..    ${Object.entries(report.stats)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(' ')}`,
-    );
-    const ran = (r: { passed: string[]; failures: Array<{ assertion: string }>; skipped: Array<{ assertion: string }>; profileSkipped: Array<{ assertion: string }> }): number =>
-      new Set([...r.passed, ...r.failures.map((f) => f.assertion), ...r.skipped.map((x) => x.assertion), ...r.profileSkipped.map((x) => x.assertion)]).size;
-    const notRun = text.skipped.filter((x) => x.assertion === 'A00_ROUNDTRIP_PARSE').map((x) => x.assertion);
-    // The line is spelled from the values the `--report` document carries as the gate's `here` (issue #1213).
-    const here = { modelSide: ran(model), restated: ran(text) - notRun.length, notRun };
-    console.log(
-      `  ..    here: ${here.modelSide} rule(s) on the model side over the document, ${here.restated} of the round trip's own restated over the emitted text; ` +
-        `not run: ${here.notRun.join(', ') || 'none'} — spine-core's parse, which only the entry that links spine-core runs, on build and validate: ` +
-        `installed, the same \`rigc\` once @esotericsoftware/spine-core is installed beside the package; from a source checkout, \`bun cli.ts\``,
-    );
-    return { report, here };
+    return { report, here: printCoreBuildReport(report, model, text) };
   },
   look: (outDir) => `rigc: look at it: rigc render --candidate ${outDir}`,
 };
@@ -232,95 +180,7 @@ export const MODEL_AND_TEXT_GATE: BuildGate = {
  * rather than output of it.
  */
 export function cmdIngest(flags: Record<string, string>, positional: string[]): void {
-  const skeletonPath = resolveIngestSource(positional);
-  if (flags.out === undefined) throw new UsageError('ingest needs --out <dir> — the directory to write rig.json and motion.json into');
-  const art = flags.art ?? 'loose';
-  if (art !== 'loose' && art !== 'none') {
-    throw new UsageError(
-      `--art is ${JSON.stringify(art)}; it is "loose" (name an image per attachment, for \`build --images <dir>\`) ` +
-        'or "none" (state width/height only, for `build --atlas-in <pack>`). A skeleton encodes neither, which is ' +
-        'why this is a flag',
-    );
-  }
-  let stage: IngestStage | undefined;
-  if (flags.stage !== undefined) {
-    // Number('') is zero, but a missing coordinate is not an authored zero.
-    const parts = flags.stage.split(',').map((field) => field.trim() === '' ? NaN : Number(field));
-    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
-      throw new UsageError(`--stage is ${JSON.stringify(flags.stage)}; give four numbers, x,y,width,height`);
-    }
-    stage = { x: parts[0], y: parts[1], width: parts[2], height: parts[3] };
-  }
-  // By the platform's link rule, as `build`'s is (issues #1773, #1775): `images` below is spelled from it as a relative path.
-  const outDir = spelledDir(flags.out);
-  /**
-   * The rig spec's own `images`, spelled from `--out` the way `build` spells
-   * `skeleton.images` from its own output directory — the SAME function, so the
-   * two conventions cannot drift (issue #595). Without it the field is left out,
-   * an `image` name resolves against the spec's own directory, and every rebuild
-   * of the spec has to carry `build --images <dir>`.
-   */
-  let specImages: string | undefined;
-  if (flags.images !== undefined) {
-    // Refused rather than ignored, for the reason `chainfit` refuses `--atlas`:
-    // a flag that silently does nothing is worse than one that says why it
-    // cannot. Measured — an `--art none` spec rebuilt with `--images` naming a
-    // directory that does not exist is byte-identical to one rebuilt without
-    // it, because no attachment carries an `image` for that directory to be the
-    // base of.
-    if (art === 'none') {
-      throw new UsageError(
-        '--images <dir> and --art none contradict: `none` writes width/height and no `image` at all, so the rig ' +
-          "spec's `images` directory would be the base of nothing and no rebuild would read it. Use --art loose to " +
-          'name an image per attachment, or drop --images — an `--art none` spec rebuilds with `build --atlas-in ' +
-          '<pack.atlas>`',
-      );
-    }
-    // Not checked for existence, deliberately: `ingest` reads the skeleton and
-    // nothing else, so the parts may well be extracted AFTER the specs are
-    // written, and refusing a directory this command never opens would refuse a
-    // legitimate order of work. `build` is where a missing PNG is named.
-    specImages = relativeImagesPath(outDir, spelledDir(flags.images));
-  }
-  console.log(`rigc ingest ${skeletonPath}`);
-  console.log(`  ..    out  ${outDir}`);
-  console.log(`  ..    art  ${art}`);
-  if (specImages !== undefined) console.log(`  ..    images ${specImages}  (the rig spec's own, from ${outDir})`);
-
-  /**
-   * What the run has to report, however the parse went.
-   *
-   * 🔒 A spec the tree's own parser refuses is a **finding**, not an escape
-   * (issue #692): the three files are written, the coded `BLOCK` line is
-   * printed, and the exit code comes off the findings like every other run's.
-   * The two specs are read as `unknown` because that is all this function does
-   * with them — `JSON.stringify` — and a cast to `RigSpec` here would be this
-   * file claiming a parse that did not happen.
-   */
-  // A rigc build's stage is the model document's beside it, when that document is this skeleton's (issue #907): its header is the
-  // setup-pose bounding box. An export, or a skeleton with no such document, is read off its header.
-  const documentStage = documentStageBeside(skeletonPath, readFileSync(skeletonPath, 'utf8'));
-  if (documentStage !== undefined) {
-    console.log(`  ..    stage  ${documentStage === null ? 'none declared' : `${documentStage.width} x ${documentStage.height}`} — read from the ${MODEL_DOCUMENT_FILE} beside it (its spine.sha256 is this skeleton's); the header's box is the setup-pose bounding box`);
-  }
-  if (flags['stage-box'] !== undefined) console.log(`  ..    stage  read from the bounding box in slot "${flags['stage-box']}" (--stage-box); the header's box is the setup-pose bounding box`);
-  let result: { rig: unknown; motion: unknown; findings: IngestFinding[] };
-  try {
-    result = ingest(readJsonFile(skeletonPath), {
-      ...(documentStage === undefined ? {} : { documentStage }),
-      name: flags.name ?? basename(skeletonPath, '.json'),
-      art,
-      images: specImages,
-      stage,
-      ...(flags['stage-box'] === undefined ? {} : { stageBox: flags['stage-box'] }),
-      source: basename(skeletonPath),
-      version: readVersion(),
-    });
-  } catch (err) {
-    if (!(err instanceof IngestSpecRefused)) throw err;
-    result = { rig: err.rig, motion: err.motion, findings: err.findings };
-  }
-
+  const { outDir, result, art, specImages } = readIngest(flags, positional);
   mkdirSync(outDir, { recursive: true });
   // Indent 2, which is what `compile` writes the skeleton with. One emitter
   // convention, so a spec and the skeleton it came from read the same way.
@@ -329,30 +189,6 @@ export function cmdIngest(flags: Record<string, string>, positional: string[]): 
   writeFileSync(join(outDir, 'findings.json'), `${JSON.stringify(result.findings, null, 2)}\n`);
 
   printIngestResult(result.findings, outDir, art, specImages);
-}
-
-/**
- * split — one authored mesh's pieces, proposed as one mesh each (issue #1414).
- *
- * Reads the two spec files and nothing else: a mesh of several pieces does not
- * compile, so there is no build to read. Writes the proposal — both specs and
- * `split.json` — into an `--out` that is absent or empty, which is the whole of
- * how it never overwrites anything: there is no in-place flag, because the
- * specs it read are the only statement of what the proposal must reproduce,
- * and a proposal nobody has built yet is not something to put over them.
- */
-function cmdSplit(flags: Record<string, string>): void {
-  for (const flag of ['rig', 'motion', 'slot', 'out'] as const) {
-    if (flags[flag] === undefined) throw new UsageError(`split needs --${flag}`);
-  }
-  // By the platform's link rule, as `build`'s are (issues #1773, #1775): `images` below is spelled from `outDir` to the rig file's
-  // directory as a relative path.
-  const rigPath = spelledInput(flags.rig, 'file');
-  const motionPath = spelledInput(flags.motion, 'file');
-  const outDir = spelledDir(flags.out);
-  const { rig, motion, imagesDir, images } = prepareSplit(rigPath, motionPath, outDir);
-  const result = splitMesh({ rig, motion, slot: flags.slot, ...(flags.attachment === undefined ? {} : { attachment: flags.attachment }), ...(flags.skin === undefined ? {} : { skin: flags.skin }), images });
-  writeSplitProposal(result, outDir, images, imagesDir);
 }
 
 /**

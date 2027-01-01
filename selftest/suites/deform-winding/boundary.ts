@@ -1,5 +1,6 @@
 import { CoreInputError } from '../../../src/core/index.ts';
 import { skeletonDataFromText, surveyDeformKeys } from '../../../src/deformmeasure.ts';
+import { runDialBoundaryControls } from './dial-boundary.ts';
 import type { Say } from './fold-controls.ts';
 
 const atlas = 'page.png\nsize: 16,16\npaper\nbounds: 0,0,16,16\n';
@@ -55,4 +56,5 @@ export function runBoundaryControls(say: Say): void {
     refused.map((row) => `${row.offset}: ${row.detail}`).join(' | '),
     'a finite double outside Float32 and a JSON exponent yielding Infinity both produced an infinite area band and hid the winding',
   );
+  runDialBoundaryControls(say, atlas);
 }

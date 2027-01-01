@@ -965,7 +965,7 @@ export function checkDocuments({ say, root, packageName, allowlist, unreadable, 
     // import compiles to nothing and cannot pose anything.
     const linkers: string[] = [];
     // Extracted modules cannot depend on the runtime, even through a type.
-    const leaves = trackedFiles(root).filter((f) => /^src\/(render|types|core)\/.*\.ts$/.test(f));
+    const leaves = trackedFiles(root).filter((f) => /^src\/(render|types|core|model|deformsurvey|validate)\/.*\.ts$/.test(f));
     const importsRuntime = (text: string): boolean => specifiersOf(codeOnly(text)).some(({ spec }) =>
       spec === '@esotericsoftware/spine-core' || spec.startsWith('@esotericsoftware/spine-core/'));
     const leaks = leaves.filter((rel) => importsRuntime(readFileSync(join(root, rel), 'utf8')));

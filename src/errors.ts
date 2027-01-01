@@ -14,7 +14,7 @@
  * The one import here is a TYPE, erased at build time, so this module still has
  * no runtime dependency on anything and the sentence above still holds.
  */
-import type { DroppedState } from './types.ts';
+import type { DroppedState } from './types/compile-metadata.ts';
 
 export class CompileError extends Error {
   /** Stable guide row identity; absent on legacy one-argument library errors. */

@@ -10,6 +10,7 @@ export function checkDrawOrder(
   keys.forEach((key, k) => {
     const at = `animation "${animName}" drawOrder key ${k}`;
     if (!isObj(key) || !Array.isArray(key.offsets)) return; // no offsets = setup order
+    const destinations = new Map<number, string>();
     let previous = -1;
     for (const entry of key.offsets as unknown[]) {
       if (!isObj(entry) || typeof entry.slot !== 'string' || typeof entry.offset !== 'number') {
@@ -37,6 +38,16 @@ export function checkDrawOrder(
           `${at}: slot "${entry.slot}" is at index ${index} and offset ${entry.offset} puts it at ${landing}, ` +
             `outside the ${slotCount} slots`,
         );
+        continue;
+      }
+      const first = destinations.get(landing);
+      if (first !== undefined) {
+        fail(
+          'A31_DRAW_ORDER_OFFSETS_RESOLVE',
+          `${at}: slots "${first}" and "${entry.slot}" both land at index ${landing}; each destination must be unique`,
+        );
+      } else {
+        destinations.set(landing, entry.slot);
       }
     }
   });

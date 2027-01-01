@@ -77,6 +77,9 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
     );
   }
 
+  const sources = trackedFiles(root);
+  const modulesOf = (name: 'compile' | 'validate') => sources.filter((path) =>
+    path === `src/${name}.ts` || (path.startsWith(`src/${name}/`) && path.endsWith('.ts')));
   // --- CUR97: the retired sequence-size refusal is quoted nowhere (#795) ---
   //
   // The compiler no longer compares a series' stated size with its frames, so
@@ -88,7 +91,7 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
       "a packed frame's rectangle is fixed",
       'a stated size that disagrees with a packed frame is refused',
     ];
-    const scanned = ['docs/AUTHORING.md', 'README.md', 'src/compile.ts', ...rigSources(root)];
+    const scanned = ['docs/AUTHORING.md', 'README.md', ...modulesOf('compile'), ...rigSources(root)];
     const texts = scanned.map((path) => [path, readFileSync(join(root, path), 'utf8').replace(/\s+/g, ' ')] as const);
     const scanRetired = (population: ReadonlyArray<readonly [string, string]>): string[] =>
       population.flatMap(([path, text]) => RETIRED.filter((sentence) => text.includes(sentence)).map((sentence) => `${path} still says "${sentence}"`));
@@ -202,7 +205,7 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
       'an infinite inverse mass — the constraint stops moving',
       'keys its mix above 0; it is muted —',
     ];
-    const scanned = ['README.md', ...typeSources(root), 'src/timelines.ts', 'src/validate.ts', ...trackedIn(root, 'docs', (name) => name.endsWith('.md'))];
+    const scanned = ['README.md', ...typeSources(root), 'src/timelines.ts', ...modulesOf('validate'), ...trackedIn(root, 'docs', (name) => name.endsWith('.md'))];
     const texts = scanned.map((path) => [path, readFileSync(join(root, path), 'utf8').replace(/\s+\*?\s*/g, ' ')] as const);
     const scanRetired = (population: ReadonlyArray<readonly [string, string]>): string[] =>
       population.flatMap(([path, text]) => RETIRED.filter((sentence) => text.includes(sentence)).map((sentence) => `${path} still says "${sentence}"`));
@@ -240,7 +243,7 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
       'which rigc re-measures',
       'reproduces every digit the editor printed',
     ];
-    const scanned = ['docs/AUTHORING.md', 'docs/INGEST.md', 'docs/SPEC_COVERAGE.md', 'README.md', 'src/compile.ts', ...rigSources(root), 'src/ingest.ts', ...typeSources(root)];
+    const scanned = ['docs/AUTHORING.md', 'docs/INGEST.md', 'docs/SPEC_COVERAGE.md', 'README.md', ...modulesOf('compile'), ...rigSources(root), 'src/ingest.ts', ...typeSources(root)];
     const texts = scanned.map((path) => [path, readFileSync(join(root, path), 'utf8').replace(/\s*\*\s+/g, ' ').replace(/\s+/g, ' ')] as const);
     const scanRetired = (population: ReadonlyArray<readonly [string, string]>): string[] =>
       population.flatMap(([path, text]) => RETIRED.filter((sentence) => text.includes(sentence)).map((sentence) => `${path} still says "${sentence}"`));

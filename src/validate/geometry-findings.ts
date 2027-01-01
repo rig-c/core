@@ -12,13 +12,14 @@ export function polygonRunFindings(what: string, att: { worldVerticesLength: num
           `(expected ${length}); the parser reads that mismatch as a weighted run`,
       );
     }
-    return out;
+    return out.length > 0 ? out : nonFiniteVertex(what, att.vertices);
   }
   // Weighted: `bones` is boneCount, (index × boneCount), repeated, and
   // `vertices` holds x, y, weight per binding.
   let decoded = 0;
   let bindings = 0;
   let ok = true;
+  let nonIntegerIndex: string | undefined;
   for (let i = 0; i < att.bones.length; decoded++) {
     const count = att.bones[i++];
     if (!Number.isInteger(count) || count < 1 || i + count > att.bones.length) {
@@ -31,6 +32,8 @@ export function polygonRunFindings(what: string, att: { worldVerticesLength: num
       if (index < 0 || index >= bones) {
         out.push(`${what} vertex ${decoded} references bone index ${index}`);
         ok = false;
+      } else if (!Number.isInteger(index)) {
+        nonIntegerIndex ??= `${what} vertex ${decoded} references bone index ${index}; expected an integer in 0..${bones - 1}`;
       }
     }
     bindings += count;
@@ -38,7 +41,17 @@ export function polygonRunFindings(what: string, att: { worldVerticesLength: num
   if (!ok) return out;
   if (decoded !== vertexCount) out.push(`${what} declares ${vertexCount} vertices and its weighted run decodes to ${decoded}`);
   if (att.vertices.length !== bindings * 3) out.push(`${what} has ${bindings} binding(s) and ${att.vertices.length} weight numbers (expected ${bindings * 3})`);
-  return out;
+  if (out.length > 0) return out;
+  return nonIntegerIndex === undefined ? nonFiniteVertex(what, att.vertices) : [nonIntegerIndex];
+}
+
+function nonFiniteVertex(what: string, values: ArrayLike<number>): string[] {
+  for (let i = 0; i < values.length; i++) {
+    if (!Number.isFinite(values[i])) {
+      return [`${what} loaded vertices[${i}] as ${values[i]}; expected a finite stored coordinate or weight`];
+    }
+  }
+  return [];
 }
 
 /**

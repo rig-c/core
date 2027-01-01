@@ -236,13 +236,14 @@ export function runCompileControls(
     // Execute the exact caught-error blocks on the real upstream error classes.
     // These private wrappers cannot be imported; compiling their source is the instrument,
     // rather than a duplicate hand-written implementation of their catch/rethrow behavior.
-    const compileSource = compileSources.find((s) => s.path === 'src/compile.ts')!;
-    const compileTree = ts.createSourceFile(compileSource.path, compileSource.text, ts.ScriptTarget.Latest, true);
     for (const want of [
-      { code: 'CE_COMPILE_RING_RIBBON_GENERATOR_INVALID', error: new MeshError('ribbon needs at least 3 rows, got 2'), prefix: 'probe: ' },
-      { code: 'CE_COMPILE_DEPTH_TONE_SCALE_INVALID', error: new DepthError('probe: depth tone "gamma" is 0; a gamma at or below 0 maps every level to the same nearness'), prefix: '' },
-      { code: 'CE_COMPILE_SETUP_TRANSFORM_INVALID', error: new TransformError('bone "child" names parent "absent", which is not declared before it'), prefix: '' },
+      { file: 'src/compile/rig-mesh-generators.ts', code: 'CE_COMPILE_RING_RIBBON_GENERATOR_INVALID', error: new MeshError('ribbon needs at least 3 rows, got 2'), prefix: 'probe: ' },
+      { file: 'src/compile/rig-mesh-generators.ts', code: 'CE_COMPILE_DEPTH_TONE_SCALE_INVALID', error: new DepthError('probe: depth tone "gamma" is 0; a gamma at or below 0 maps every level to the same nearness'), prefix: '' },
+      { file: 'src/compile/build-model.ts', code: 'CE_COMPILE_SETUP_TRANSFORM_INVALID', error: new TransformError('bone "child" names parent "absent", which is not declared before it'), prefix: '' },
     ]) {
+      const source = compileSources.find((s) => s.path === want.file);
+      if (!source) { probes.push(`${want.code}: missing ${want.file}`); continue; }
+      const compileTree = ts.createSourceFile(source.path, source.text, ts.ScriptTarget.Latest, true);
       let block: ts.Block | undefined;
       const scan = (node: ts.Node): void => {
         if (ts.isNewExpression(node) && node.arguments?.[1] && ts.isStringLiteral(node.arguments[1]) && node.arguments[1].text === want.code) {

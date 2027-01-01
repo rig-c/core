@@ -15,6 +15,7 @@ import { BONE_TRACKS, PHYSICS_TRACKS, colourKey, headerBoxNumber, keyTime, rgbaH
 import { compileDeformTrack, compileEvents, compileSequenceTrack, compileValueTrack, rawCurve } from '../../src/compile/motion-tracks.ts';
 import { raisedBy } from '../support/plant-faults.ts';
 import { float32Step } from '../../src/timelines.ts';
+import { trackedFiles } from '../support/tracked-paths.ts';
 
 // ---------------------------------------------------------------------------
 // key times against the declared duration
@@ -537,14 +538,15 @@ function runKeyTimeSuite(): number {
   // K14: one text, one place. The six sites throw through `refuseKeyOrder`, so
   // the phrase and the code each appear once in the compiler; a seventh copy
   // spelled at a call site is the drift the helper exists to stop.
-  const compileText = readFileSync(join(ROOT, 'src/compile.ts'), 'utf8');
+  const compileSources = ['src/compile.ts', ...trackedFiles(ROOT).filter((path) => path.startsWith('src/compile/') && path.endsWith('.ts'))];
+  const compileText = compileSources.map((path) => readFileSync(join(ROOT, path), 'utf8')).join('\n');
   const orderSiteFaults = (text: string): string[] => {
     const phrase = text.split('key times must strictly increase').length - 1;
     const code = text.split(`'${ORDER_CODE}'`).length - 1;
     const calls = text.split('refuseKeyOrder(where,').length - 1;
     return [
-      ...(phrase === 1 ? [] : [`"key times must strictly increase" appears ${phrase} time(s) in src/compile.ts, not once`]),
-      ...(code === 1 ? [] : [`'${ORDER_CODE}' appears ${code} time(s) in src/compile.ts, not once`]),
+      ...(phrase === 1 ? [] : [`"key times must strictly increase" appears ${phrase} time(s) in the compiler, not once`]),
+      ...(code === 1 ? [] : [`'${ORDER_CODE}' appears ${code} time(s) in the compiler, not once`]),
       ...(calls >= 1 ? [] : ['no call site goes through refuseKeyOrder']),
     ];
   };
@@ -559,7 +561,7 @@ function runKeyTimeSuite(): number {
     probeDetail(
       siteHeld,
       siteFaults,
-      `the phrase and the code appear once each in src/compile.ts, in refuseKeyOrder, which ${compileText.split('refuseKeyOrder(where,').length - 1} call site(s) throw through — plant (a copied throw) raised: ${siteRaised.join('; ')}`,
+      `the phrase and the code appear once each in the compiler, in refuseKeyOrder, which ${compileText.split('refuseKeyOrder(where,').length - 1} call site(s) throw through — plant (a copied throw) raised: ${siteRaised.join('; ')}`,
     ),
     'issue #1506: six sites spelled the text six times, so a change to one would have left five readers on the old wording',
   );

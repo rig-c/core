@@ -103,7 +103,7 @@ export function checkGuideFormats({ say, root }: CurrencyContext): void {
     };
 
     const kindsDeclared = (
-      readFileSync(join(root, 'src/compile.ts'), 'utf8').match(/kind:\s*((?:'[a-z]+'\s*\|\s*)*'[a-z]+')/) ?? ['', '']
+      readFileSync(join(root, 'src/compile/editor-name-order.ts'), 'utf8').match(/kind:\s*((?:'[a-z]+'\s*\|\s*)*'[a-z]+')/) ?? ['', '']
     )[1]
       .split('|')
       .map((kind) => kind.trim().replace(/'/g, ''))
@@ -120,7 +120,7 @@ export function checkGuideFormats({ say, root }: CurrencyContext): void {
     const missingKinds = kindsDeclared.filter((kind) => !kindsTaught(kindsDeclared, taughtIn).includes(kind));
     const plantedKind = 'sibling';
     const kindProbes = [
-      ...(kindsDeclared.length > 0 ? [] : ['`src/compile.ts` declares no refusal kinds this reader can find']),
+      ...(kindsDeclared.length > 0 ? [] : ['`src/compile/editor-name-order.ts` declares no refusal kinds this reader can find']),
       ...(mapRows === '' ? [`${guide} carries no §5.1 row for the order refusal, so the map sends nobody anywhere`] : []),
       ...missingKinds.map((kind) => `${guide} never spells \`${kind}\`, which the compiler declares and a refusal prints`),
       ...(kindsTaught([plantedKind], taughtIn).length === 0

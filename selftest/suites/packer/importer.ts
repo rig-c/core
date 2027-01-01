@@ -12,11 +12,13 @@ import { DEFAULT_PADDING } from '../../../src/atlas.ts';
 import { readPlate } from '../../../tools/plate.ts';
 import { SLIDE_MOTION } from '../../support/slide-probe-motion.ts';
 import { renderDelta, samplingCoordinates } from './sampling.ts';
+import { checkAtlasSourceBoundaries } from './atlas-source-boundaries.ts';
 import type { PackerContext } from './context.ts';
 
 export function checkImporter(
   { OVERLAY, say, PACK_FIXTURES }: PackerContext,
 ): void {
+  checkAtlasSourceBoundaries(say, OVERLAY.dir);
   // --- the importer ---------------------------------------------------------
   const packedForImport = packFixture(OVERLAY, DEFAULT_PADDING);
   const importOpts = { ...optsForFixture(OVERLAY), outDir: join(OVERLAY.dir, 'imported'), atlasInPath: join(packedForImport.dir, 'skeleton.atlas') };

@@ -328,7 +328,7 @@ function runSamplingSuite(): number {
   }
   say(
     'SM08_NO_PRODUCTION_MODULE_READS_THE_STRAIGHT_TAP',
-    straightCallers.length === 0 && premultipliedCallers.includes(join('src', 'pose', 'objective.ts')),
+    straightCallers.length === 0 && premultipliedCallers.includes(join('src', 'pose', 'objective', 'scoring.ts')),
     `${productionSources.length} module(s) scanned: ${straightCallers.length} call bilinearChannels` +
       `${straightCallers.length === 0 ? '' : ` (${straightCallers.join(', ')})`}, ` +
       `${premultipliedCallers.length} call bilinear (${premultipliedCallers.join(', ')})`,

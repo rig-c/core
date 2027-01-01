@@ -7,10 +7,9 @@ import { PROTOCOL_FPS } from '../../src/render.ts';
 import type { RigSpec } from '../../src/rig.ts';
 import { expandStops, type StopPlant } from '../../src/stop.ts';
 import { writeJsonAsAuthored } from '../support/authored-json.ts';
-import { raisedBy } from '../support/plant-faults.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
-import { ROOT } from '../support/root.ts';
+import { runStopBoundaryControls, runStopFigureControl } from './leg-stop/boundaries.ts';
 
 // ---------------------------------------------------------------------------
 // leg-stop — a swinging chain held off a leg by one declaration (issue #1413)
@@ -403,36 +402,8 @@ export function runLegStopSuite(): number {
     );
   }
 
-  // LG36 — issue #1463 Bar 1: every degree src/stop.ts prints goes through its
-  // one helper, `stopFigure`. The source is scanned for an interpolation followed by
-  // "°" that is not `stopFigure(…)` or the constant `BOUND`; a planted raw double is
-  // caught.
-  {
-    const probes: string[] = [];
-    const text = readFileSync(join(ROOT, 'src', 'stop.ts'), 'utf8');
-    const degreeSites = (source: string): { held: number; raw: string[] } => {
-      const raw: string[] = [];
-      let held = 0;
-      for (const m of source.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}°/g)) {
-        if (/^stopFigure\(/.test(m[1]) || m[1] === 'BOUND') held++;
-        else raw.push(m[0]);
-      }
-      return { held, raw };
-    };
-    const live = degreeSites(text);
-    for (const site of live.raw) probes.push(`src/stop.ts prints ${site} without the helper`);
-    if (live.held === 0) probes.push('src/stop.ts printed no degree through `stopFigure` — the scan read nothing');
-    const plantFrom = "${stopFigure(off, 'reading')}°";
-    if (!text.includes(plantFrom)) probes.push(`no ${plantFrom} to plant on`);
-    else if (raisedBy(degreeSites(text.replace(plantFrom, '${off}°')).raw, { at: '${off}°', was: live.raw }).length !== 1) probes.push('a planted ${off}° was not caught');
-    const ok = probes.length === 0;
-    say(
-      'LG36_EVERY_DEGREE_A_STOP_PRINTS_GOES_THROUGH_ONE_HELPER',
-      ok,
-      probeDetail(ok, probes, `${live.held} degree interpolation(s) in src/stop.ts, every one \`stopFigure(…)\` or \`BOUND\`; \`\${off}°\` planted is caught`),
-      'issue #1463 Bar 1: one number format for the stops refusals, held by the source rather than by a reading of it',
-    );
-  }
+  runStopFigureControl(say);
+  runStopBoundaryControls(say);
 
   return bad;
 }

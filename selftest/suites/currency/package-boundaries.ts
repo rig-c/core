@@ -3,12 +3,12 @@ import { RIG_KEYS } from '../../../src/rig.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
 import { probeDetail } from '../../support/report.ts';
-import { rigSources, trackedFiles, trackedIn, typeSources } from '../../support/tracked-paths.ts';
+import { rigSources, trackedFiles, typeSources } from '../../support/tracked-paths.ts';
 import { type CurrencyContext } from './context.ts';
 import { NUMBER_WORDS } from './gallery.ts';
 import { cutBracedBlocks, interfaceFieldsIn } from './spec-fields.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 /**
  * Every module a file under `src/` imports from outside `src/`, repo-relative.
@@ -19,10 +19,10 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
  */
 export function modulesSrcReachesOutsideItself(root: string): string[] {
   const out = new Set<string>();
-  for (const file of trackedIn(root, 'src', (name) => name.endsWith('.ts')).map((path) => basename(path))) {
-    const text = readFileSync(join(root, 'src', file), 'utf8');
+  for (const file of trackedFiles(root).filter((path) => path.startsWith('src/') && path.endsWith('.ts'))) {
+    const text = readFileSync(join(root, file), 'utf8');
     for (const m of text.matchAll(/(?:from|import)\s*'(\.\.?\/[^']+)'/g)) {
-      const resolved = relative(root, resolve(join(root, 'src'), m[1])).split('\\').join('/');
+      const resolved = relative(root, resolve(root, dirname(file), m[1])).split('\\').join('/');
       if (!resolved.startsWith('src/')) out.add(resolved);
     }
   }

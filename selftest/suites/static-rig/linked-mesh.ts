@@ -7,6 +7,45 @@ import { STATIC_MOTION } from '../../support/static-motion.ts';
 import type { validate, ModelTwin } from '../../support/supplier-journal.ts';
 import { SKIP_NO_LINKED_MESH } from '../../../src/validate.ts';
 import type { StaticRigCaseReporter } from './static-pose.ts';
+import { resolveLinkedMeshes } from '../../../src/compile/texture-attachments.ts';
+import { type PendingLink } from '../../../src/compile/attachment-context.ts';
+import { CompileError } from '../../../src/errors.ts';
+import { type ModelMeshAttachment, type SkinTable } from '../../../src/model.ts';
+
+export function checkLinkedMeshSourceKeys(say: StaticRigCaseReporter): void {
+  // The resolver reads only the attachment kind. Use the same kind-bearing
+  // sentinel for the own and inherited entries.
+  const mesh = { kind: 'mesh' } as ModelMeshAttachment;
+  const link: PendingLink = {
+    where: 'probe link', skin: 'default', slot: 'probe', source: 'marker', skinStated: false, slotStated: false,
+  };
+  function lookup(table: SkinTable, keys: Partial<PendingLink> = {}): string {
+    try {
+      resolveLinkedMeshes([{ ...link, ...keys }], new Map([['default', table]]));
+      return 'resolved';
+    } catch (err) {
+      return err instanceof CompileError ? `${err.code}: ${err.message}` : String(err);
+    }
+  }
+  const inheritedSlot: SkinTable = Object.setPrototypeOf({}, { probe: { marker: mesh } });
+  const inheritedSource: SkinTable[string] = Object.setPrototypeOf({}, { marker: mesh });
+  const rows = [
+    ['inherited slot', lookup(inheritedSlot), 'slot "probe"'],
+    ['inherited source', lookup({ probe: inheritedSource }), '"source" is "marker"'],
+    ...['constructor', '__proto__'].map((key) => [`missing ${key}`, lookup({ probe: {} }, { source: key }), `"source" is "${key}"`]),
+  ];
+  const own = lookup({ ['__proto__']: { constructor: mesh } }, { slot: '__proto__', source: 'constructor' });
+  const refused = rows.every(([, result, subject]) =>
+    result.startsWith('CE_COMPILE_LINKED_MESH_SOURCE_UNKNOWN:') &&
+    result.includes(subject) && result.includes('holds no attachment at all'),
+  );
+  say(
+    'S115_LINKED_MESH_RESOLUTION_REQUIRES_AN_OWN_SLOT_AND_AN_OWN_SOURCE',
+    refused && own === 'resolved',
+    `${rows.map(([label, result]) => `${label}: ${result.split(':')[0]}`).join('; ')}; own names: ${own}`,
+    'prototype entries can look like a real slot or mesh, but only an own key declares either in the skin table',
+  );
+}
 
 function runLinkedMeshCases(say: StaticRigCaseReporter): void {
   // --- S71–S75: a linked mesh forged into the artifact (issue #691) ----------
@@ -210,6 +249,7 @@ function runLinkedMeshCases(say: StaticRigCaseReporter): void {
       'here would print a green line about a construct it never saw, on every build in this repository. The ' +
       'reason is compared against the exported constant rather than quoted',
   );
+  checkLinkedMeshSourceKeys(say);
 }
 
 export { runLinkedMeshCases };

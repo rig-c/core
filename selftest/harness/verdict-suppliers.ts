@@ -850,7 +850,7 @@ export function checkVerdictSuppliers(only: ReadonlySet<string> | null): number 
   // --- VF08: the roster scans read the moved bodies where their checks call them ---
   {
     const probes: string[] = [];
-    const file = readFileSync(join(root, 'src', 'validate.ts'), 'utf8');
+    const file = readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8');
     const view = validateSourceWithBodies(root);
     const inView = subjectQuantifiedAssertions(view);
     const inFile = subjectQuantifiedAssertions(file);
@@ -865,7 +865,8 @@ export function checkVerdictSuppliers(only: ReadonlySet<string> | null): number 
     }
     const plantRoot = mkdtempSync(join(harnessTemp(), 'rigc-vf08-'));
     mkdirSync(join(plantRoot, 'src', 'assertions', 'bodies'), { recursive: true });
-    writeFileSync(join(plantRoot, 'src', 'validate.ts'), "  check('A03_REGION_WIDTH_HEIGHT_FINITE', () => vfNoSuchBody(verdicts, facts));\n");
+    mkdirSync(join(plantRoot, 'src', 'validate'));
+    writeFileSync(join(plantRoot, 'src', 'validate', 'checks.ts'), "  check('A03_REGION_WIDTH_HEIGHT_FINITE', () => vfNoSuchBody(verdicts, facts));\n");
     let refusal = '';
     try {
       validateSourceWithBodies(plantRoot);
@@ -881,7 +882,7 @@ export function checkVerdictSuppliers(only: ReadonlySet<string> | null): number 
       probeDetail(
         held,
         probes,
-        `read off src/validate.ts alone the scans lose [${recovered.join(', ')}]; with each body put back where its check calls it, ` +
+        `read off src/validate/checks.ts alone the scans lose [${recovered.join(', ')}]; with each body put back where its check calls it, ` +
           `${behindView.length} rule(s) sit behind the round trip and ${inView.length} quantify over a subject, as before the move; a check calling a body no file exports is refused by name`,
       ),
       'S09 and S48 derive their rosters from validate()\'s text, and a body that moved out of the file is still a body of validate(): read ' +
@@ -1719,7 +1720,7 @@ export function checkVerdictSuppliers(only: ReadonlySet<string> | null): number 
   {
     const probes: string[] = [];
     const registry = MOVED_ASSERTIONS.map((m) => m.code);
-    const reportOrder = checkCallOrder(readFileSync(join(root, 'src', 'validate.ts'), 'utf8'));
+    const reportOrder = checkCallOrder(readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8'));
     const absent = registry.filter((code) => !reportOrder.includes(code));
     if (absent.length > 0) probes.push(`[${absent.join(', ')}] stand in the registry and in no check call of validate()`);
     const misplaced = rowOutOfOrder(registry, reportOrder);
@@ -1758,7 +1759,7 @@ export function checkVerdictSuppliers(only: ReadonlySet<string> | null): number 
       probeDetail(
         held,
         probes,
-        `the ${registry.length} row(s) stand in the order validate()'s check calls stand in (${reportOrder.length} codes read off src/validate.ts); ` +
+        `the ${registry.length} row(s) stand in the order validate()'s check calls stand in (${reportOrder.length} codes read off src/validate/checks.ts); ` +
           `on the fixtures' own calls under both profiles, ${buckets} report bucket(s) list the moved codes in one order on both sides; two neighbouring rows swapped are named: ${JSON.stringify(planted)}`,
       ),
       'issue #1054: the seven cuts of #1025 appended their rows in landing order, so a model-side report listed its lines in another order than the round trip\'s — invisible to a comparison per code, and the first thing a reader of the two reports side by side sees',

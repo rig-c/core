@@ -26,6 +26,14 @@ export function a13MeshBudget({ fail, skip }: Verdicts, { meshes }: Pick<MeshFac
         : 'no rig info (validating a bare directory), so no budget is declared',
     );
   }
+  let invalid = false;
+  for (const [field, budget] of [['meshSlots', slotBudget], ['meshTriangles', triangleBudget]] as const) {
+    if (budget !== null && !Number.isFinite(budget)) {
+      invalid = true;
+      fail('A13_MESH_BUDGET', `rig "${input.rig?.archetype}" invariants.${field} is ${budget}, expected a finite budget`);
+    }
+  }
+  if (invalid) return;
   // Two clauses and only one of them has a subject that can vanish (#580).
   // A slot budget is a ceiling on a COUNT, and zero is a count — "this rig
   // uses 0 of its 3 mesh slots" is a measurement — so that half holds on a

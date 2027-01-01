@@ -54,14 +54,14 @@ import { float32Step } from '../../timelines.ts';
  * that stood here was a step of `r6`'s grid, and that grid is gone.
  */
 export function keyTime(n: number): number {
-  let f = Math.fround(n);
+  const f = Math.fround(n);
   // A finite double can round to +Infinity after lag or stagger. Flooring
   // that float would silently turn the overflow into a key at FLOAT32_MAX.
   if (!Number.isFinite(f)) refuseNumbersTheFileCannotCarry(n, 'key time', () => 'the effective time');
   const named = f32(n);
   if (named === n) return named;
-  if (f > n) f = float32Below(f);
-  return f32(f);
+  // f32 spells the float n rounds to. Only a step down needs a new spelling.
+  return f > n ? f32(float32Below(f)) : named;
 }
 
 /**

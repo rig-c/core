@@ -1,5 +1,5 @@
 import { ASSERTION_NAMES } from '../../src/validate.ts';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Follow the phase calls in execution order. Imports and directory listings have no such order. */
@@ -45,13 +45,22 @@ function validateSourceWithBodies(root: string): string {
   const dir = join(root, 'src', 'assertions', 'bodies');
   const bodies = new Map<string, string[]>();
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts')).sort()) {
-    const lines = readFileSync(join(dir, file), 'utf8').split('\n');
+    const source = readFileSync(join(dir, file), 'utf8');
+    const lines = source.split('\n');
+    const helperLines: string[] = [];
+    for (const match of source.matchAll(/from '\.\/([^/']+)\/([^']+\.ts)'/g)) {
+      const subPath = join(dir, match[1], match[2]);
+      if (!existsSync(subPath)) continue;
+      for (const subLine of readFileSync(subPath, 'utf8').split('\n')) {
+        helperLines.push(subLine === '' ? '' : `  ${subLine}`);
+      }
+    }
     lines.forEach((line, i) => {
       const opened = /^export function (\w+)\(/.exec(line);
       if (opened === null) return;
       const close = lines.indexOf('}', i + 1);
       if (close < 0) throw new Error(`src/assertions/bodies/${file}: ${opened[1]} has no closing brace at column 0`);
-      bodies.set(opened[1], lines.slice(i + 1, close));
+      bodies.set(opened[1], [...lines.slice(i + 1, close), ...helperLines]);
     });
   }
   const out: string[] = [];

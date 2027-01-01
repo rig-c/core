@@ -1,6 +1,6 @@
 /** Local scalar readings shared by the two posers; no stepping or inferred world decomposition. */
 import type { ModelBone } from './model.ts';
-import type { ChannelValue } from './render_shared.ts';
+import type { ChannelValue } from './render_shared/pose.ts';
 
 const FIELDS = {
   rotation: ['rotate', 0], x: ['translate.x', 0], y: ['translate.y', 0],

@@ -22,7 +22,9 @@
  */
 import type { DeformSurvey } from './deformsurvey.ts';
 import type { DeformSurveyInput } from './deformbuild.ts';
-import type { Poser, SkeletonFacts, SkinRoster, SubstituteRegion } from './render_shared.ts';
+import type { SkeletonFacts } from './render_shared/candidate-facts.ts';
+import type { Poser, SkinRoster } from './render_shared/poser.ts';
+import type { SubstituteRegion } from './render_shared/substitution.ts';
 
 /**
  * A skeleton spine-core parsed, as the side of the seam that does not link

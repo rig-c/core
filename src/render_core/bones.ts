@@ -1,6 +1,6 @@
 import { CoreInputError } from '../core/index.ts';
 import type { RawBone } from '../core/raw.ts';
-import type { BoneSnapshot } from '../render_shared.ts';
+import type { BoneSnapshot } from '../render_shared/pose.ts';
 
 /**
  * The snapshot of a bone the posed skin leaves UNPOSED — inactive itself (a

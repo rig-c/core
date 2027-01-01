@@ -1,6 +1,6 @@
 /** Stage-nine buffered draw walk; RuntimePose owns the frame buffers. */
 import type { RuntimeModel } from './model.ts';
-import type { RuntimePose } from './pose.ts';
+import type { RuntimePose } from './pose/instance.ts';
 import { RuntimeClipper, RuntimeClipBuffer } from './clipping.ts';
 /** Load once from the same model/view as the pose; frame() overwrites arrays and counts. */
 export class RuntimeDrawClipper {

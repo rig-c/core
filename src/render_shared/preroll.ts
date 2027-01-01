@@ -96,6 +96,12 @@ export function prerollWarmPoints(start: number, fps: number): number {
  * same way and the animation is re-phased by under half a frame.
  */
 export function prerollTimes(duration: number, fps: number, preroll: number): { times: number[]; first: number; clock: number[] } {
+  const walk = loopGrid(duration, fps, preroll);
+  requireFiniteWalk('pre-roll', fps, walk.times, walk.clock);
+  return walk;
+}
+
+function loopGrid(duration: number, fps: number, preroll: number): { times: number[]; first: number; clock: number[] } {
   const start = prerollStart(duration, preroll);
   const count = Math.round(duration * fps);
   const first = prerollWarmPoints(start, fps);
@@ -107,4 +113,39 @@ export function prerollTimes(duration: number, fps: number, preroll: number): { 
   const clock = times.slice(1).map((t, i) => t - times[i]);
   if (first > 0) clock[first - 1] = Math.round(start * fps) / fps - times[first - 1];
   return { times, first, clock };
+}
+
+/** The separate seam observation ends at the period boundary, even off the grid. */
+export function prerollWrapTimes(duration: number, fps: number, warmup: number): { times: number[]; clock: number[]; prior: number; end: number } {
+  const { times, first, clock } = loopGrid(duration, fps, warmup);
+  const end = prerollStart(duration, warmup + 1);
+  if (times.length > first + 1 && times[times.length - 1] >= end) {
+    times.pop();
+    clock.pop();
+  }
+  // The track reaches the wrap; the physics clock reaches the corresponding grid point.
+  const gridSteps = times.length - 1 - first;
+  clock.push((Math.round(duration * fps) - gridSteps) / fps);
+  const prior = times[times.length - 1];
+  times.push(end);
+  requireFiniteWalk('loop wrap', fps, times, clock);
+  return { times, clock, prior, end };
+}
+
+function requireFiniteWalk(where: string, fps: number, times: readonly number[], clock: readonly number[]): void {
+  const last = times.length - 1;
+  if (!Number.isFinite(times[last])) {
+    throw new Error(`${where} track time at step ${last} is ${times[last]} at ${fps} fps, expected finite seconds`);
+  }
+  let elapsed = 0;
+  for (let i = 0; i < clock.length; i++) {
+    const step = clock[i];
+    if (!Number.isFinite(step)) {
+      throw new Error(`${where} physics clock step ${i + 1} is ${step} at ${fps} fps, expected finite seconds`);
+    }
+    elapsed += step;
+    if (!Number.isFinite(elapsed)) {
+      throw new Error(`${where} physics clock time after step ${i + 1} is ${elapsed} at ${fps} fps, expected finite seconds`);
+    }
+  }
 }

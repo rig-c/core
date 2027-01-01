@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.14.1
+
+Every file `build` writes is byte-identical to v3.14.0's.
+
+### Performance Improvements
+
+* Skip redundant closed-path curve scans, avoid `Math.pow` on the 60 fps unit damping exponent, defer rotation trig when rotation-only inertia needs no direction, and fast-path signed-zero IK on the positive x axis (#2044) (8816dcd6)
+* Skip empty constraint passes in `RuntimePose`, skip setup draw-order sorting when no slider supplies an order, avoid empty constraint map allocations in `readModel`, and fast-path singleton skin entries in `emit_spine` (#2039) (0bec5992)
+* Copy atlas rows in bulk and reuse sampled deform arrays (#2011) (ec3c3017)
+* Deduplicate subtree visits in constraint plans and read path points in place (#2007) (3c8bf77d)
+* Reuse `keyTime` decimals and inline normal inheritance (#2004) (d7459ce1)
+* Find short Float32 decimals on exact nested grids (#1999) (459cac67)
+* Reduce weighted vertex and mesh posing costs (#1995) (39ca3317)
+* Reuse local angles and walk single constraint subtrees once in the runtime poser (#1991) (cca4f426)
+* Cut mesh quality analysis time and extract Hausdorff and triangle leaf helpers (#1890) (d51d2383)
+* Copy packed atlas RGBA rows in bulk and repeat only the gutters (#1882) (26379b27)
+
+### Bug Fixes
+
+* Rename the duplicate `MQ215` control in `mesh-compare` to `MQ216` and guard non-finite coordinates before `bilinear` in `errBilinear` so `PO46` raises its named `PoseError` (#2043) (a451536b)
+* Tighten boundary checks and named refusals across validation, compilation, rendering, rigging, ingest, diff, atlas, mesh, chain fitting, CLI, check, deform survey, and runtime readers (including #2040, #2034, #2033, #2032, #2031, #2028, #2027, #2026, #2023, #2021, #2000, #1992, #1983, #1979, #1976, #1975, #1973, #1971, #1966, #1955, #1949, #1919, #1910, #1904, #1902, #1898, #1886)
+
+### Refactoring
+
+* Decompose compiler, validator, renderer, runtime, core, tooling, and selftest modules into cohesive acyclic submodules while preserving exported API parity, `CUR07` (exact three `spine-core` value-linkers), `MD02`/`MD03`, and `A18` determinism (#1864–#2041)
+
 ## 3.14.0
 
 Every file `build` writes is byte-identical to v3.13.1's.

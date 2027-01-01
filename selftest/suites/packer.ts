@@ -13,6 +13,7 @@ import { checkCost } from './packer/cost.ts';
 import { checkCandidates } from './packer/candidates.ts';
 import { checkTracing } from './packer/tracing.ts';
 import { checkPartition } from './packer/partition.ts';
+import { checkFootprintInput } from './packer/footprint-input.ts';
 import { checkPixelLift } from './packer/pixels.ts';
 
 // ---------------------------------------------------------------------------
@@ -69,6 +70,7 @@ export function runPackerSuite(dependencies: PackerSuiteDependencies): number {
   checkTracing(context, polygon, candidates);
   checkPartition(context, freeEdges, polygon, cost);
   checkPixelLift(context.say);
+  checkFootprintInput(context.say);
   return context.failures();
 }
 

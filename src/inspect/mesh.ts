@@ -27,10 +27,13 @@ export function weightsReader(skeletonText: string, skin: string | undefined): (
   for (const s of doc.slots ?? []) if (typeof s.name === 'string' && typeof s.bone === 'string') slotBone.set(s.name, s.bone);
   const skins = Array.isArray(doc.skins) ? (doc.skins as Array<{ name?: unknown; attachments?: Record<string, Record<string, SkinFileAttachment>> }>) : [];
   const find = (skinName: string, slot: string, attachment: string): SkinFileAttachment | undefined => {
-    const entries = skins.find((k) => k.name === skinName)?.attachments?.[slot];
+    const slots = skins.find((k) => k.name === skinName)?.attachments;
+    if (slots == null || !Object.hasOwn(slots, slot)) return undefined;
+    const entries = slots[slot];
     if (entries === undefined) return undefined;
     // Keyed by its name; an entry may also rename itself with a `name` field, which is what the posers report.
-    return entries[attachment] ?? Object.values(entries).find((a) => a.name === attachment);
+    const direct = Object.hasOwn(entries, attachment) ? entries[attachment] : undefined;
+    return direct ?? Object.values(entries).find((a) => Object.hasOwn(a, 'name') && a.name === attachment);
   };
   const order = skin === undefined ? ['default'] : skin === 'default' ? ['default'] : [skin, 'default'];
   return (slot, attachment) => {

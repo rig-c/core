@@ -39,12 +39,14 @@ import {
   inspectDensityFaults,
   inspectDensityFilterFaults,
 } from './density.ts';
+import { weightLookupControls } from './weight-lookup.ts';
 
 export function runInspectCut2(cut1: InspectProbe): number {
   let bad = 0;
   const say = (name: string, ok: boolean, detail: string, why: string): void => {
     bad += reportCase(name, ok, detail, why);
   };
+  weightLookupControls(say);
   const probe = writeInspectMeshProbe(INSPECT_MESH_PROBE.idle.y);
   const moved = writeInspectMeshProbe(INSPECT_MESH_PROBE.idle.movedY);
   const built = [...probe.built, ...moved.built];

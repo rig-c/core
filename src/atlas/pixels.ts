@@ -158,6 +158,24 @@ export function extractRegion(page: Plate, region: AtlasRegion): Plate {
   const out = new Plate(region.originalWidth, region.originalHeight);
   const top = region.originalHeight - region.offsetY - region.height;
   const { degrees } = region;
+
+  // A fully in-bounds, unturned rectangle has contiguous source rows.
+  // Keep the scalar reads for clipped rectangles and turned regions.
+  const { x: left, y: firstRow, width, height, offsetX } = region;
+  if (
+    degrees !== 90 && degrees !== 180 && degrees !== 270 &&
+    Number.isSafeInteger(page.width) &&
+    left >= 0 && firstRow >= 0 && width > 0 && height > 0 &&
+    left + width <= page.width && firstRow + height <= page.height &&
+    offsetX >= 0 && top >= 0 && offsetX + width <= out.width && top + height <= out.height
+  ) {
+    for (let y = 0; y < height; y++) {
+      const start = ((firstRow + y) * page.width + left) * 4;
+      const destination = ((top + y) * out.width + offsetX) * 4;
+      out.data.set(page.data.subarray(start, start + width * 4), destination);
+    }
+    return out;
+  }
   for (let y = 0; y < region.height; y++) {
     for (let x = 0; x < region.width; x++) {
       const px =

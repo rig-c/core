@@ -84,7 +84,7 @@ import {
 } from './model.ts';
 import { solveOne, solveTwo } from './pose/ik.ts';
 import { positionsOfPath } from './pose/path.ts';
-import { poseBone, localFromWorld } from './pose/world.ts';
+import { createHierarchyTrig, localFromWorld, poseBone, poseHierarchy } from './pose/world.ts';
 import { computeVertices } from './pose/vertices.ts';
 
 const DEG = RUNTIME_DEG;
@@ -144,6 +144,8 @@ export class RuntimePose {
 
   private current: RuntimeAnimation | null = null;
   private readonly cursors: Int32Array;
+  // Keep the pose's own keys stable through construction and first use.
+  readonly #hierarchyTrig: Float64Array;
   // The constraints' values as posed: an ik's mix, softness and flags, a transform's six mixes, a path's position, spacing and three mixes.
   private readonly ikMix: Float64Array;
   private readonly ikSoftness: Float64Array;
@@ -164,6 +166,7 @@ export class RuntimePose {
   private readonly changedMark: Uint8Array;
   private readonly inWorldMark: Uint8Array;
   private readonly below: Uint8Array;
+  readonly #allActive: boolean;
   private readonly visit: Uint8Array;
   private readonly w = new Float64Array(WORLDS);
 
@@ -208,6 +211,7 @@ export class RuntimePose {
     this.physicsScope = new Uint8Array(nc);
     this.locals = new Float64Array(nb * LOCALS);
     this.world = new Float64Array(nb * WORLDS);
+    this.#hierarchyTrig = createHierarchyTrig(nb);
     this.light = new Float64Array(ns * 4);
     this.dark = new Float64Array(ns * 3);
     this.shown = new Int32Array(ns);
@@ -242,6 +246,7 @@ export class RuntimePose {
     this.changedMark = new Uint8Array(nb);
     this.inWorldMark = new Uint8Array(nb);
     this.below = new Uint8Array(nb);
+    this.#allActive = model.active.every(flag => flag === 1);
     this.visit = new Uint8Array(nb);
   }
 
@@ -372,8 +377,7 @@ export class RuntimePose {
 
   /** Every bone's world transform from its locals, parents first (`worldTransforms`): an inactive bone as zeros. */
   private hierarchy(): void {
-    const nb = this.model.boneNames.length;
-    for (let i = 0; i < nb; i++) poseBone(this.model, this.world, this.locals, i, true);
+    poseHierarchy(this.model, this.world, this.locals, this.#hierarchyTrig);
   }
 
 
@@ -1066,6 +1070,22 @@ export class RuntimePose {
   private repose(nChanged: number, nInWorld: number): void {
     const m = this.model;
     const changed = this.changed;
+    // With no inactive barriers, the subtree is exactly the set to visit.
+    // Multiple changes still need the ordered union and its duplicate marks.
+    if (nChanged === 1 && this.#allActive &&
+        (nInWorld === 0 || (nInWorld === 1 && this.inWorld[0] === changed[0]))) {
+      const b = changed[0];
+      const W = this.world;
+      const L = this.locals;
+      const starts = m.subtreeStart;
+      const list = m.subtrees;
+      if (nInWorld === 1) localFromWorld(m, W, L, b);
+      // The subtree starts with b. A world-space edit keeps b's world.
+      for (let q = starts[b] + nInWorld, end = starts[b + 1]; q < end; q++) {
+        poseBone(m, W, L, list[q], false);
+      }
+      return;
+    }
     const changedMark = this.changedMark;
     const inWorldMark = this.inWorldMark;
     const below = this.below;

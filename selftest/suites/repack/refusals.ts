@@ -2,9 +2,11 @@ import { readFileSync, writeFileSync, rmSync, existsSync, cpSync } from 'node:fs
 import { join } from 'node:path';
 import { probeDetail } from '../../support/report.ts';
 import { parseAtlasText } from '../../../src/atlas.ts';
+import { checkRepackBoundaries } from './boundaries.ts';
 import { bareBuildCopy, type RepackContext } from './fixtures.ts';
 
-export function checkRefusals({ work, repack, nodIn, say }: RepackContext): void {
+export function checkRefusals(context: RepackContext): void {
+  const { work, repack, nodIn, say } = context;
   // --- RPK03..RPK06: what cannot be lifted exactly, refused by name with nothing made ---
   const refusal = (label: string, input: string, wants: string[], extra: readonly string[] = []): string[] => {
     const out = join(work, `${label}-out`);
@@ -87,4 +89,5 @@ export function checkRefusals({ work, repack, nodIn, say }: RepackContext): void
       'issue #1169: every editor export under examples/ packs at scale 0.4 or 0.5, and rigc\'s packer writes neither a scale nor premultiplied pages, so the shapes the corpus brings that the repacked atlas cannot state are refused rather than silently restated',
     );
   }
+  checkRepackBoundaries(context);
 }

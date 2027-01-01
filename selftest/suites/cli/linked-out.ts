@@ -297,7 +297,7 @@ function linkedOutControls(say: (name: string, ok: boolean, detail: string, why:
       return true;
     };
     const renderPlanted = plantLine('render_shared.ts', '    const path = atlasPagePath(atlasDir, name);', '    const path = join(atlasDir, name);');
-    const repackPlanted = plantLine('repack.ts', '    const path = resolveWrittenPath(atlasDir, page.name);', '    const path = resolve(atlasDir, page.name);', true);
+    const repackPlanted = plantLine('repack/atlas-refusals.ts', '    const path = resolveWrittenPath(atlasDir, page.name);', '    const path = resolve(atlasDir, page.name);', true);
     const lexical = readBuild(lexicalTree, through, 'read-lexical');
     const wrongPage = resolve(through, throughPage);
     say('LO12_LEXICAL_LOOKUP_PLANTED_IN_A_COPY_REFUSES_THE_THROUGH_LINKS_BUILD',

@@ -13,6 +13,7 @@ import { checkCost } from './packer/cost.ts';
 import { checkCandidates } from './packer/candidates.ts';
 import { checkTracing } from './packer/tracing.ts';
 import { checkPartition } from './packer/partition.ts';
+import { checkPixelLift } from './packer/pixels.ts';
 
 // ---------------------------------------------------------------------------
 // the atlas packer and the importer — issue #4
@@ -67,6 +68,7 @@ export function runPackerSuite(dependencies: PackerSuiteDependencies): number {
   const candidates = checkCandidates(context, polygon, cost);
   checkTracing(context, polygon, candidates);
   checkPartition(context, freeEdges, polygon, cost);
+  checkPixelLift(context.say);
   return context.failures();
 }
 

@@ -38,4 +38,9 @@ function trackedIn(root: string, dir: string, keep: (name: string) => boolean): 
     .sort();
 }
 
-export { trackedFiles, trackedIn };
+// Readers of spec declarations and their comments must follow the types facade.
+function typeSources(root: string): string[] {
+  return trackedFiles(root).filter((rel) => rel === 'src/types.ts' || (rel.startsWith('src/types/') && rel.endsWith('.ts')));
+}
+
+export { trackedFiles, trackedIn, typeSources };

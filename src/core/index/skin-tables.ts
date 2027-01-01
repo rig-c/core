@@ -8,7 +8,9 @@ type ReadAttachment<A> = (raw: Record<string, unknown>, kind: SkinTableEntry['ki
 type Table<A> = Record<string, Record<string, A>>;
 
 function readAttachments<A>(value: Record<string, unknown>, slots: ReadonlySet<string>, label: string, problems: string[], read: ReadAttachment<A>): Table<A> {
-  const out: Table<A> = {};
+  // Slot and placeholder names are data, including Object.prototype's names.
+  // Downstream readers can use bracket lookups on these dictionaries.
+  const out = Object.create(null) as Table<A>;
   for (const [slot, table] of Object.entries(value)) {
     const at = `${label}.attachments["${slot}"]`;
     if (!slots.has(slot)) problems.push(`${at}: "${slot}" is not a slot of this document`);
@@ -16,7 +18,7 @@ function readAttachments<A>(value: Record<string, unknown>, slots: ReadonlySet<s
       problems.push(`${at} is not an object`);
       continue;
     }
-    const entries: Record<string, A> = {};
+    const entries = Object.create(null) as Record<string, A>;
     for (const [placeholder, raw] of Object.entries(table)) {
       const where = `${at}["${placeholder}"]`;
       if (!isRecord(raw)) {
@@ -88,9 +90,12 @@ export function readSkins<A>(value: unknown, bones: ReadonlySet<string>, slots: 
         else lists[known] = list as string[];
       }
     }
-    let attachments: Table<A> = {};
-    if (!isRecord(raw.attachments)) problems.push(`${label}: attachments is not an object`);
-    else attachments = readAttachments(raw.attachments, slots, label, problems, read);
+    let attachments: Table<A>;
+    if (isRecord(raw.attachments)) attachments = readAttachments(raw.attachments, slots, label, problems, read);
+    else {
+      problems.push(`${label}: attachments is not an object`);
+      attachments = Object.create(null) as Table<A>;
+    }
     out.push({ name: typeof raw.name === 'string' ? raw.name : '', bones: members, constraints: lists, attachments });
   });
   return out;

@@ -125,8 +125,8 @@ export function checkCompilerBoundary(say: Say): void {
     // Measured on the tree #922 landed on, and held: the emitter writes Spine data, and chainfit reads a
     // skeleton file as Spine data. `src/types.ts` declares them and is not an importer.
     const EXPECTED = ['src/chainfit.ts', 'src/emit_spine.ts'];
-    // Keep the original top-level population and follow the three facades into their implementations.
-    const implementations = ['src/model/', 'src/core/animation/', 'src/core/raw/'];
+    // Keep the original top-level population and follow the facades into their implementations.
+    const implementations = ['src/model/', 'src/core/animation/', 'src/core/raw/', 'src/types/', 'src/render/', 'src/core/index/'];
     const modules = trackedFiles(root).filter((rel) => rel.endsWith('.ts') && rel !== 'src/types.ts' &&
       (/^src\/[^/]+$/.test(rel) || implementations.some((prefix) => rel.startsWith(prefix))));
     const texts = new Map(modules.map((rel) => [rel, readFileSync(join(root, rel), 'utf8')] as const));

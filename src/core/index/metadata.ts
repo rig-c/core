@@ -13,22 +13,23 @@ export function readSections(text: string, where: string, problems: string[]) {
     throw new CoreInputError(`${where}: not JSON — ${(err as Error).message}`);
   }
   if (!isRecord(value)) throw new CoreInputError(`${where}: not a JSON object`);
-  if (typeof value.spec !== 'string' || !CORE_DOCUMENT_SPECS.includes(value.spec)) {
+  if (!Object.hasOwn(value, 'spec') || typeof value.spec !== 'string' || !CORE_DOCUMENT_SPECS.includes(value.spec)) {
     throw new CoreInputError(
       `${where}: spec is ${JSON.stringify(value.spec)}, not "${CORE_DOCUMENT_SPEC}" (or "${CORE_DOCUMENT_SPEC_2}", read without its stage, editor order and page flags, or "${CORE_DOCUMENT_SPEC_1}", read without its pages too)`,
     );
   }
   const spec = value.spec;
   const sections: readonly string[] = spec === CORE_DOCUMENT_SPEC ? CORE_SECTIONS : spec === CORE_DOCUMENT_SPEC_2 ? CORE_SECTIONS_2 : CORE_SECTIONS_1;
-  for (const key of sections) if (!(key in value)) problems.push(`section "${key}" is missing`);
+  for (const key of sections) if (!Object.hasOwn(value, key)) problems.push(`section "${key}" is missing`);
   for (const key of Object.keys(value)) {
     if (key !== 'spec' && !sections.includes(key)) problems.push(`section "${key}" is not one a ${spec} document has`);
   }
-  const pages = spec !== CORE_DOCUMENT_SPEC_1 && 'pages' in value ? readPages(value.pages, problems, spec === CORE_DOCUMENT_SPEC) : null;
-  const stage = spec === CORE_DOCUMENT_SPEC && 'stage' in value ? readStage(value.stage, problems) : null;
+  const pages = spec !== CORE_DOCUMENT_SPEC_1 && Object.hasOwn(value, 'pages') ? readPages(value.pages, problems, spec === CORE_DOCUMENT_SPEC) : null;
+  const stage = spec === CORE_DOCUMENT_SPEC && Object.hasOwn(value, 'stage') ? readStage(value.stage, problems) : null;
   // The skeleton's reference scale (issue #958): wind and gravity act over it, so a missing one is the section refusal above, and a value the runtime could not read as a number is refused here by name.
-  const referenceScale = typeof value.referenceScale === 'number' && Number.isFinite(value.referenceScale) ? value.referenceScale : NaN;
-  if ('referenceScale' in value && Number.isNaN(referenceScale)) problems.push(`referenceScale is ${JSON.stringify(value.referenceScale)}, not a finite number — wind and gravity act over it`);
+  const statedScale = Object.hasOwn(value, 'referenceScale') ? value.referenceScale : undefined;
+  const referenceScale = typeof statedScale === 'number' && Number.isFinite(statedScale) ? statedScale : NaN;
+  if (statedScale !== undefined && Number.isNaN(referenceScale)) problems.push(`referenceScale is ${JSON.stringify(statedScale)}, not a finite number — wind and gravity act over it`);
   const spine = readSpineDigest(value.spine, problems);
   return { value, spec, pages, stage, referenceScale, spine };
 }

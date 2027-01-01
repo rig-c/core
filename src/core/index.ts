@@ -1,236 +1,39 @@
 /**
- * rigc's own core: it reads the compiled model as `build` writes it
- * (`rigc-compiled/3`, and `/2` before issue #1026 and `/1` before issue #1016;
- * `skeleton.model.json`)
- * and poses it (issue #925, step 2a
- * of issue #380). It is the second dumper `tools/pose_oracle.ts` was shaped
- * for: what it poses is written into the same `pose-oracle/2` document the
- * runtime's dump is, and `compare` holds the two to each other.
- *
- * ## What it poses, and what it does not yet
- *
- * Three constructs are here, in the runtime's own order (§5 of the design on
- * issue #380): **the setup pose of every bone** — its world origin and matrix,
- * its active flag and its parent (issue #925) — **the slots at the setup
- * pose** — what each shows, its colour and dark colour, the region path
- * the shown attachment names (issue #928, below) and its blend mode (issue
- * #933) — and **every drawn
- * attachment's world vertices at the setup pose** — a region's corners, a
- * mesh's vertices and a clipping polygon (issue #931, `./vertices.ts`, whose
- * header states each measured rule). All are rounded as the oracle rounds
- * (`gridRound`). A fourth, **every animation's bone and slot timelines at the
- * oracle's sample times** (issue #936), is its own module, `./animation.ts`,
- * which this reader calls for each animation record. Its remainder (issue
- * #955) — the draw order at setup and at a sample (`./draw_order.ts`), the
- * deform and sequence timelines, which move what the attachments and clips
- * draw at setup (under a slider) and at a sample (`./deform.ts`), and the
- * events a sample fires (`./events.ts`) — is posed too. With the physics
- * parameters (issue #956, `./constraints_physics.ts`) no block of the
- * oracle's document is left: `NOT_ADMITTED` is empty. The `clipped` block
- * (issue #964, `./clipping.ts`) — the triangles drawn under a clip, as the
- * runtime's clipper returns them — is posed at setup and at every sample,
- * and left out by name where a clip that is not strictly convex, or an
- * inverse one, starts.
- *
- * **Constraints (construct 5, issue #938, `./constraints.ts`).** The oracle
- * poses the setup pose with every constraint applied, so a bone a constraint
- * moves is not where its hierarchy alone puts it. The core applies the ik,
- * transform, path, physics and slider constraints in the document's order
- * after the hierarchy, as the runtime's update order does (`./constraints.ts`'s
- * header states it with its measurements, `./constraints_path.ts`'s the
- * path's; a physics constraint under `Physics.none` applies nothing, and
- * under the stepped phase — `poseSetup`'s `physics` context, the reset —
- * integrates, `./constraints_physics.ts`, whose `poseSteppedAnimations`
- * walks the oracle's `--physics step` schedule; a slider applies an animation,
- * `./constraints_slider.ts`); a path the core cannot pose exactly (skins
- * that disagree over the curve it walks) leaves the setup bones out naming
- * it (`constraintsAbsentWhy`). Before issue #938, measured over the nineteen
- * recipes `tools/emit_hashes.ts` generates: seven declared a constraint, and
- * on each the runtime's setup pose differed from the hierarchy's alone; all
- * seven read IDENTICAL now. The `paths` and `pathAttachments` blocks — each
- * path constraint's settings and each path attachment's flags and
- * `lengths`, as the runtime reads them — are written from the model
- * (`pathRows`, `pathAttachmentRows`).
- *
- * 🔸 **Active** is measured rather than assumed. Posed through the runtime by
- * `tools/pose_oracle.ts dump` on a hand-written skeleton (issue #925's
- * report; held by the core suite's `CO07`): a bone that is not skin-required
- * is active; a skin-required bone is active exactly when the applied skin
- * names it or names a bone below it — a skin-required parent of a named bone
- * is active, and a bone that is not skin-required stays active under an
- * inactive parent. The oracle's `--skin all` applies every skin at once, so
- * under it `active` means: not skin-required, or named — itself or a bone
- * below it — by ANY skin's `bones` list. Under `--skin <name>` (issue #932,
- * `underSkin`) it is the named skin's list alone — the default skin's does
- * not count (`./skins.ts`, measured). An inactive bone is not posed
- * (`worldTransforms` in `./world.ts`).
- *
- ## The slots at the setup pose (issue #928)
- *
- * Every rule below was measured by posing a hand-written skeleton through
- * `tools/pose_oracle.ts dump` (spine-core 4.3.13, `--skin all`) and reading
- * the slot rows it printed; the core suite's `CO11` holds the same skeleton
- * against the core at tolerance 0.
- *
- * - **Which attachment a slot shows.** A slot whose setup placeholder is
- *   `null` shows nothing (`null`). Otherwise the placeholder is looked up in
- *   every skin; one skin filling it — the default or a named one alone —
- *   shows that record. A placeholder no skin fills shows nothing: the row
- *   reads `null` for the attachment and for the path, not the placeholder's
- *   name.
- * - ⚠️ **Several skins filling one placeholder: the LAST in the Spine FILE's
- *   skin order wins — and the model does not hold that order.** Three skins
- *   filling one placeholder with three names, in three file orders
- *   (`default, s1, s2`; `s2, s1, default`; `s1, default, s2`), showed `s2`,
- *   `default` and `s2`'s name: the last one listed, every time — the oracle's
- *   `--skin all` merges the skins in file order, a later one replacing an
- *   earlier one's entry. The file's order is not the model's: the Spine
- *   emitter writes `default` first and the rest in the editor's order
- *   (`editorSkinOrder` in `src/compile.ts`), so a rig built with skins
- *   `default, zulu, alpha` has a model listing them so and a file listing
- *   `default, alpha, zulu`; with `zulu` and `alpha` filling one placeholder,
- *   spine-core showed `zulu`'s attachment, and "last in the model's order"
- *   would have shown `alpha`'s (measured through `ingest` and `build`; the
- *   core suite's `CO12` builds it). That order is a Spine spelling the model
- *   rightly does not carry (census §4's class), so the core does not guess it:
- *   where every skin filling a slot's setup placeholder gives the same row —
- *   the same shown name and path — the order cannot matter and the row is
- *   posed; where they differ, the whole `setup.slots` block is absent, naming
- *   the slot, the placeholder and the skins. Posing one skin at a time
- *   (`--skin <name>`, `underSkin`, issue #932) has no order to know — the
- *   named skin's record, else the default skin's (`./skins.ts`) — so the
- *   per-skin dumps judge what the merged view leaves out, and
- *   `tools/core_gate.ts` runs one per skin on a row declaring several.
- * - **The name shown** is the record's own `name` where the model states one,
- *   else the placeholder: a region filed under `p` with `path: "other"` shows
- *   `p`; one stating `name: "n"` shows `n`.
- * - **The region path** is the record's `path` where stated, else the name
- *   shown — for a region, a mesh and a linked mesh (a region stating
- *   `name: "n"` and no path reads path `n`; a linked mesh stating
- *   `path: "lm"` reads `lm`; a region or mesh with a `sequence` reads its
- *   stated `path` as written, `seq` and not a numbered frame). A bounding
- *   box, a clipping polygon and a path attachment read `null`, as does a
- *   point, which rigc does not emit.
- * - **Colour.** No colour stated reads `1, 1, 1, 1`. A stated colour reads
- *   each channel as its two hex digits over 255 (`ff800040` reads
- *   `1, 0.501961, 0, 0.25098`; upper case reads the same); six digits read
- *   an alpha of 1. The attachment's own colour does not enter the slot's row
- *   (a region tinted `00000080` under an unstated slot colour read white).
- *   Every one of the 256 byte values in every channel is held by `CO11`.
- * - **Dark colour** is `null` when the slot states none, else its first
- *   three channels read the same way; eight digits read the same three, the
- *   fourth unread.
- * - 🚫 **Any other spelling is refused by `readModel`, by name.** The
- *   runtime's reading of one is not a colour: `ff80004` (seven digits) read
- *   alpha 1, `zz800040` read a red of NaN, `f` read red 0.058824 and green
- *   NaN, and an empty colour read white while an empty dark colour read none.
- *   Reproducing that would be copying a parser's accidents, not posing a slot.
- * - **A slot on an inactive bone still shows its attachment** (a slot on a
- *   skin-required bone no skin names read its region and path).
- * - ⚠️ **A slider poses slots at setup; the other four constraint kinds do
- *   not.** A slider applies an animation, and the oracle's setup applies
- *   constraints: a hand-written slider whose animation keys a slot's `rgba`
- *   to `ff000080` and its attachment to `q` turned that slot's setup row from
- *   `r, 1, 1, 1, 1` to `q, 1, 0, 0, 0.501961`, with its dial bone and without
- *   one. Issue #928 left `setup.slots` absent wherever a slider keys a slot;
- *   since issue #938 each slider's slot timelines are applied after the
- *   bones, in constraint order, at the time and mix it was applied with
- *   (`applySliderSlots` in `./constraints_slider.ts`, which states the blend).
- *   The slots are still absent, naming the slider, where the bones its time
- *   is read from are absent. An ik, transform, path or physics constraint
- *   moves bones only.
- * - **The blend mode** (issue #933) is the row's last cell, as the runtime's
- *   enum names it: `Normal`, `Additive`, `Multiply`, `Screen`. A slot that
- *   states none reads `Normal`. The runtime reads a stated blend by
- *   upper-casing its first letter and looking the result up: `additive` and
- *   `Additive` both read `Additive`, while `ADDITIVE` and `mUlTiPlY` read no
- *   mode at all (the dump's `null`) and an empty string threw on load. So the
- *   core reads exactly the eight spellings whose first letter folds to one of
- *   the four names and `readModel` refuses every other by name. The mode is
- *   the slot's data, not its pose: an animation keying the slot's colour left
- *   it where setup put it, so a sample's row carries the setup's mode.
- *
- * ## The evaluator
- *
- * World transforms come from the core's own evaluator, `worldTransforms` in
- * `./world.ts`, written from what a bone's fields mean and from measurement
- * against the runtime's dump; its header states each measured choice. It is
- * not reached through `src/transform.ts`'s `computeWorldTransforms`: that is
- * the compiler's adapter over this same evaluator (issues #1015 and #1021 —
- * the same arithmetic since #1021), and the core importing the compiler would
- * be a cycle. The compiler's evaluator before #1015, called as it was, read
- * IDENTICAL on 1 of the 12 recipes the core poses (DIFF on 11, worst 61
- * millionths against a tolerance of one — issue #925's report). The owner's
- * decision is recorded on issue #380. `poseSetup` takes a
- * `CorePlant` — the evaluator, the skin resolution, the colour and blend readings — so
- * the suite's plants can pass a copy of one of them; nothing else passes one.
- *
- * ## Purity
- *
- * `src/` is pure and this directory is held to it by the core suite's tree
- * rule (`selftest.ts`, band `CO`): no clock, no randomness, no network, no
- * child process, no file system — `readModel` takes the document's TEXT — and
- * nothing from the Spine runtime package, as a value or as a type.
+ * The compiled-model reader and setup pose entry points. See
+ * `./index/setup-readout.ts` for the core's measured output contract.
  */
-import type { ModelAtlasRect, ModelBone, ModelEditorOrder, ModelPage, ModelSlot, ModelStage, ModelVertices, SkinTableEntry } from '../model.ts';
+import type { ModelBone, ModelEditorOrder, ModelPage, ModelSlot, ModelStage, ModelVertices } from '../model.ts';
 import { worldTransforms, type CoreWorld } from './world.ts';
 import { readAnimationTimelines, type CoreAnimationTimelines } from './animation.ts';
-import { readEventDefs, type CoreEventDef, type EventsFired } from './events.ts';
-import { poseGeometry, readGeometry, type CoreAttachmentRow, type CoreClipRow, type CoreGeometry, type DeformedVertexPoser, type DrawWalk, type MeshArraysOf, type RegionPoser, type ShownGeometry, type VertexPoser } from './vertices.ts';
+import { readEventDefs, type EventsFired } from './events.ts';
+import { poseGeometry, type CoreAttachmentRow, type CoreClipRow, type DeformedVertexPoser, type DrawWalk, type MeshArraysOf, type RegionPoser, type ShownGeometry, type VertexPoser } from './vertices.ts';
 import type { CoreClippedRow, ShapeClipper, TriangleClipper } from './clipping.ts';
 import { applyConstraints, constraintsAbsentWhy, readConstraintRecord, readConstraintTimelines, solverRules, type ConstraintPlant, type CoreConstraintRecord, type CoreConstraintTimelines, type SolverRules } from './constraints.ts';
 import { readPathRecord } from './constraints_path.ts';
 import { readPhysicsRecord, type PhysicsStepContext, type PhysicsStepper } from './constraints_physics.ts';
-import { appliedSkins, CORE_ALL_SKINS, fillingSkins, listedByAppliedSkin, lookupSkins, slotTimelinesApply, type SlotTimelineGate } from './skins.ts';
+import { appliedSkins, CORE_ALL_SKINS, listedByAppliedSkin, lookupSkins, slotTimelinesApply, type SlotTimelineGate } from './skins.ts';
 import { applySliderSlots, readSliderRecord, type SliderApplication, type SlotPoseState } from './constraints_slider.ts';
 import { attachmentStates, type DeformBlender, type DeformEvaluator, type SequenceEvaluator } from './deform.ts';
 import { drawOrderAt, type DrawOrderEvaluator } from './draw_order.ts';
 
-// Keep the bindings to animation, geometry and solvers here. Those modules
-// already depend on this entry, including through their type imports.
-import { declareName, HEX_COLOUR, isRecord } from './index/fields.ts';
+import { readAnimationRoster } from './index/animation-roster.ts';
+import { attachmentRecord, attachmentTable, linkProblems, readAttachment, sourceOfDoc as sourceReader, type CoreSkin } from './index/attachments.ts';
+import { declareName, isRecord } from './index/fields.ts';
 import { readEditorOrder, readSections } from './index/metadata.ts';
 import { readBones, readSlots } from './index/skeleton.ts';
-import { readAtlasRect, readSkins } from './index/skin-tables.ts';
-import { CORE_CONSTRAINT_KINDS, CORE_DOCUMENT_SPEC, CORE_REGION_KINDS, CoreInputError, type CoreConstraintKind } from './index/schema.ts';
+import { readSkins } from './index/skin-tables.ts';
+import { CORE_CONSTRAINT_KINDS, CORE_DOCUMENT_SPEC, CoreInputError, type CoreConstraintKind } from './index/schema.ts';
 import {
   gridRound, readBlend, readColour, type BlendReader, type ColourReader, type CoreBoneRow, type CoreSlotRow, type StageHooks, type StatedColour,
 } from './index/readout.ts';
+import { boneRows, setupAbsences } from './index/setup-readout.ts';
+import { activeBonesOf, coloursOf, shownAttachmentOf, shownRow, type ShownResolution } from './index/view-cache.ts';
 
 export * from './index/schema.ts';
 export * from './index/readout.ts';
-
-/**
- * One attachment record, as far as the slots read it: its kind, and its own
- * name and region path where stated — and a region's atlas rectangle where the
- * record carries one, `null` where the build had no source for it (issue #935);
- * and, for the world vertices (issue #931, `./vertices.ts`), the geometry the
- * record carries, checked field by field (`readGeometry`).
- */
-export interface CoreAttachment {
-  kind: SkinTableEntry['kind'];
-  name?: string;
-  path?: string;
-  atlas?: ModelAtlasRect | null;
-  geometry?: CoreGeometry;
-  /** How many frames the record's series holds, where it states a `sequence` — what a sequence key's index is checked against (`./deform.ts`). */
-  sequenceCount?: number;
-  /** A linked mesh's `timelines`: whether it plays its source's deform and sequence timelines (`./deform.ts`). */
-  timelines?: boolean;
-  /** The record's `color`, six or eight hex digits, where stated (issue #966): what the raw entry's attachment colour reads (`./raw.ts`); white where unstated. */
-  color?: string;
-  /** The frame its `sequence` shows at setup (`sequence.setup`, 0 unstated), where it states one (issue #966): the raw entry's sequence index when no timeline set another. */
-  sequenceSetup?: number;
-}
-
-/** One skin, as far as these constructs read it: its name, the bones and constraints it activates, and its table — slot, then placeholder. */
-export interface CoreSkin {
-  name: string;
-  bones: string[];
-  /** The constraints it activates, by kind — a kind the document leaves out lists none (issue #932, `./skins.ts`). */
-  constraints: Record<CoreConstraintKind, string[]>;
-  attachments: Record<string, Record<string, CoreAttachment>>;
-}
+export type { CoreAttachment, CoreSkin } from './index/attachments.ts';
+export { NOT_ADMITTED } from './index/setup-readout.ts';
+export { shownRow, type CoreShown, type ShownResolution } from './index/view-cache.ts';
 
 /** One constraint, as far as these constructs read it: its kind and name, a slider's animation, and an ik or transform constraint's record (`./constraints.ts`). */
 export interface CoreConstraint {
@@ -299,77 +102,6 @@ export interface CoreStated {
   editorOrder: ModelEditorOrder;
 }
 
-function readAttachment(raw: Record<string, unknown>, kind: SkinTableEntry['kind'], where: string, bones: ReadonlySet<string>, slots: ReadonlySet<string>, problems: string[]): CoreAttachment {
-  const record: CoreAttachment = { kind };
-  for (const key of ['name', 'path'] as const) {
-    const v = raw[key];
-    if (v === undefined) continue;
-    if (typeof v !== 'string' || v === '') problems.push(`${where}: ${key} is ${JSON.stringify(v)}, not a non-empty string`);
-    else record[key] = v;
-  }
-  if (kind === 'region' && raw.atlas !== undefined) {
-    const rect = readAtlasRect(raw.atlas, `${where}.atlas`, problems);
-    if (rect !== undefined) record.atlas = rect;
-  }
-  const geometry = readGeometry(raw, kind, where, bones, slots, problems);
-  if (geometry !== undefined) record.geometry = geometry;
-  // The series' length, whatever the kind: a sequence key's index is a frame of it (`./deform.ts`).
-  if (isRecord(raw.sequence)) {
-    const count = raw.sequence.count;
-    if (typeof count === 'number' && Number.isInteger(count) && count >= 1) record.sequenceCount = count;
-    else if (kind !== 'region') problems.push(`${where}.sequence: count is ${JSON.stringify(count)}, not a whole number of at least 1`);
-    const setupFrame = raw.sequence.setup === undefined ? 0 : raw.sequence.setup;
-    if (typeof setupFrame === 'number' && Number.isInteger(setupFrame) && setupFrame >= 0 && (typeof count !== 'number' || setupFrame < count)) record.sequenceSetup = setupFrame;
-    else if (kind !== 'region' || setupFrame === null) problems.push(`${where}.sequence: setup is ${JSON.stringify(raw.sequence.setup)}, not a frame of the ${JSON.stringify(count)}`);
-  } else if (raw.sequence !== undefined && (kind === 'mesh' || kind === 'linkedmesh')) {
-    problems.push(`${where}.sequence is ${JSON.stringify(raw.sequence)}, not an object`);
-  }
-  // The attachment's own colour (issue #966): the raw entry forms the tint from it and the slot's.
-  if (raw.color !== undefined) {
-    if (typeof raw.color !== 'string' || !HEX_COLOUR.test(raw.color)) problems.push(`${where}: color is ${JSON.stringify(raw.color)}, not six or eight hex digits`);
-    else record.color = raw.color;
-  }
-  if (kind === 'linkedmesh') {
-    if (typeof raw.timelines !== 'boolean') problems.push(`${where}: timelines is ${JSON.stringify(raw.timelines) ?? 'absent'}, not a boolean — the writer states whether the link plays its source's timelines`);
-    else record.timelines = raw.timelines;
-  }
-  return record;
-}
-
-function readAnimations(value: unknown, bones: ReadonlySet<string>, slotRecords: readonly ModelSlot[], skins: readonly CoreSkin[], events: ReadonlyMap<string, CoreEventDef>, problems: string[]): CoreAnimation[] {
-  const slots = new Set(slotRecords.map((s) => s.name));
-  if (!Array.isArray(value)) {
-    problems.push('animations is not a list');
-    return [];
-  }
-  const out: CoreAnimation[] = [];
-  const seen = new Map<string, string>();
-  value.forEach((raw, i) => {
-    const where = `animations[${i}]`;
-    if (!isRecord(raw)) {
-      problems.push(`${where} is not an object`);
-      return;
-    }
-    declareName(seen, raw.name, where, problems);
-    const label = typeof raw.name === 'string' ? `${where} "${raw.name}"` : where;
-    const keyed: string[] = [];
-    if (!Array.isArray(raw.slots)) problems.push(`${label}: slots is not a list`);
-    else {
-      raw.slots.forEach((entry, j) => {
-        if (!isRecord(entry) || typeof entry.name !== 'string') problems.push(`${label}: slots[${j}] names no slot`);
-        else if (!slots.has(entry.name)) problems.push(`${label}: slots[${j}] "${entry.name}" is not a slot of this document`);
-        else keyed.push(entry.name);
-      });
-    }
-    const deforms: string[] = [];
-    // The structure is checked with the key times (`laterKeyTimes` in `./animation.ts`); here only the names are taken.
-    const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v.filter(isRecord) : []);
-    for (const skin of list(raw.attachments)) for (const slot of list(skin.slots)) for (const att of list(slot.attachments)) if (att.deform !== undefined) deforms.push(`${String(skin.name)}/${String(slot.name)}/${String(att.name)}`);
-    out.push({ name: typeof raw.name === 'string' ? raw.name : '', slots: keyed, timelines: readAnimationTimelines(raw, label, bones, slotRecords, problems, { skins, events }), constraints: { ik: [], transform: [], path: [], physics: 0, slider: [] }, deforms });
-  });
-  return out;
-}
-
 function readConstraints(value: unknown, animations: readonly CoreAnimation[], bones: readonly ModelBone[], slots: readonly ModelSlot[], referenceScale: number, problems: string[]): CoreConstraint[] {
   const names = new Set(bones.map((b) => b.name));
   const slotBones = new Map(slots.map((s) => [s.name, s.bone]));
@@ -428,7 +160,14 @@ export function readModel(text: string, where = 'the model document'): CompiledD
   const skins = readSkins(value.skins, names, slotNames, problems, (raw, kind, at) => readAttachment(raw, kind, at, names, slotNames, problems));
   problems.push(...linkProblems(skins));
   const events = readEventDefs(value.events, problems);
-  const animations = readAnimations(value.animations, names, slots, skins, events, problems);
+  const roster = readAnimationRoster(
+    value.animations, slotNames,
+    (raw, label) => readAnimationTimelines(raw, label, names, slots, problems, { skins, events }),
+    problems,
+  );
+  const animations = roster.map(({ name, slots, timelines, deforms }): CoreAnimation =>
+    ({ name, slots, timelines, constraints: { ik: [], transform: [], path: [], physics: 0, slider: [] }, deforms }),
+  );
   const constraints = readConstraints(value.constraints, animations, bones, slots, referenceScale, problems);
   // Each skin's constraint lists name a constraint of that kind: the runtime's loader refuses any other name (`./skins.ts`).
   for (const skin of skins) {
@@ -438,17 +177,16 @@ export function readModel(text: string, where = 'the model document'): CompiledD
       }
     }
   }
-  if (Array.isArray(value.animations)) {
-    value.animations.forEach((raw, i) => {
-      if (isRecord(raw) && animations[i] !== undefined) animations[i].constraints = readConstraintTimelines(raw.constraints, `animations[${i}] "${animations[i].name}"`, constraints, problems);
-    });
-  }
+  roster.forEach(({ raw, index }, i) => {
+    const animation = animations[i];
+    animation.constraints = readConstraintTimelines(raw.constraints, `animations[${index}] "${animation.name}"`, constraints, problems);
+  });
   // A slider's physics timelines are its animation's (issue #1049), read only now.
   for (const c of constraints) {
     const r = c.record;
     if (r?.kind === 'slider') r.physics = animations.find((a) => a.name === r.animation)?.constraints.physicsKeyed ?? [];
   }
-  const editorOrder = spec === CORE_DOCUMENT_SPEC && 'editorOrder' in value ? readEditorOrder(value.editorOrder, skins, animations, problems) : null;
+  const editorOrder = spec === CORE_DOCUMENT_SPEC && Object.hasOwn(value, 'editorOrder') ? readEditorOrder(value.editorOrder, skins, animations, problems) : null;
   if (problems.length > 0) throw new CoreInputError(`${where}: ${problems.length} problem(s): ${problems.join('; ')}`);
   const stated: CoreStated | null = editorOrder === null ? null : { stage, editorOrder };
   const doc: CompiledDocument = { spec, skin: CORE_ALL_SKINS, referenceScale, bones, slots, skins, constraints, animations, spine: { sha256: spine }, pages, stated };
@@ -502,10 +240,12 @@ function resolveSkinView(doc: CompiledDocument): void {
     r.unresolved = null;
     const slot = doc.slots.find((s) => s.name === r.slot) as ModelSlot;
     const shown = shownAttachment(doc, slot);
-    // Under `all`, every skin filling the slot's setup placeholder: the curve walked is the LAST of them in the Spine file's skin order, which the model does not hold (the slots' ⚠️), so skins stating two curves leave it unresolved. Under a named skin one resolves (`fillingSkins`).
-    const fills = slot.setup === null ? [] : fillingSkins(doc, slot.name, slot.setup).flatMap((name) => {
-      const g = doc.skins.find((k) => k.name === name)?.attachments[slot.name]?.[slot.setup as string]?.geometry;
-      return g === undefined ? [] : [{ skin: name, g: JSON.stringify(g) }];
+    // Under `all`, the last skin in the file's order supplies the curve. The
+    // model cannot settle a disagreement. A named skin has a fixed precedence.
+    const placeholder = slot.setup;
+    const fills = doc.skin !== CORE_ALL_SKINS || placeholder === null ? [] : doc.skins.flatMap((skin) => {
+      const g = attachmentRecord(skin, slot.name, placeholder)?.geometry;
+      return g === undefined ? [] : [{ skin: skin.name, g: JSON.stringify(g) }];
     });
     if (fills.length > 1 && fills.some((f) => f.g !== fills[0].g)) r.unresolved = `path constraint "${r.name}" walks slot "${r.slot}", whose placeholder "${slot.setup}" skins ${fills.map((x) => `"${x.skin}"`).join(', ')} fill differently — which one --skin all shows is the Spine file's skin order, not the model's; the per-skin dumps (--skin <name>) judge it`;
     else if (shown !== null && 'conflict' in shown) r.unresolved = `path constraint "${r.name}" walks slot "${r.slot}", whose placeholder "${slot.setup}" skins ${shown.conflict.map((x) => `"${x.skin}"`).join(', ')} fill differently — which one --skin all shows is the Spine file's skin order, not the model's; the per-skin dumps (--skin <name>) judge it`;
@@ -515,7 +255,7 @@ function resolveSkinView(doc: CompiledDocument): void {
     }
     const deps: string[] = [];
     for (const skin of lookupSkins(doc)) {
-      for (const record of Object.values(skin.attachments[r.slot] ?? {})) {
+      for (const record of Object.values(attachmentTable(skin, r.slot) ?? {})) {
         const g = record.geometry;
         if (g?.kind !== 'path') continue;
         for (const b of g.vertices.weighted ? g.vertices.bindings.flatMap((v) => v.map((x) => x.bone)) : [r.slotBone]) if (!deps.includes(b)) deps.push(b);
@@ -525,48 +265,8 @@ function resolveSkinView(doc: CompiledDocument): void {
   }
 }
 
-/** Every linked mesh whose `skin`, `slot` and `source` do not resolve to a mesh record, named — the runtime refuses such a file too. */
-function linkProblems(skins: readonly CoreSkin[]): string[] {
-  const out: string[] = [];
-  skins.forEach((skin, i) => {
-    for (const [slot, table] of Object.entries(skin.attachments)) {
-      for (const [placeholder, record] of Object.entries(table)) {
-        const g = record.geometry;
-        if (g?.kind !== 'linkedmesh') continue;
-        const why = sourceProblem(skins, g.skin, g.slot, g.source);
-        if (why !== null) out.push(`skins[${i}] "${skin.name}".attachments["${slot}"]["${placeholder}"]: ${why}`);
-      }
-    }
-  });
-  return out;
-}
-
-/** Why a linked mesh's source does not resolve, or null when it is a mesh record. */
-function sourceProblem(skins: readonly CoreSkin[], skin: string, slot: string, source: string): string | null {
-  const found = skins.find((k) => k.name === skin);
-  if (found === undefined) return `the linked mesh's skin "${skin}" is not a skin of this document`;
-  const record = found.attachments[slot]?.[source];
-  if (record === undefined) return `the linked mesh's source "${source}" is not in skin "${skin}" slot "${slot}"`;
-  if (record.kind !== 'mesh') return `the linked mesh's source "${source}" in skin "${skin}" slot "${slot}" is a ${record.kind}, not a mesh`;
-  return null;
-}
-
 /** What computes the world transforms: the core's own `worldTransforms` (`./world.ts`) unless a caller passes another. */
 export type SetupEvaluator = (bones: readonly ModelBone[], active: ReadonlySet<string>) => Map<string, CoreWorld>;
-
-/** The record a slot's setup placeholder resolves to, and the skin whose table holds it. */
-export interface CoreShown {
-  skin: string;
-  placeholder: string;
-  record: CoreAttachment;
-}
-
-/**
- * What a slot shows at setup: `null` for nothing, the record shown, or — when
- * the skins filling its placeholder disagree about the row — `conflict`,
- * naming each skin with the name it would show (the header's ⚠️).
- */
-export type ShownResolution = CoreShown | null | { conflict: Array<{ skin: string; shown: string; path: string | null }> };
 
 /** What resolves a slot's setup attachment: `shownAttachment` unless a caller passes another. */
 export type ShownResolver = (doc: CompiledDocument, slot: ModelSlot) => ShownResolution;
@@ -629,139 +329,24 @@ export function constraintRecords(doc: CompiledDocument): CoreConstraintRecord[]
   return doc.constraints.flatMap((c) => (c.record === undefined ? [] : [c.record]));
 }
 
-/**
- * The blocks of the oracle's document the core does not produce, each with the
- * construct that has to be admitted first (§5 of the design on issue #380), in the
- * document's key order. Empty since issue #956 wrote the `physics` block, the
- * last one; kept so a block left to a later construct has one place to be
- * named. `setup.*` blocks are not here: each is produced, or absent for the
- * reason `poseSetup` gives.
- */
-export const NOT_ADMITTED: ReadonlyArray<readonly [string, string]> = [];
-
-/** The setup blocks the core poses, in the document's order. */
-const POSED_BLOCKS = ['setup.bones', 'setup.slots', 'setup.drawOrder', 'setup.attachments', 'setup.clips', 'setup.clipped'] as const;
-
-/** Each view's active bones, kept for the view (`activeBones`). */
-const activeOfView = new WeakMap<CompiledDocument, ReadonlySet<string>>();
-
-/**
- * Bones active under the skin view posed — the rule measured in the header
- * (`all`) and in `./skins.ts` (a named skin). Derived once per view object and
- * kept with it (issue #1134): the answer reads the view's bones and skins
- * only, a view is never written once it is posed, and every pose of a walk
- * asked again. Read-only to every caller; a view built anew (`underSkin`,
- * `underNoSkin`, a plant's) derives its own.
- */
+/** Bones active under this skin view, derived once per view object. */
 export function activeBones(doc: CompiledDocument): ReadonlySet<string> {
-  const kept = activeOfView.get(doc);
-  if (kept !== undefined) return kept;
-  const made = deriveActiveBones(doc);
-  activeOfView.set(doc, made);
-  return made;
+  return activeBonesOf(doc, appliedSkins);
 }
 
-function deriveActiveBones(doc: CompiledDocument): ReadonlySet<string> {
-  const named = new Set(appliedSkins(doc).flatMap((s) => s.bones));
-  const parentOf = new Map(doc.bones.map((b) => [b.name, b.parent]));
-  const reached = new Set<string>();
-  for (const name of named) {
-    for (let at: string | undefined = name; at !== undefined && !reached.has(at); at = parentOf.get(at)) reached.add(at);
-  }
-  return new Set(doc.bones.filter((b) => b.skinRequired !== true || reached.has(b.name)).map((b) => b.name));
-}
-
-/** Each view's stated colours, by spelling, read once (`viewColours`). */
-const coloursOfView = new WeakMap<CompiledDocument, Map<string, StatedColour>>();
-
-/**
- * The view's reader of a stated colour: `readColour(hex)` read the first time
- * the view meets that spelling and kept, frozen, for every pose after it. The
- * slot rows read every slot's colours on every pose, and a drawn row its
- * record's (the parse was a measured share of a step). The reading is the
- * spelling's alone, so the cache is keyed on the spelling rather than on a
- * slot or a record — a colour respelled in place reads its new spelling, and
- * a view built anew starts its own. The tuple is shared by every pose, so no
- * caller hands it out or writes it (`StatedColour` is read-only): a pose's
- * channels are copied out of it. It is not frozen because a frozen array is
- * read several times slower under JavaScriptCore, measured on Bun 1.4.4, and
- * the read is the whole of what the cache is for. The core suite's `CO63`
- * holds a pose's colours to their spelling and to the pose.
- */
+/** The view's cached reader for stated colours. */
 export function viewColours(doc: CompiledDocument): (hex: string) => StatedColour {
-  let kept = coloursOfView.get(doc);
-  if (kept === undefined) {
-    kept = new Map();
-    coloursOfView.set(doc, kept);
-  }
-  const colours = kept;
-  return (hex) => {
-    let c = colours.get(hex);
-    if (c === undefined) {
-      c = readColour(hex);
-      colours.set(hex, c);
-    }
-    return c;
-  };
+  return coloursOf(doc);
 }
 
-/** The name a record shows and the region path it names — the header's two measured rules. */
-export function shownRow(shown: CoreShown): { name: string; path: string | null } {
-  const name = shown.record.name ?? shown.placeholder;
-  return { name, path: CORE_REGION_KINDS.has(shown.record.kind) ? (shown.record.path ?? name) : null };
-}
-
-/** Each view's resolutions, by slot and placeholder, kept for the view (`shownAttachment`). */
-const shownOfView = new WeakMap<CompiledDocument, Map<string, Map<string, ShownResolution>>>();
-
-/**
- * What a slot shows at setup under every skin at once — the header's rule:
- * nothing for a `null` placeholder or one no skin fills; the one record where
- * every skin filling the placeholder gives the same row; a `conflict`, naming
- * each skin in the model's order, where they differ.
- *
- * The answer reads the view's skins and the slot's name and placeholder only,
- * so it is resolved once per view, slot and placeholder and kept (issue
- * #1134: every sample of a walk resolved every slot again). Read-only to every
- * caller; a view built anew resolves its own. An explicit placeholder reads
- * another table key without changing the slot (issue #1538).
- */
+/** The attachment a slot shows, or a conflict between skins filling its placeholder. */
 export function shownAttachment(doc: CompiledDocument, slot: ModelSlot, placeholder: string | null = slot.setup): ShownResolution {
-  if (placeholder === null) return null;
-  let bySlot = shownOfView.get(doc);
-  if (bySlot === undefined) {
-    bySlot = new Map();
-    shownOfView.set(doc, bySlot);
-  }
-  let byPlaceholder = bySlot.get(slot.name);
-  if (byPlaceholder === undefined) {
-    byPlaceholder = new Map();
-    bySlot.set(slot.name, byPlaceholder);
-  }
-  if (byPlaceholder.has(placeholder)) return byPlaceholder.get(placeholder) as ShownResolution;
-  const resolved = resolveShown(doc, slot.name, placeholder);
-  byPlaceholder.set(placeholder, resolved);
-  return resolved;
+  return shownAttachmentOf(doc, slot, placeholder, CORE_ALL_SKINS, lookupSkins);
 }
 
-function resolveShown(doc: CompiledDocument, slotName: string, placeholder: string): ShownResolution {
-  // Under a named skin: that skin's record, else the default skin's, else nothing (`./skins.ts`).
-  if (doc.skin !== CORE_ALL_SKINS) {
-    for (const skin of lookupSkins(doc)) {
-      const record = skin.attachments[slotName]?.[placeholder];
-      if (record !== undefined) return { skin: skin.name, placeholder, record };
-    }
-    return null;
-  }
-  const filling: CoreShown[] = [];
-  for (const skin of doc.skins) {
-    const record = skin.attachments[slotName]?.[placeholder];
-    if (record !== undefined) filling.push({ skin: skin.name, placeholder, record });
-  }
-  if (filling.length === 0) return null;
-  const rows = filling.map((f) => ({ skin: f.skin, ...shownRow(f) }));
-  const agree = rows.every((r) => r.name === rows[0].name && r.path === rows[0].path);
-  return agree ? filling[0] : { conflict: rows.map((r) => ({ skin: r.skin, shown: r.name, path: r.path })) };
+/** A linked mesh's source vertices, or why its source does not resolve. */
+export function sourceOfDoc(doc: CompiledDocument): (skin: string, slot: string, source: string) => ModelVertices | string {
+  return sourceReader(doc);
 }
 
 /** The oracle's `setup` block as the core writes it: bones, slots, attachments and clips posed or absent, the draw order absent. */
@@ -802,12 +387,7 @@ export function poseSetup(doc: CompiledDocument, plant: CorePlant = {}, physics?
     const active = activeBones(doc);
     const records = constraintRecords(doc);
     setupWorld = applyConstraints(doc.bones, evaluate(doc.bones, active), active, plant.constraints ? plant.constraints(records) : records, null, applied, physics, plant.readLocals === undefined ? undefined : (state) => plant.readLocals?.(state.bones, applied), solverRules(plant.solver));
-    const world = setupWorld;
-    bones = doc.bones.map((b): CoreBoneRow => {
-      const t = world.get(b.name);
-      if (t === undefined) throw new CoreInputError(`the evaluator returned no transform for bone "${b.name}"`);
-      return [b.name, round(t.worldX), round(t.worldY), round(t.a), round(t.b), round(t.c), round(t.d), active.has(b.name) ? 1 : 0, b.parent ?? null];
-    });
+    bones = boneRows(doc.bones, setupWorld, active, round);
   }
   const conflicts: string[] = [];
   const slotRows: CoreSlotRow[] = [];
@@ -878,11 +458,14 @@ export function poseSetup(doc: CompiledDocument, plant: CorePlant = {}, physics?
     clipped = stateWhy === null ? posed.clipped : null;
     clippedWhy = stateWhy ?? posed.clippedWhy;
   }
-  // `NOT_ADMITTED` is in document order; bones and slots stand before `setup.drawOrder`, attachments and clips after it.
-  const why: Record<(typeof POSED_BLOCKS)[number], string | null> = { 'setup.bones': bonesWhy, 'setup.slots': slotsWhy, 'setup.drawOrder': orderWhy, 'setup.attachments': attachmentsWhy, 'setup.clips': clipsWhy, 'setup.clipped': clippedWhy };
-  // `NOT_ADMITTED` (empty since issue #956) stands before the setup blocks in the document's order.
-  const absent: Array<[string, string]> = NOT_ADMITTED.map(([block, reason]): [string, string] => [block, reason]);
-  for (const block of POSED_BLOCKS) if (why[block] !== null) absent.push([block, why[block] as string]);
+  const absent = setupAbsences({
+    'setup.bones': bonesWhy,
+    'setup.slots': slotsWhy,
+    'setup.drawOrder': orderWhy,
+    'setup.attachments': attachmentsWhy,
+    'setup.clips': clipsWhy,
+    'setup.clipped': clippedWhy,
+  });
   return { setup: { bones, slots, drawOrder, attachments, clips, clipped }, absent, world: setupWorld, shown: shownInOrder };
 }
 
@@ -893,19 +476,12 @@ export function drawWalkOf(doc: CompiledDocument, order: readonly string[], plan
     order,
     active,
     meshOf: (skin, slot, source) => {
-      const g = doc.skins.find((k) => k.name === skin)?.attachments[slot]?.[source]?.geometry;
+      const found = doc.skins.find((k) => k.name === skin);
+      const g = found === undefined ? undefined : attachmentRecord(found, slot, source)?.geometry;
       return g?.kind === 'mesh' ? { uvs: g.uvs, triangles: g.triangles } : undefined;
     },
     ...(plant.clip === undefined ? {} : { clip: plant.clip }),
     ...(plant.through === undefined ? {} : { through: plant.through }),
-  };
-}
-
-/** A linked mesh's source vertices, or why they do not resolve — what `poseGeometry` reads a linked mesh through. */
-export function sourceOfDoc(doc: CompiledDocument): (skin: string, slot: string, source: string) => ModelVertices | string {
-  return (skin, slot, source) => {
-    const g = doc.skins.find((k) => k.name === skin)?.attachments[slot]?.[source]?.geometry;
-    return g?.kind === 'mesh' ? g.vertices : (sourceProblem(doc.skins, skin, slot, source) ?? `the linked mesh's source "${source}" carries no vertices`);
   };
 }
 

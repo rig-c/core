@@ -1,3 +1,4 @@
+import { typeSources } from '../../support/tracked-paths.ts';
 import { harnessTemp } from '../../support/harness-temp.ts';
 import { gateTextsOf } from '../../support/model-probes.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
@@ -184,7 +185,7 @@ export function checkValueTypes(
     // The checked types agree with the declarations they shadow, and the
     // manifest's rows are its interfaces' field lists (it has no key set).
     {
-      const sources = ['src/rig.ts', 'src/types.ts', 'src/trackgen.ts', 'src/deformgen.ts'].map((rel) => readFileSync(join(ROOT, rel), 'utf8'));
+      const sources = ['src/rig.ts', ...typeSources(ROOT), 'src/trackgen.ts', 'src/deformgen.ts'].map((rel) => readFileSync(join(ROOT, rel), 'utf8'));
       const aliases = new Map<string, string>();
       for (const text of sources) for (const [k, v] of typeAliasesIn(text)) aliases.set(k, v);
       const declared = (shape: string): Array<[string, string]> | null => {

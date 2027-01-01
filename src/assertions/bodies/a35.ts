@@ -87,10 +87,11 @@ export function a35DeformKeysFitTheAttachment({ fail, skip }: Verdicts, raw: Jso
           if (!isObj(timelines) || !Array.isArray(timelines.deform)) continue;
           sawATimeline = true;
           const at = `animation "${animName}" deform ${skinName}/${slotName}/${attName}`;
-          const attachment = isObj(skins.get(skinName)?.[slotName])
-            ? ((skins.get(skinName)![slotName] as Json)[attName] as unknown)
-            : undefined;
+          const slots = skins.get(skinName);
+          const entries = slots && Object.hasOwn(slots, slotName) ? slots[slotName] : undefined;
+          const attachment = isObj(entries) && Object.hasOwn(entries, attName) ? entries[attName] : undefined;
           if (!isObj(attachment)) {
+            measured++; // A missing target is a finding, never a linked-mesh SKIP.
             fail(
               'A35_DEFORM_KEYS_FIT_THE_ATTACHMENT',
               `${at}: skin "${skinName}" has no attachment "${attName}" on slot "${slotName}"; the parser throws ` +

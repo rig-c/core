@@ -289,7 +289,7 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
     // what makes that true is a property of the entry's static closure: its value
     // modules live under src/core/ plus src/errors.ts, the shared compiler
     // error class f32 can throw. The error module may name only the DroppedState
-    // type from src/types.ts. The core may name src/model.ts as a type, which
+    // type from src/types/compile-metadata.ts. The core may name src/model.ts as a type, which
     // a bundler erases — model.ts itself
     // imports `node:crypto`, so a value import of it would carry node into the
     // browser. The same closure walk as CUR113, from a smaller root, over src/
@@ -302,6 +302,7 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
       const entry = target === undefined ? '' : target.replace(/^\.\//, '');
       const TYPE_EXCEPTION = 'src/model.ts';
       const ERROR_LEAF = 'src/errors.ts';
+      const ERROR_TYPES = './types/compile-metadata.ts';
       const corePopulation = srcPopulation(root);
       const closureFaults = (pop: ReadonlyMap<string, string>): { modules: string[]; typeOnly: string[]; faults: string[] } => {
         const faults: string[] = [];
@@ -320,7 +321,7 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
         for (const module of closure.modules) {
           if (module !== ERROR_LEAF && !module.startsWith('src/core/')) faults.push(`🔒 ${module} is outside src/core/ and ./core reaches it by value: ${chain(module)}`);
           for (const { spec, typeOnly: isType } of specifiersOf(codeOnly(pop.get(module) ?? ''))) {
-            if (module === ERROR_LEAF && (!isType || spec !== './types.ts')) {
+            if (module === ERROR_LEAF && (!isType || spec !== ERROR_TYPES)) {
               faults.push(`${ERROR_LEAF} links "${spec}", and the browser entry requires it to be a value leaf`);
             }
             if (!spec.startsWith('.')) {
@@ -329,7 +330,7 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
             }
             if (!isType) continue;
             const reached = join(dirname(module), spec).split('\\').join('/');
-            if (reached.startsWith('src/core/') || (module === ERROR_LEAF && reached === 'src/types.ts')) continue;
+            if (reached.startsWith('src/core/') || (module === ERROR_LEAF && spec === ERROR_TYPES)) continue;
             typeOnly.add(reached);
             if (reached !== TYPE_EXCEPTION) faults.push(`${module} type-imports ${reached}, and the one module outside src/core/ the entry's closure may name, as a type, is ${TYPE_EXCEPTION}`);
           }
@@ -359,6 +360,10 @@ export function checkEntries({ say, root, shipped, truth }: CurrencyContext): vo
       const leafPlant = closureFaults(plantedInto(corePopulation, ERROR_LEAF, "import { f32 } from './core/float32.ts';"));
       if (!leafPlant.faults.some((fault) => fault.includes('requires it to be a value leaf'))) {
         probes123.push('the error leaf accepted a value edge back into the core');
+      }
+      const typeCycle = closureFaults(plantedInto(corePopulation, ERROR_LEAF, "import type { DroppedState as Planted } from './types.ts';"));
+      if (!typeCycle.faults.some((fault) => fault.includes('src/errors.ts links "./types.ts"'))) {
+        probes123.push('the error leaf accepted a type edge back through the motion and model declarations');
       }
       const held123 = probes123.length === 0 && live123.modules.length > 1;
       say(

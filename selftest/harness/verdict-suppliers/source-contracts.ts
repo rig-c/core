@@ -12,9 +12,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { validate as validateOverSpine, VALIDATE_PROFILES, type ValidateInput } from '../../../src/validate.ts';
+import { ASSERTION_NAMES, validate as validateOverSpine, VALIDATE_PROFILES, type ValidateInput } from '../../../src/validate.ts';
 import { MOVED_ASSERTIONS, validateModel } from '../../../src/assertions/model/index.ts';
-import { validateSourceWithBodies, assertionsBehindTheRoundTrip, subjectQuantifiedAssertions } from '../../support/validator-source-probes.ts';
+import { checkSource, validateSourceWithBodies, assertionsBehindTheRoundTrip, subjectQuantifiedAssertions } from '../../support/validator-source-probes.ts';
 import type { Say } from './verdict-lines.ts';
 import type { SupplierFixture } from './fixture-builds.ts';
 
@@ -106,7 +106,7 @@ export function checkModelSideImports(say: Say, root: string): void {
 // VF08: the roster scans read the moved bodies where their checks call them
 export function checkValidatorRoster(say: Say, root: string, codes: readonly string[]): void {
   const probes: string[] = [];
-  const file = readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8');
+  const file = checkSource(root);
   const view = validateSourceWithBodies(root);
   const inView = subjectQuantifiedAssertions(view);
   const inFile = subjectQuantifiedAssertions(file);
@@ -121,8 +121,9 @@ export function checkValidatorRoster(say: Say, root: string, codes: readonly str
   }
   const plantRoot = mkdtempSync(join(harnessTemp(), 'rigc-vf08-'));
   mkdirSync(join(plantRoot, 'src', 'assertions', 'bodies'), { recursive: true });
-  mkdirSync(join(plantRoot, 'src', 'validate'));
-  writeFileSync(join(plantRoot, 'src', 'validate', 'checks.ts'), "  check('A03_REGION_WIDTH_HEIGHT_FINITE', () => vfNoSuchBody(verdicts, facts));\n");
+  mkdirSync(join(plantRoot, 'src', 'validate', 'checks'), { recursive: true });
+  writeFileSync(join(plantRoot, 'src', 'validate', 'checks.ts'), "import { runProbeChecks } from './checks/probe.ts';\n  runProbeChecks();\n");
+  writeFileSync(join(plantRoot, 'src', 'validate', 'checks', 'probe.ts'), "  check('A03_REGION_WIDTH_HEIGHT_FINITE', () => vfNoSuchBody(verdicts, facts));\n");
   let refusal = '';
   try {
     validateSourceWithBodies(plantRoot);
@@ -138,7 +139,7 @@ export function checkValidatorRoster(say: Say, root: string, codes: readonly str
     probeDetail(
       held,
       probes,
-      `read off src/validate/checks.ts alone the scans lose [${recovered.join(', ')}]; with each body put back where its check calls it, ` +
+      `read off the check phases alone the scans lose [${recovered.join(', ')}]; with each body put back where its check calls it, ` +
         `${behindView.length} rule(s) sit behind the round trip and ${inView.length} quantify over a subject, as before the move; a check calling a body no file exports is refused by name`,
     ),
     'S09 and S48 derive their rosters from validate()\'s text, and a body that moved out of the file is still a body of validate(): read ' +
@@ -150,8 +151,8 @@ export function checkValidatorRoster(say: Say, root: string, codes: readonly str
 export function checkRegistryOrder(say: Say, root: string, fixtures: readonly SupplierFixture[]): void {
   const probes: string[] = [];
   const registry = MOVED_ASSERTIONS.map((m) => m.code);
-  const reportOrder = checkCallOrder(readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8'));
-  const absent = registry.filter((code) => !reportOrder.includes(code));
+  const reportOrder = checkCallOrder(checkSource(root));
+  const absent = ASSERTION_NAMES.filter((code) => !reportOrder.includes(code));
   if (absent.length > 0) probes.push(`[${absent.join(', ')}] stand in the registry and in no check call of validate()`);
   const misplaced = rowOutOfOrder(registry, reportOrder);
   if (misplaced !== null) probes.push(misplaced);
@@ -189,7 +190,7 @@ export function checkRegistryOrder(say: Say, root: string, fixtures: readonly Su
     probeDetail(
       held,
       probes,
-      `the ${registry.length} row(s) stand in the order validate()'s check calls stand in (${reportOrder.length} codes read off src/validate/checks.ts); ` +
+      `the ${registry.length} row(s) stand in the order validate()'s check calls stand in (${reportOrder.length} codes read off the check phases); ` +
         `on the fixtures' own calls under both profiles, ${buckets} report bucket(s) list the moved codes in one order on both sides; two neighbouring rows swapped are named: ${JSON.stringify(planted)}`,
     ),
     'issue #1054: the seven cuts of #1025 appended their rows in landing order, so a model-side report listed its lines in another order than the round trip\'s — invisible to a comparison per code, and the first thing a reader of the two reports side by side sees',

@@ -38,4 +38,9 @@ function trackedIn(root: string, dir: string, keep: (name: string) => boolean): 
     .sort();
 }
 
+/** Source checks on the rig spec include the declarations behind its public entry. */
+export function rigSources(root: string): string[] {
+  return ['src/rig.ts', ...trackedFiles(root).filter((path) => path.startsWith('src/rig/') && path.endsWith('.ts'))];
+}
+
 export { trackedFiles, trackedIn };

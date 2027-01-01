@@ -1,6 +1,6 @@
 import { CompileError } from '../errors.ts';
 import { isObj } from './object.ts';
-import type { RigBone, RigBoneInherit, RigSlot, RigSlotBlend } from '../rig.ts';
+import type { RigBone, RigBoneInherit, RigSlot, RigSlotBlend } from './setup-types.ts';
 
 export const RIG_BONE_INHERIT: readonly RigBoneInherit[] = [
   'normal',

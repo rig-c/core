@@ -49,14 +49,11 @@
  * Pure: no clock, no randomness, no runtime. Every loop runs in index order,
  * so one input reads one answer (A18's standard).
  *
- * ⚠️ This module reads mesh-quality types from the contract leaves.
- * `src/mesh.ts` re-exports this module, so the runtime cycle through that
- * barrel still relies on no top-level reads of its bindings.
- * Keep imports from that cycle (including meshcarriers) here. The residual
- * and carry share the sample arithmetic without importing this entry back.
+ * The residual and carry share sample arithmetic. Both read mesh primitives
+ * and contract types directly so the public mesh entry can re-export them.
  */
 import { createHash } from 'node:crypto';
-import { MeshReductionError, r6 } from './mesh.ts';
+import { MeshReductionError, r6 } from './mesh/geometry.ts';
 import { carrierIn, resolveCarriers, uvCarriers, type Carrier } from './meshcarriers.ts';
 import type { WorstSample } from './meshquality/contract/evidence.ts';
 import type { AttachmentRef, SourceFrame, SourceMesh } from './meshquality/contract/geometry.ts';

@@ -1,5 +1,5 @@
 import type { CompileResult } from '../types.ts';
-import type { RigSkinConstraintKey } from '../rig.ts';
+import type { RigSkinConstraintKey } from '../rig/constraint-types.ts';
 import type { BoneTransform } from '../transform.ts';
 
 /**

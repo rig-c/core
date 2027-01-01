@@ -18,7 +18,7 @@ import type { AtlasRegion } from './atlas.ts';
 import type { DeformTransform, DeformTransformReport } from './deformgen.ts';
 import type { TurnCeiling } from './depth.ts';
 import type { SpecEnumTable, SpecTypeRow } from './keys.ts';
-import type { MeshKind } from './mesh.ts';
+import type { MeshKind } from './mesh/geometry.ts';
 import type { CompiledModel } from './model.ts';
 import type { TrackDerive, TrackDeriveReport } from './trackgen.ts';
 

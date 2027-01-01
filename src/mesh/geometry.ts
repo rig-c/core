@@ -50,6 +50,20 @@ export interface ContourReport {
 export class MeshError extends Error {}
 
 /**
+ * Mesh measurement and reduction refusals carry the codes in docs/MESH_REDUCTION.md.
+ * Keep the class beside its base so every reader shares the public constructor
+ * without importing the entry that re-exports the readers.
+ */
+export class MeshReductionError extends MeshError {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(`${code}: ${message}`);
+    this.code = code;
+    this.name = 'MeshReductionError';
+  }
+}
+
+/**
  * The generator's own grid: 6 decimals, never "-0". Its rows, weights and
  * shares are built on it, and what it produces reaches the file through the
  * compiler's `f32` at emission (issue #716), so the emitted text is still each

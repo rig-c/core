@@ -1,5 +1,5 @@
 import { CompileError } from '../errors.ts';
-import type { RigSpec } from '../rig.ts';
+import type { RigSpec } from './spec-types.ts';
 import { isObj } from './object.ts';
 import { constraintAt, type ConstraintIndex } from './constraints.ts';
 import { RIG_SKIN_KEYS, RIG_SKIN_CONSTRAINT_KEYS, splitRigSkin } from './skin.ts';

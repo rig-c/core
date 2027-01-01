@@ -658,7 +658,7 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       );
     });
 
-    mcGuard('MQ215', () => {
+    mcGuard('MQ216', () => {
       const source = skSource(() => ({ ['__proto__']: 1 }));
       const attachment = { skin: null, slot: '__proto__', attachment: 'constructor' };
       const setup = { animation: 'idle', attachment, keys: [{ time: 0, kind: 'setup' as const }] };
@@ -683,7 +683,7 @@ export function runSkinning(context: ReturnType<typeof compareContext>, ramp: Re
       }));
       check('targets.skinning.maxResidual', () => validateReductionSkinning('skinning declaration', Object.assign(Object.create({ maxResidual: 0 }), { envelope })));
       say(
-        'MQ215_SKINNING_REQUIRES_STATED_DEFORM_IDENTITIES_AND_ENVELOPE_FIELDS',
+        'MQ216_SKINNING_REQUIRES_STATED_DEFORM_IDENTITIES_AND_ENVELOPE_FIELDS',
         probes.length === 0,
         probeDetail(probes.length === 0, probes, 'missing and inherited identities, inherited reference and inherited bound refused by path; explicit names measure zero'),
         'the report echoes the envelope and deformation declaration used to certify the residual',

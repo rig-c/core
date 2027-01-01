@@ -43,6 +43,9 @@ import type { Candidate } from './candidate.ts';
  */
 export function errBilinear(level: Level, plate: Plate, x: number, y: number, pr: number, pg: number, pb: number): number {
   if (x < 0 || y < 0 || x >= level.width || y >= level.height) return 1;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new PoseError(`pose bilinear sample at (${x}, ${y}) with part RGB (${pr}, ${pg}, ${pb}): expected a finite residual, got NaN`);
+  }
   const [fr, fg, fb, fa] = bilinear(plate, x - 0.5, y - 0.5);
   const m = fa / 255;
   if (m <= 0) return 1;

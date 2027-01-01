@@ -197,9 +197,9 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
   // public tree, so each sentence is held to the code that implements it.
   {
     const guidePath = 'docs/AUTHORING.md';
-    const compilePath = 'src/compile.ts';
+    const generatorPath = 'src/compile/rig-mesh-generators.ts';
     const guideText = readFileSync(join(root, guidePath), 'utf8');
-    const compileText = readFileSync(join(root, compilePath), 'utf8');
+    const generatorText = readFileSync(join(root, generatorPath), 'utf8');
     const flat = (text: string): string => text.replace(/\s+/g, ' ');
     const sectionOf = (text: string): string | null => {
       // A ##### under §10.6 since issue #1397, which counts §<n>.<m> and §<n>.<m>.<k> and holds the written numbers to
@@ -236,9 +236,9 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
       const section = sectionOf(guide);
       if (section === null) faults.push(`${guidePath} has no §10.6b`);
       else if (!flat(section).includes(MESH_SENTENCE)) faults.push(`${guidePath} §10.6b does not say ${JSON.stringify(MESH_SENTENCE)}`);
-      const comment = commentAbove(code, 'function meshTextureKeys(');
-      if (comment === null) faults.push(`${compilePath} has no doc comment directly above \`function meshTextureKeys(\``);
-      else if (!comment.includes(MESH_SENTENCE)) faults.push(`${compilePath}'s comment above \`meshTextureKeys\` does not say ${JSON.stringify(MESH_SENTENCE)}`);
+      const comment = commentAbove(code, 'export function meshTextureKeys(');
+      if (comment === null) faults.push(`${generatorPath} has no doc comment directly above \`export function meshTextureKeys(\``);
+      else if (!comment.includes(MESH_SENTENCE)) faults.push(`${generatorPath}'s comment above \`meshTextureKeys\` does not say ${JSON.stringify(MESH_SENTENCE)}`);
       const lines = emitter.split('\n');
       let literals = 0;
       lines.forEach((line, i) => {
@@ -251,7 +251,7 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
       });
       return { faults, literals };
     };
-    const meshScan = scanMesh(guideText, compileText, emitText);
+    const meshScan = scanMesh(guideText, generatorText, emitText);
     const meshProbes = [
       ...meshScan.faults,
       ...floorProbes([[meshScan.literals, 1, `${meshScan.literals} mesh literal(s) found`]], 'so no constructor was read'),
@@ -266,8 +266,8 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
       const moved = [...lines.slice(0, open + 1), ...lines.slice(open + 2)];
       const close = moved.findIndex((line, i) => i > open && line.trim() === '};');
       moved.splice(close, 0, spread);
-      const codeRaised = raisedBy(scanMesh(guideText, compileText, moved.join('\n')).faults, { was: meshScan.faults });
-      const guideRaised = raisedBy(scanMesh(guideText.replace('measured on a production set (#791), not on', 'measured on a public set (#791), not on'), compileText, emitText).faults, {
+      const codeRaised = raisedBy(scanMesh(guideText, generatorText, moved.join('\n')).faults, { was: meshScan.faults });
+      const guideRaised = raisedBy(scanMesh(guideText.replace('measured on a production set (#791), not on', 'measured on a public set (#791), not on'), generatorText, emitText).faults, {
         was: meshScan.faults,
       });
       if (codeRaised.length !== 1) meshProbes.push(`the mesh literal's \`path\` moved to its end raised ${codeRaised.length} fault(s) and this control requires one`);
@@ -290,6 +290,8 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
     );
 
     // CUR94 — the fold's sentence: its name, and the code points it states.
+    const orderPath = 'src/compile/editor-name-order.ts';
+    const orderText = readFileSync(join(root, orderPath), 'utf8');
     const foldTokens = (table: ReadonlyArray<readonly [number, number, number]>): string[] =>
       table.flatMap(([first, last, to]) =>
         (last === first ? [first, to] : [first, last, to, to + last - first]).map((code) => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`),
@@ -304,18 +306,18 @@ export function checkGuideDefaults({ say, root }: CurrencyContext): void {
         const want = foldTokens(table);
         if (stated.join(',') !== want.join(',')) faults.push(`${guidePath} §10.6b states the fold as ${stated.join(', ')} and \`EDITOR_NAME_FOLD\` holds ${want.join(', ')}`);
       }
-      if (!/\nfunction foldBeforeComparing\(/.test(code)) faults.push(`${compilePath} declares no \`foldBeforeComparing\``);
+      if (!/\nfunction foldBeforeComparing\(/.test(code)) faults.push(`${orderPath} declares no \`foldBeforeComparing\``);
       const readName = /\nfunction readName\([\s\S]*?\n\}/.exec(code)?.[0] ?? '';
-      if (!readName.includes('foldBeforeComparing(')) faults.push(`${compilePath}'s \`readName\` does not call \`foldBeforeComparing\`, so the comparator compares unfolded`);
+      if (!readName.includes('foldBeforeComparing(')) faults.push(`${orderPath}'s \`readName\` does not call \`foldBeforeComparing\`, so the comparator compares unfolded`);
       return faults;
     };
-    const foldStanding = scanFold(guideText, compileText, EDITOR_NAME_FOLD);
+    const foldStanding = scanFold(guideText, orderText, EDITOR_NAME_FOLD);
     const foldProbes = [...foldStanding, ...floorProbes([[EDITOR_NAME_FOLD.length, 1, `${EDITOR_NAME_FOLD.length} fold range(s)`]], 'so there is nothing to state')];
     let foldNote = '';
     if (foldProbes.length === 0) {
       const narrowed = EDITOR_NAME_FOLD.map(([first, last, to], i) => (i === EDITOR_NAME_FOLD.length - 1 ? ([first, last - 1, to] as const) : ([first, last, to] as const)));
-      const tableRaised = raisedBy(scanFold(guideText, compileText, narrowed), { was: foldStanding });
-      const unwired = raisedBy(scanFold(guideText, compileText.replace('foldUp(foldBeforeComparing(name))', 'foldUp(name)'), EDITOR_NAME_FOLD), { was: foldStanding });
+      const tableRaised = raisedBy(scanFold(guideText, orderText, narrowed), { was: foldStanding });
+      const unwired = raisedBy(scanFold(guideText, orderText.replace('foldUp(foldBeforeComparing(name))', 'foldUp(name)'), EDITOR_NAME_FOLD), { was: foldStanding });
       if (tableRaised.length !== 1) foldProbes.push(`the table's last range narrowed by one raised ${tableRaised.length} fault(s) and this control requires one`);
       if (unwired.length !== 1) foldProbes.push(`\`readName\` without the fold raised ${unwired.length} fault(s) and this control requires one`);
       if (tableRaised.length === 1 && unwired.length === 1) foldNote = `the last range narrowed: "${tableRaised[0]}"; the fold unwired: "${unwired[0]}"`;

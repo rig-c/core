@@ -15,7 +15,7 @@
  * with the runtime it replaces — and "the core poser imports nothing from
  * spine-core" could then only be said, not read off the file. Here it can be:
  * the adapter modules under `render_core/` depend on the core, model, atlas reader and channel helpers, and
- * the renderer's types come from `render_shared.ts` (nothing from `render.ts`). The
+ * the renderer's types come from `render_shared/` (nothing from `render.ts`). The
  * modules that link spine-core stay three (`CUR07`).
  *
  * ## What each part of a pose is read from
@@ -92,7 +92,8 @@ import { CORE_DEFAULT_SKIN } from '../core/skins.ts';
 import { readUvSequences } from '../core/uvs.ts';
 import { spineFileSha256 } from '../model.ts';
 import { localChannels } from '../render_channels.ts';
-import type { ChannelValue, Posed, Poser } from '../render_shared.ts';
+import type { ChannelValue } from '../render_shared/pose.ts';
+import type { Posed, Poser } from '../render_shared/poser.ts';
 import { keptPieceArrays } from './arrays.ts';
 import { noSkinView } from './document.ts';
 import { placementOf, type CoreInput } from './pages.ts';

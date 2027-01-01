@@ -1,6 +1,6 @@
 import { activeBones, readModel, underNoSkin, underSkin, type CompiledDocument } from '../core/index.ts';
 import { CORE_DEFAULT_SKIN } from '../core/skins.ts';
-import type { SkinRoster } from '../render_shared.ts';
+import type { SkinRoster } from '../render_shared/poser.ts';
 import { unposedBones } from './bones.ts';
 import type { SubsetRoster } from './subset.ts';
 

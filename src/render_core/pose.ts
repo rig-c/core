@@ -3,7 +3,8 @@ import { CoreInputError, sourceOfDoc, type CoreSlotRow } from '../core/index.ts'
 import type { RawDrawn, RawPose } from '../core/raw.ts';
 import { drawnRegions, type DrawnRegion } from '../core/uvs.ts';
 import { deformChannels, identifyAttachment } from '../render_channels.ts';
-import type { AttachmentPose, BoneSnapshot, ChannelValue, DrawOptions, Piece, Posed } from '../render_shared.ts';
+import type { AttachmentPose, BoneSnapshot, ChannelValue, Piece } from '../render_shared/pose.ts';
+import type { DrawOptions, Posed } from '../render_shared/poser.ts';
 import { boneSnapshots } from './bones.ts';
 import type { CoreInput } from './pages.ts';
 import { pieces } from './pieces.ts';

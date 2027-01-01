@@ -9,9 +9,10 @@ import { boneIndexOf, emitSkinAttachments } from '../../../src/emit_spine.ts';
 import { isModelVertexAttachment } from '../../../src/model.ts';
 import { type CompileResult, type SpineSkeletonJson } from '../../../src/types.ts';
 import { ROOT } from '../../support/root.ts';
+import { trackedFiles } from '../../support/tracked-paths.ts';
 import { writeModelVerticesProbe, type VertexReporter } from './probe.ts';
 
-/** The source rules `MV08` holds `compile.ts` to; each entry is a problem found. */
+/** Each entry is a problem `MV08` found in the compiler sources. */
 function compileVertexSourceProblems(text: string): string[] {
   const code = codeOnly(text);
   const count = (re: RegExp): number => (code.match(re) ?? []).length;
@@ -35,7 +36,8 @@ export function checkCompiler(work: string, say: VertexReporter): void {
   // --- MV08: compiled rigs' attachments are their model through the emitter, and compile binds by name --
   {
     const probes: string[] = [];
-    const source = readFileSync(resolve(ROOT, 'src', 'compile.ts'), 'utf8');
+    const files = ['src/compile.ts', ...trackedFiles(ROOT).filter((path) => path.startsWith('src/compile/') && path.endsWith('.ts'))];
+    const source = files.map((path) => readFileSync(resolve(ROOT, path), 'utf8')).join('\n');
     probes.push(...compileVertexSourceProblems(source));
     const plants: Array<[string, string]> = [
       ['a Spine mesh type named', `${source}\ntype Back = SpineMeshAttachment;\n`],

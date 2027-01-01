@@ -10,6 +10,7 @@ import { runSetupBounds } from './constraint-deform/setup-bounds.ts';
 import { runMutedConstraints } from './constraint-deform/muted-constraints.ts';
 import { runDamping } from './constraint-deform/damping.ts';
 import { runPhysicsBasis } from './constraint-deform/physics-basis.ts';
+import { runA23Boundary } from './constraint-deform/a23-boundary.ts';
 
 // ---------------------------------------------------------------------------
 // constraint timelines (ik, transform) and deform timelines
@@ -48,5 +49,6 @@ export function runConstraintAndDeformSuite(): number {
   runMutedConstraints(say, path);
   runDamping(say, span, bounds);
   runPhysicsBasis(say, mix, bounds);
+  runA23Boundary(say);
   return bad;
 }

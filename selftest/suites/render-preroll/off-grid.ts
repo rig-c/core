@@ -8,8 +8,10 @@ import { loadOracleData } from '../../../tools/pose_oracle.ts';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Say, names, FPS, bits, physicsBonesOf } from './shared.ts';
+import { samplingClockBoundaries } from './sampling-clock.ts';
 
 export function runOffGridControls(say: Say, work: string): void {
+  samplingClockBoundaries(say);
   // --- PRE06: a loop that is no whole number of frames records from animation time 0 -----------------------
   // The spring probe's rig under a 1.03 s loop (12.36 frames at 12 fps) whose `swing` key is stepped — 0 on the
   // first half of the loop, 12 on the second — so a keyed bone reads which half of the loop a pose sits in, to the

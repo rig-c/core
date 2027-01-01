@@ -146,7 +146,21 @@ export function checkVertexPairs(where: string, entries: readonly PosedVertices[
   }
 }
 
-/** Throw a `GeometryError` at the first number in `file` that is not finite, naming where it sits. */
+function checkAttachmentColors(where: string, attachments: readonly AttachmentPose[]): void {
+  for (const { slot, attachment, color } of attachments) {
+    if (!Array.isArray(color) || color.length !== 4) {
+      const found = Array.isArray(color) ? `${color.length} color channels` : `color ${String(color)}`;
+      throw new GeometryError(`${where}: slot ${JSON.stringify(slot)} attachment ${JSON.stringify(attachment)} has ${found}, expected four RGBA channels`);
+    }
+    for (let i = 0; i < color.length; i++) {
+      if (!Number.isFinite(color[i])) {
+        throw new GeometryError(`${where}: slot ${JSON.stringify(slot)} attachment ${JSON.stringify(attachment)} color[${i}] is ${color[i]}, expected a finite RGBA channel`);
+      }
+    }
+  }
+}
+
+/** Refuse an invalid frame header, pose coordinate or attachment color before writing geometry. */
 export function refuseNonFinite(file: GeometryFile): void {
   if (!Number.isFinite(file.fps) || file.fps <= 0 || !Number.isFinite(1 / file.fps)) {
     throw new GeometryError(`geometry fps is ${file.fps}, expected a finite positive rate with a finite frame interval`);
@@ -162,15 +176,14 @@ export function refuseNonFinite(file: GeometryFile): void {
     if (!Number.isSafeInteger(frame.index) || frame.index < 0) throw new GeometryError(`geometry frames[${i}].index is ${frame.index}, expected a non-negative safe integer`);
     if (!Number.isFinite(frame.time)) throw new GeometryError(`geometry frame ${frame.index} time is ${frame.time}, expected finite seconds`);
   }
-  const sentence = nonFiniteSentence(
-    file.setup,
-    file.frames.map((frame) => ({ ...frame, where: frameWhere(file.animation, frame.index, frame.time, file.fps) })),
-    file.rest,
-  );
+  const frames = file.frames.map((frame) => ({ ...frame, where: frameWhere(file.animation, frame.index, frame.time, file.fps) }));
+  const sentence = nonFiniteSentence(file.setup, frames, file.rest);
   if (sentence !== null) throw new GeometryError(sentence);
   checkVertexPairs('the setup pose', file.setup.attachments);
   for (const frame of file.frames) checkVertexPairs(`frame ${frame.index}`, frame.attachments);
   checkVertexPairs('the rest table', file.rest);
+  checkAttachmentColors('the setup pose', file.setup.attachments);
+  for (const frame of frames) checkAttachmentColors(frame.where, frame.attachments);
 }
 
 /**

@@ -12,6 +12,7 @@ import { reportCase } from '../../support/report.ts';
 import { type DiffFixture } from './mutants.ts';
 import { structureCases } from './structure.ts';
 import { animationCases } from './animation.ts';
+import { runDiffAnimationBoundaryControls } from './animation-boundary.ts';
 import { valueCases } from './values.ts';
 
 const DIFF_CASES = [...structureCases, ...animationCases, ...valueCases];
@@ -117,7 +118,7 @@ export function runDiffMeasureControls(texts: Record<DiffFixture, string>, atlas
       }
     }
   }
-  return bad + runDiffBoundaryControls();
+  return bad + runDiffBoundaryControls() + runDiffAnimationBoundaryControls();
 }
 
 /** These exercise the comparison boundary directly. JSON would turn NaN and holes into null. */

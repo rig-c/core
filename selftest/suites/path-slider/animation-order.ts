@@ -154,7 +154,7 @@ export function runAnimationOrder({ say }: ReturnType<typeof createContext>) {
   // The kinds are not a list kept here: they are read off the union the compiler
   // declares, so a fourth one added there with no rig above it is a fault.
   const kindsDeclared = (
-    readFileSync('src/compile.ts', 'utf8').match(/kind:\s*((?:'[a-z]+'\s*\|\s*)*'[a-z]+')/) ?? ['', '']
+    readFileSync('src/compile/editor-name-order.ts', 'utf8').match(/kind:\s*((?:'[a-z]+'\s*\|\s*)*'[a-z]+')/) ?? ['', '']
   )[1]
     .split('|')
     .map((k) => k.trim().replace(/'/g, ''))

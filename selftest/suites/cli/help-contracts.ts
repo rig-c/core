@@ -7,6 +7,7 @@ import { runCli } from '../../support/run-cli.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
 import { corpusExports } from '../../support/corpus-exports.ts';
 import { INGEST_CORPUS_ROOT } from '../../support/corpus-root.ts';
+import { flagHelpBoundaryControls } from './flag-help-boundaries.ts';
 
 function helpContractControls(
   say: (name: string, ok: boolean, detail: string, why: string) => void,
@@ -413,6 +414,7 @@ function helpContractControls(
       );
     }
   }
+  flagHelpBoundaryControls(say);
 }
 
 export { helpContractControls };

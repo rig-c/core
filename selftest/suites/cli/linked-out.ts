@@ -296,7 +296,7 @@ function linkedOutControls(say: (name: string, ok: boolean, detail: string, why:
       writeFileSync(path, addResolve ? `import { resolve } from 'node:path';\n${changed}` : changed);
       return true;
     };
-    const renderPlanted = plantLine('render_shared.ts', '    const path = atlasPagePath(atlasDir, name);', '    const path = join(atlasDir, name);');
+    const renderPlanted = plantLine('render_shared/candidate.ts', '    const path = atlasPagePath(atlasDir, name);', '    const path = join(atlasDir, name);');
     const repackPlanted = plantLine('repack/atlas-refusals.ts', '    const path = resolveWrittenPath(atlasDir, page.name);', '    const path = resolve(atlasDir, page.name);', true);
     const lexical = readBuild(lexicalTree, through, 'read-lexical');
     const wrongPage = resolve(through, throughPage);

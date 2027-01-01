@@ -1,112 +1,10 @@
 import { localChannels, deformChannels, identifyAttachment } from './render_channels.ts';
 /**
- * The rasteriser — one code path for reference frames and for candidates.
- *
- * ⭐ Why this is a module and not a script. `bench/render_reference.ts` renders
- * the official export to the PNG frames an authoring agent is allowed to see;
- * `rigc check` renders the agent's own candidate and compares it against those
- * frames. If those two drew pixels differently, every number `check` reports
- * would carry the difference between two renderers on top of the difference
- * between two rigs — and the second is the only one anybody wants to read. So
- * there is exactly one rasteriser, and both callers are thin.
- *
- * ## What it draws
- *
- * Region and mesh attachments, in draw order, tinted by slot colour x attachment
- * colour. Both are **affine** texture maps and neither divides by w:
- *
- * - a **region** is one quad. `spine-core` computes its four world vertices on
- *   the CPU, a destination pixel maps back into the region's rectangle by
- *   inverting one 2x2, and there is no triangle split at all;
- * - a **mesh** is a triangle list. `MeshAttachment.computeWorldVertices` does the
- *   work — it is the runtime's own routine, so weighted vertices resolve through
- *   their bones and a `deform` timeline's offsets are applied, exactly the way a
- *   real runtime would. Each triangle is then filled with barycentric UV
- *   interpolation.
- *
- * A **clipping attachment** draws no pixel of its own and removes the pixels of
- * every slot from the one carrying it through its `end` slot. `piecesOf` runs
- * spine-core's own `SkeletonClipping` beside the draw-order walk, in the call
- * sequence spine-webgl's `SkeletonRenderer.draw` runs, so a slot inside a clip
- * reaches the rasteriser as the geometry the runtime draws rather than as the
- * attachment's whole (issue #844).
- *
- * ⭐ **Sampling is bilinear on both paths, and the source is straight alpha —
- * so the interpolation is premultiplied.** One filter rather than two is not a
- * detail: `check` measures a candidate against reference frames, and a mesh
- * triangle sampled nearest against a reference sampled bilinear would put a
- * filter difference into the residual where only a rig difference belongs.
- * Bilinear rather than nearest because the region path was already bilinear and
- * the five committed rungs are rendered with it.
- *
- * Straight alpha is a property of the SOURCE, not a licence to average it
- * channel by channel: a transparent texel's `(0, 0, 0, 0)` is the absence of a
- * colour, and giving it a vote drew a dark rim along every region edge — over
- * the top of whatever was behind the part, and into `check`'s residual on the
- * candidate side. `bilinear` weights each colour by its own alpha and divides
- * back out; see it for what that does and does not move (issue #292).
- *
- * ⚠️ **Region rasterising is untouched by the mesh path**, deliberately. A region
- * could be drawn as two triangles and very nearly the same pixels would come out;
- * "very nearly" would have silently rewritten five rungs of committed reference
- * frames. `rasteriseQuad` still owns regions, `rasteriseMesh` owns meshes, and
- * `rasterisePiece` picks.
- *
- * ## The fill rule, and why a mesh needs one
- *
- * Two triangles that share an edge must cover the pixels along it exactly once.
- * Include the boundary in both and every interior edge of a mesh blends twice —
- * a visible lattice of seams wherever the art is not opaque. Exclude it in both
- * and the seams become holes.
- *
- * So `rasteriseMesh` normalises each triangle's winding and applies the standard
- * **top-left rule**: a pixel centre exactly on an edge belongs to the triangle
- * only when that edge is a top or a left one. The two triangles sharing an edge
- * traverse it in opposite directions, so exactly one of them calls it top-left —
- * which is the property that makes the rule watertight without an epsilon.
- *
- * ## Two conventions this file owns
- *
- * - **Spine world is y up; an image is y down.** The projection from world to
- *   frame pixels lives in `projector` and nowhere else.
- * - **The framing box is measured at `FRAMING_FPS`, whatever rate frames are
- *   written at.** The union of the posed vertices depends on WHICH TIMES you
- *   sample, so taking it at the output rate made the viewport a property of the
- *   rate: rung 1's `balls` framed to 256x240 at 12 fps and 256x239 at 24 fps.
- *   One pixel is enough to be a trap — the two sets look comparable, an author
- *   measures a distance in one and a time in the other, and the scale between
- *   them is silently off.
- *
- * ⚠️ Two notes on where this sits. It imports `spine-core`, which `src/` is
- * otherwise careful about: posing a skeleton *is* running the runtime, and there
- * is no honest way to render one without it. (Since issue #968 that holds for a
- * Spine export: a rigc build is posed by rigc's own core through
- * `./render_core.ts`, and this file keeps the runtime for the export's poser,
- * the export's atlas pages and texture substitution — see *which poser* below.
- * Since issue #1014 a rigc build the core poses touches none of it: what a
- * render reads off the candidate besides the pose comes from its model
- * document and the skeleton's own JSON (`loadCandidate`), and since issue
- * #1020 its pages and a `--texture-from` atlas through rigc's own reader, so
- * spine-core is reached only where it poses an export or a fallback.) The rule that matters is unchanged
- * — `src/compile.ts` must stay independent of the runtime so the compiler and
- * the gate are not checking each other's assumptions — and this file is neither.
- * It also imports `tools/plate.ts` for the PNG codec, which is dependency-free.
- *
- * ## What is here, and what is not (issue #1052)
- *
- * Only what names the runtime: spine-core's implementation of the posing seam
- * (`spinePoser`), loading a Spine export (`posableFromText`, `loadPosedSkeleton`,
- * and the half of `loadCandidate` an export takes), the atlas class's readings
- * (`atlasPageNames`, the `spine` reader of a texture substitution), and what
- * reads a posed spine-core skeleton (`piecesOf`, `boneSnapshots`,
- * `posedNumbersOf`, the rest table). Everything else — the frame-set contract,
- * the samplers, the candidate and its poser choice, the geometry export, the
- * framing and the rasteriser — is `./render_shared.ts`, which links nothing of
- * the runtime, and every name it holds that this file exported is re-exported
- * from here. That module reaches this one's half through the seam
- * (`./spine_side.ts`): loading this file registers it (`registerSpinePosing`,
- * at the bottom), so every program that imports it renders exactly as before,
- * and one that does not refuses an export by name.
+ * The spine-core adapter for rendering. Importing it registers the posing
+ * side; the shared renderer and its core poser can run without this module.
+ * The runtime owns skeleton/atlas parsing, posing, world vertices, sequence
+ * UVs and clipping. Frame sampling, framing and rasterisation are shared
+ * with the core poser through render_shared.ts.
  */
 import {
   AnimationState,
@@ -132,7 +30,7 @@ import { readFileSync } from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept in scope so RC23's bonedist-pages plant resolves dirname(atlasPath)
 import { dirname } from 'node:path';
 import { Plate, readPlate } from '../tools/plate.ts';
-import { corePoser, inactiveBoneSnapshot, subsetOver, unposedBones } from './render_core.ts';
+import { corePoser, subsetOver } from './render_core.ts';
 import { type PosedVertices, type WorldTransform } from './nonfinite.ts';
 import type { EnvironmentChange } from './environment.ts';
 import {
@@ -141,7 +39,6 @@ import {
   choosePosers,
   pairRefusal,
   refuseUnchosen,
-  regionKey,
   type AttachmentPose,
   type AttachmentRest,
   type BoneSnapshot,
@@ -158,10 +55,14 @@ import {
   type SlotSubset,
   type SubstituteRegion,
 } from './render_shared.ts';
-import { animationTiming } from './render/animation-timing.ts';
+import { checkedAnimationTiming, walkAnimation } from './render/animation-walk.ts';
 import { artUvsOf } from './render/art-uvs.ts';
+import { substitutionOf } from './render/atlas-substitution.ts';
 import { clippedPiece } from './render/clip-output.ts';
-import { checkMeshTriangles } from './render/mesh-input.ts';
+import { walkDrawOrder } from './render/draw-order.ts';
+import { checkMeshGeometry, checkMeshTriangles } from './render/mesh-input.ts';
+import { snapshotsOf, steppedPhysicsOf, unposedIn, worldTransformsOf } from './render/pose-readings.ts';
+import { restTable } from './render/rest-table.ts';
 import { POSING_RUNTIME_TAIL, registerSpinePosing, SpineRuntimeError, spineRuntimeSentence } from './spine_side.ts';
 
 export * from './render/shared-exports.ts';
@@ -169,28 +70,7 @@ export * from './render/shared-exports.ts';
 // entry that registered no Spine side is refused in the same words.
 export { SpineRuntimeError };
 
-/**
- * Resolve `slots` / `hidden` against `data` as posed under `skin`, or refuse by name.
- *
- * `undefined` when neither is set — the whole rig, which is the ordinary case and
- * costs nothing. Refused, each naming what would have worked:
- *
- * - **both at once** — one statement two ways, as `--rig` with `--cut` is;
- * - **a name the skeleton does not declare** — with every slot it does declare,
- *   in draw order, and how many;
- * - **a slot whose attachments live only under skins this pose does not
- *   resolve through.** Every slot is declared at the skeleton's top level, so
- *   "a slot only a named skin declares" is not a shape the format has — what a
- *   skin declares is the slot's ART. A pose resolves an attachment through the
- *   skin it was set to and then the default skin (`Skeleton.getAttachment`), so
- *   a slot none of whose attachments is in either of those draws nothing in
- *   every frame, and `--slot` on it would be a blank picture that looks like an
- *   answer. The refusal names the skin(s) that do carry it.
- *
- * ⚠️ A declared slot with no attachment in ANY skin is accepted: it draws
- * nothing under every skin, so there is no skin to name and no picture of it
- * that a different invocation would produce.
- */
+/** Resolve the draw subset against the slot names and art available under a skin. */
 export function slotSubsetOf(
   data: SkeletonData,
   opts: Pick<PoseOptions, 'slots' | 'hidden'> | undefined,
@@ -213,26 +93,8 @@ export function slotSubsetOf(
 }
 
 /**
- * A fresh skeleton with `skin` applied, or refused by name.
- *
- * ## Why the skin goes on before `setupPose`, and why nothing else is needed
- *
- * `Skeleton.setSkin` (spine-core 4.3.13 `Skeleton.js:279-311`) attaches the new
- * skin's art into each slot's pose and calls `updateCache`, which is what turns
- * on a `skinRequired` bone or constraint the skin names. Every sampler below
- * then calls `skeleton.setupPose()`, and `setupPose` → `setupPoseSlots`
- * (`Skeleton.js:231-249`) re-resolves each slot's setup attachment through
- * `Slot.setupPose` → `Skeleton.getAttachment`, which checks `this.skin` first
- * and `SkeletonData.defaultSkin` second (`Skeleton.js:335-346`). So the setup
- * pose of a skinned skeleton is already the skin's, and the extra
- * `setSlotsToSetupPose()` a 4.1-era recipe prescribes has no 4.3 spelling to
- * call: the method is named `setupPoseSlots` here, and `setupPose()` runs it.
- *
- * `setSkin(string)` exists too, but its by-name half throws
- * `Skin not found: <name>` (`Skeleton.js:286-291`) — a message that names the
- * miss and not the alternatives. Everything in a rig resolves by name and a miss
- * is refused **by name, with the names that would have worked**, so the lookup
- * happens here and the runtime is handed a `Skin` it cannot fail on.
+ * Apply the skin before setupPose, which resolves the setup attachment and
+ * falls back to the default skin. Resolve the name here to list alternatives.
  */
 function skeletonUnderSkin(data: SkeletonData, skin: string | undefined): Skeleton {
   const skeleton = new Skeleton(data);
@@ -256,25 +118,7 @@ function skeletonUnderSkin(data: SkeletonData, skin: string | undefined): Skelet
  * constraint left in its matrix is not a pose — issue #968).
  */
 export function boneSnapshots(skeleton: Skeleton): BoneSnapshot[] {
-  const unposed = unposedBones(skeleton.bones.map((bone) => ({ name: bone.data.name, parent: bone.parent?.data.name ?? null, active: bone.active })));
-  return skeleton.bones.map((bone) => {
-    // Not posed under this skin: the seam's zero snapshot (`inactiveBoneSnapshot`, issue #968).
-    if (unposed.has(bone.data.name)) return inactiveBoneSnapshot(bone.data.name);
-    const pose = bone.appliedPose;
-    return {
-      name: bone.data.name,
-      worldX: pose.worldX,
-      worldY: pose.worldY,
-      a: pose.a,
-      b: pose.b,
-      c: pose.c,
-      d: pose.d,
-      rotationX: pose.getWorldRotationX(),
-      rotationY: pose.getWorldRotationY(),
-      scaleX: pose.getWorldScaleX(),
-      scaleY: pose.getWorldScaleY(),
-    };
-  });
+  return snapshotsOf(skeleton.bones);
 }
 
 /** A loaded skeleton and every atlas page it can sample, keyed by page name. */
@@ -283,28 +127,12 @@ export interface Posable {
   pages: Map<string, Plate>;
 }
 
-/**
- * Load a skeleton, its atlas and every page the atlas declares.
- *
- * Every page, not the first: rigc emits **one part per page**, so a rigc
- * candidate for rung 1 has eight of them. `render_reference.ts` used to insist
- * on exactly one because an editor export packs into one — that assumption is
- * true of the reference and false of every candidate, and a renderer both sides
- * share cannot hold it.
- */
+/** Load a skeleton, its atlas and every declared page, in atlas order. */
 export function loadPosable(skeletonPath: string, atlasPath: string, atlasDir: string): Posable {
   return posableFromText(readFileSync(skeletonPath, 'utf8'), readFileSync(atlasPath, 'utf8'), atlasDir);
 }
 
-/**
- * The page names an atlas declares, in the order it declares them.
- *
- * Through `TextureAtlas` rather than by reading the lines: a page name and a
- * region name are both unindented in the atlas format, so anything that told them
- * apart here would be a second opinion about the file's syntax — and the one
- * caller that needs this list (`rigc preview`, embedding each page) has to agree
- * exactly with the player that will ask for them by name.
- */
+/** Read atlas page names in the same order as the runtime that loads them. */
 export function atlasPageNames(atlasText: string): string[] {
   return new TextureAtlas(atlasText).pages.map((page) => page.name);
 }
@@ -352,6 +180,9 @@ function skeletonReader(atlas: TextureAtlas): SkeletonJson {
   const reader = new SkeletonJson(new AtlasAttachmentLoader(atlas));
   const readAttachment = reader.readAttachment.bind(reader);
   reader.readAttachment = (map: unknown, skin, slotIndex, placeholder, data) => {
+    if (map !== null && typeof map === 'object') {
+      checkMeshGeometry(map, skin.name, data.slots[slotIndex].name, placeholder, data.bones.length);
+    }
     const attachment = readAttachment(map, skin, slotIndex, placeholder, data);
     // A linked mesh starts with an empty list and inherits its source's checked list.
     if (attachment instanceof MeshAttachment) {
@@ -383,23 +214,7 @@ function spineSkeletonData(skeletonText: string, atlasText: string, refuse: (run
   }
 }
 
-/**
- * A skeleton a user named, posed through spine-core for what its bones do —
- * `bonedist`'s two sides (issue #1042). A pair that does not load is refused
- * by name (`CandidatePairError`, `pairRefusal` with `poses`), `why` saying
- * which side and what the pose is read for.
- *
- * ⭐ The skeleton data alone, and no page: `bonedist` reads bone world
- * transforms and samples no pixel, and the atlas's regions — which the
- * runtime resolves every attachment against — are in the atlas text. Reading
- * the page PNGs as `loadPosable` does made a pair whose pages are elsewhere
- * die on an ENOENT for images the command never looks at; the figures are the
- * same with or without them (the PR of #1042 measures it).
- *
- * `loadPosable` and `posableFromText` stay the unguarded loaders, for pairs
- * the caller wrote itself (the tools and the selftest), where the runtime's
- * own message is what the caller reads.
- */
+/** Load geometry for a bones-only reading; no image page is sampled. */
 export function loadPosedSkeleton(skeletonPath: string, atlasPath: string, why: string): SkeletonData {
   const paths = { skeleton: skeletonPath, atlas: atlasPath };
   return spineSkeletonData(readFileSync(skeletonPath, 'utf8'), readFileSync(atlasPath, 'utf8'), (runtime) => pairRefusal(skeletonPath, paths, why, runtime, 'poses'));
@@ -412,19 +227,7 @@ export type PoseSource = Poser | SkeletonData;
 // the spine-core implementation of the seam
 // ---------------------------------------------------------------------------
 
-/**
- * `Poser` over spine-core: the runtime's own `Skeleton`, `AnimationState` and
- * `SkeletonClipping`, stepped the way a runtime steps them.
- *
- * The pose is driven through `AnimationState` rather than `Animation.apply`
- * because that is the path a runtime actually takes, and 4.3's
- * `Animation.apply` takes a `MixFrom` that only the state machine has any
- * business choosing. Frame 0 applies, updates by 0 and resets physics; every
- * later frame is one `state.update(1/fps)`, apply, `skeleton.update` and
- * `Physics.update` — one continuous trajectory, so the track time of frame `i`
- * is the sum of `i` steps. The skeleton's clock, which only the physics reads,
- * moves by `physicsClockStep(1/fps)` (`PHYSICS_CLOCK_LEAD`, issue #1380).
- */
+/** Pose through AnimationState, using the runtime's mixing and physics rules. */
 export function spinePoser(data: SkeletonData): Poser {
   return {
     animations: data.animations.map((a) => ({ name: a.name, duration: a.duration })),
@@ -433,7 +236,7 @@ export function spinePoser(data: SkeletonData): Poser {
     subset: (opts, skin) => slotSubsetOf(data, opts, skin),
     setup: (skin, _channels, physicsMode) => spinePosed(setupPosed(data, skin, physicsMode)),
     animation: (name, skin, fps, count, visit, environment, _channels, times, loop, clockSteps, physicsMode) => {
-      const timingAt = animationTiming(name, fps, count, times, clockSteps);
+      const timingAt = checkedAnimationTiming(name, fps, count, times, clockSteps);
       const skeleton = skeletonUnderSkin(data, skin);
       const state = new AnimationState(new AnimationStateData(data));
       // Not looping: the last frame sits at the animation's duration, and a looping
@@ -443,22 +246,18 @@ export function spinePoser(data: SkeletonData): Poser {
       state.setAnimation(0, name, loop === true);
       skeleton.setupPose();
       const posed = spinePosed(skeleton);
-      for (let i = 0; i <= count; i++) {
-        if (i > 0) {
-          const [delta, clock] = timingAt(i);
-          state.update(delta);
+      walkAnimation(count, timingAt, {
+        advanceTrack: (delta) => state.update(delta),
+        applyFrame: (index) => {
           state.apply(skeleton);
-          setSkeletonEnvironment(skeleton, environment?.(i));
-          skeleton.update(clock);
-          skeleton.updateWorldTransform(physicsMode === 'off' ? Physics.none : Physics.update);
-        } else {
-          state.apply(skeleton);
-          setSkeletonEnvironment(skeleton, environment?.(i));
-          skeleton.update(0);
-          skeleton.updateWorldTransform(physicsMode === 'off' ? Physics.none : Physics.reset);
-        }
-        visit(i, posed);
-      }
+          setSkeletonEnvironment(skeleton, environment?.(index));
+        },
+        advancePhysics: (delta, phase) => {
+          skeleton.update(delta);
+          skeleton.updateWorldTransform(physicsMode === 'off' ? Physics.none : phase === 'reset' ? Physics.reset : Physics.update);
+        },
+        visit: (index) => visit(index, posed),
+      });
     },
     rest: (skin, shown) => restOf(data, skin, shown),
   };
@@ -481,7 +280,7 @@ function spinePosed(skeleton: Skeleton): Posed {
     pieces: (draw) => drawPieces(skeleton, draw),
     bones: () => boneSnapshots(skeleton),
     attachments: (identity) => attachmentsOf(skeleton, identity),
-    physics: () => steppedPhysicsOf(skeleton),
+    physics: () => steppedPhysicsOf(skeleton.time, skeleton.physics),
     channels: () => {
       const values = localChannels(skeleton.bones.map((b) => {
         const p = b.appliedPose;
@@ -496,21 +295,6 @@ function spinePosed(skeleton: Skeleton): Posed {
       return values;
     },
   };
-}
-
-/**
- * `Posed.physics` on spine-core (issue #1467): every physics constraint whose
- * `lastTime` reads the skeleton's `time` after a step that moved it — which
- * `PhysicsConstraint.update` sets under `Physics.update` and `Physics.reset`,
- * and which an inactive constraint, a mix of 0 or `Physics.none` leaves where
- * it was. The setup pose and frame 0 sit at time 0 and step none.
- */
-function steppedPhysicsOf(skeleton: Skeleton): string[] {
-  if (!(skeleton.time > 0)) return [];
-  return skeleton.physics
-    .filter((c) => c.lastTime === skeleton.time)
-    .map((c) => c.data.name)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
@@ -567,54 +351,8 @@ export function candidatePosers(
 }
 
 /**
- * The posed drawables of one frame, in draw order.
- *
- * Regions and meshes take the same three steps — resolve the sequence index,
- * ask `spine-core` for the world vertices, read the page UVs back off the same
- * sequence — and differ only in which runtime call does step two. An attachment
- * type that is neither is skipped rather than refused: a bounding box, a point
- * and a clipping attachment are all things a rig legitimately carries and none
- * of them draws a pixel.
- *
- * ## A clipping attachment is skipped as a piece and applied as a mask
- *
- * It draws nothing, and it removes what every slot from its own through its
- * `end` slot draws outside its polygon. Skipping it outright drew those pixels —
- * measured on a port whose eye masks clip the irises: the blink frame read MAE
- * 1.07 against 0.53 at an open eye, with both irises drawn over closed lids,
- * where spine-webgl reads 0.16 (issue #844). So spine-core's own
- * `SkeletonClipping` runs beside the walk, and the call sequence is
- * spine-webgl's `SkeletonRenderer.draw` (branch `4.3`) step for step: at a
- * clipping attachment `clipEnd(slot)` then `clipStart(skeleton, slot, clip)` and
- * nothing drawn; at every other slot, drawn or not, `clipEnd(slot)` after it,
- * which is what ends a clip AT its end slot rather than before it; `clipEnd()`
- * after the walk. The polygon, its convex decomposition, `inverse` and `convex`
- * are the clipper's, so there is no second opinion about any of them here.
- *
- * A slot inside a clip hands its world vertices, its triangles — a region's are
- * the runtime's own `0 1 2 2 3 0` — and its UVs to `clipTrianglesUnpacked`, and
- * the piece carries what comes back. ⚠️ **Only when the clipper says it clipped**,
- * exactly as spine-webgl uses the result only when `clipTriangles` returns
- * true: an attachment wholly inside the polygon draws its own geometry, so a
- * region there is still a `Quad` and its pixels are the unclipped ones to the
- * bit. One that is cut becomes a `Mesh` — the clipper's output is a triangle
- * list — and one wholly outside becomes a mesh with no triangle, which keeps the
- * slot in the frame, undrawn, rather than absent.
- *
- * ⭐ A cut piece's pixels are sampled at each drawn triangle's SOURCE triangle's
- * affine UV (`Mesh.source`), not at its own float32 corner UVs (issue #964):
- * which convex pieces a clipper cuts a concave polygon into is the clipper's —
- * spine-core's, the core's, or spine-core's under another spelling of the same
- * polygon — and only this keeps the picture from depending on it. Measured: the
- * same notched square spelled from four start vertices moved up to 18 pixels one
- * level against itself through spine-core before, 0 after; the 19 tree rows'
- * renders did not move (spineboy-pro's portal, the one clipped row, included).
- * An unclipped piece carries no `source` and is rasterised as before, byte for
- * byte.
- *
- * The clip is applied whatever `slots`/`hidden` draw: a hidden clip still masks
- * what is shown, so a subset frame is the whole frame's pixels for those slots.
- * `unclipped` turns it off for the framing box alone — see its note.
+ * The posed drawables, in draw order. A hidden clip still masks visible
+ * slots. The framing box calls with clipping disabled and reads whole pieces.
  */
 export function piecesOf(skeleton: Skeleton, opts?: PoseOptions): Piece[] {
   // A skin is chosen before a skeleton is posed, and this one is already posed —
@@ -637,28 +375,20 @@ export function piecesOf(skeleton: Skeleton, opts?: PoseOptions): Piece[] {
 
 /** `piecesOf`'s walk over a posed spine-core skeleton, the subset already resolved — the spine poser's `Posed.pieces`. */
 function drawPieces(skeleton: Skeleton, draw: DrawOptions): Piece[] {
-  const { subset } = draw;
-  const named = subset === undefined ? undefined : new Set(subset.names);
   const clipper = draw.unclipped ? null : new SkeletonClipping();
-  const pieces: Piece[] = [];
-  for (const slot of skeleton.drawOrder.appliedPose) {
-    const attachment = slot.appliedPose.attachment;
-    if (attachment instanceof ClippingAttachment) {
-      if (clipper !== null) {
-        clipper.clipEnd(slot);
-        // spine-webgl ends the clip at a slot whose bone is inactive and starts
-        // none there; the order of the two calls is the same either way.
-        if (slot.bone.active) clipper.clipStart(skeleton, slot, attachment);
-      }
-      continue;
-    }
-    const drawn = subset === undefined || named === undefined || named.has(slot.data.name) === (subset.mode === 'slots');
-    const piece = drawn ? pieceOf(skeleton, slot, draw.texture, clipper, draw.regionInfo) : null;
-    if (piece !== null) pieces.push(piece);
-    clipper?.clipEnd(slot);
-  }
-  clipper?.clipEnd();
-  return pieces;
+  return walkDrawOrder(
+    skeleton.drawOrder.appliedPose,
+    draw.subset,
+    (slot) => pieceOf(skeleton, slot, draw.texture, clipper, draw.regionInfo),
+    (slot) => {
+      const attachment = slot.appliedPose.attachment;
+      return attachment instanceof ClippingAttachment ? attachment : undefined;
+    },
+    clipper === null ? undefined : {
+      start: (slot, attachment) => clipper.clipStart(skeleton, slot, attachment),
+      end: (slot) => clipper.clipEnd(slot),
+    },
+  );
 }
 
 /** The runtime's own triangulation of a region's quad — spine-webgl's `QUAD_TRIANGLES`. */
@@ -726,17 +456,8 @@ function tintOf(slot: Slot, attachment: MeshAttachment | RegionAttachment): [num
 }
 
 /**
- * One attachment's world vertices on `slot`, whole, by the runtime's own routine.
- *
- * The one place either kind is asked for them: `pieceOf` draws what this returns
- * and `attachmentsOf` records it, so a drawn frame and its geometry export
- * cannot disagree about where a vertex is.
- *
- * `worldVerticesLength` is 2 per vertex whether or not the mesh is weighted —
- * the weight runs live in `vertices`, not here — so this is the full output
- * length and the whole mesh is computed in one call. Deform offsets, if the
- * slot's pose carries any, are applied inside it; a region's offsets are read
- * for the sequence frame the slot's pose resolves.
+ * Read whole world vertices for drawing and geometry. Meshes use the current
+ * deform and weights; regions use the offsets of the current sequence frame.
  */
 function worldVerticesOf(skeleton: Skeleton, slot: Slot, attachment: MeshAttachment | RegionAttachment): number[] {
   if (attachment instanceof MeshAttachment) {
@@ -768,81 +489,34 @@ function attachmentsOf(skeleton: Skeleton, identity = false): AttachmentPose[] {
   }
   return out;
 }
-/**
- * The rest table: every (slot, attachment) the given frames show, in order of
- * first appearance, posed on one setup skeleton with the slot's deform empty.
- *
- * The attachment is resolved the way the pose resolved it — `Skeleton.getAttachment`,
- * the skin first and the default skin second — so a name means the object the
- * frames drew. A region's rest corners are read for the sequence frame the setup
- * pose resolves, which is the frame its setup pose draws.
- */
+/** Resolve first-seen attachments through one setup pose with no deform. */
 function restOf(data: SkeletonData, skin: string | undefined, shown: readonly AttachmentPose[][]): AttachmentRest[] {
   const skeleton = setupPosed(data, skin);
-  // Slot, then attachment: two maps rather than one joined key, so no pair of
-  // names can fold into another's entry whatever characters they carry.
-  const seen = new Map<string, Set<string>>();
-  const out: AttachmentRest[] = [];
-  for (const entries of shown) {
-    for (const entry of entries) {
-      const names = seen.get(entry.slot) ?? new Set<string>();
-      if (names.has(entry.attachment)) continue;
-      names.add(entry.attachment);
-      seen.set(entry.slot, names);
-      const slotIndex = data.findSlot(entry.slot)?.index ?? -1;
-      const slot = skeleton.slots[slotIndex];
-      const attachment = slot === undefined ? null : skeleton.getAttachment(slotIndex, entry.attachment);
-      if (slot === undefined || !(attachment instanceof MeshAttachment || attachment instanceof RegionAttachment)) {
-        throw new Error(
-          `slot ${JSON.stringify(entry.slot)} showed attachment ${JSON.stringify(entry.attachment)} in a frame, and ` +
-            'the setup skeleton resolves no region or mesh of that name there',
-        );
-      }
-      // A mesh reads the slot's deform array; the setup pose leaves it empty,
-      // and emptying it here says so rather than trusting that it is.
-      slot.appliedPose.deform.length = 0;
-      const vertices = worldVerticesOf(skeleton, slot, attachment);
-      out.push(
-        attachment instanceof MeshAttachment
-          ? {
-              slot: entry.slot,
-              attachment: entry.attachment,
-              kind: 'mesh',
-              vertices,
-              triangles: Array.from(attachment.triangles),
-              hull: attachment.hullLength / 2,
-              uvs: Array.from(attachment.regionUVs),
-            }
-          : { slot: entry.slot, attachment: entry.attachment, kind: 'region', vertices, triangles: [...QUAD_TRIANGLES] },
-      );
-    }
-  }
-  return out;
+  return restTable(shown, (slotName, attachmentName) => {
+    const slotIndex = data.findSlot(slotName)?.index ?? -1;
+    const slot = skeleton.slots[slotIndex];
+    if (slot === undefined) return undefined;
+    const attachment = skeleton.getAttachment(slotIndex, attachmentName);
+    if (!(attachment instanceof MeshAttachment || attachment instanceof RegionAttachment)) return undefined;
+    slot.appliedPose.deform.length = 0;
+    const vertices = worldVerticesOf(skeleton, slot, attachment);
+    return attachment instanceof MeshAttachment
+      ? {
+          slot: slotName,
+          attachment: attachmentName,
+          kind: 'mesh',
+          vertices,
+          triangles: Array.from(attachment.triangles),
+          hull: attachment.hullLength / 2,
+          uvs: Array.from(attachment.regionUVs),
+        }
+      : { slot: slotName, attachment: attachmentName, kind: 'region', vertices, triangles: [...QUAD_TRIANGLES] };
+  });
 }
 
-/**
- * One skeleton as it stands posed now, as the numbers `firstNonFinite`
- * (`./nonfinite.ts`) reads: every bone's six world-transform terms, in skeleton
- * order, then the world vertices of every region and mesh its slots show, in
- * draw order — the runtime's reading of each (`worldVerticesOf`).
- *
- * ⭐ This is how `A10_NO_NAN_AFTER_STEPPING` reads each pose spine-core steps
- * (issue #882; its runtime supplier in `validate.ts` since issue #1025), so the
- * gate and the renderer hold one definition of "not finite": the six terms
- * `firstNonFinite` reads off a bone, and the vertices the runtime computes from
- * them. Before #882 A10 read the world POSITION alone, and a bone at `rotation:
- * 1e309` — finite position, NaN `a`, `b`, `c`, `d` — was gated green and then
- * refused here. The vertices are read too because a bone can be finite and
- * still carry one that is not: a two-bone `scaleX` chain of 1e154 × 1e154
- * leaves the child's `a` at 1e308, finite, and every vertex of its attachment
- * past the largest double. `firstNonFinite` reads the bones first, so a broken
- * bone is named as the cause rather than through its vertices.
- */
+/** The matrices and whole drawable vertices that A10's firstNonFinite reads in order. */
 export function posedNumbersOf(skeleton: Skeleton): { bones: WorldTransform[]; drawn: PosedVertices[] } {
-  const bones: WorldTransform[] = skeleton.bones.map((bone) => {
-    const { a, b, c, d, worldX, worldY } = bone.appliedPose;
-    return { name: bone.data.name, a, b, c, d, worldX, worldY };
-  });
+  const bones = worldTransformsOf(skeleton.bones);
   const drawn: PosedVertices[] = [];
   for (const slot of skeleton.drawOrder.appliedPose) {
     const attachment = slot.appliedPose.attachment;
@@ -864,7 +538,7 @@ export function skinRosterOf(data: SkeletonData): SkinRoster {
     skins: data.skins.map((k) => k.name),
     unposedUnder: (skin) => {
       const skeleton = skeletonUnderSkin(data, skin);
-      return unposedBones(skeleton.bones.map((bone) => ({ name: bone.data.name, parent: bone.parent?.data.name ?? null, active: bone.active })));
+      return unposedIn(skeleton.bones);
     },
   };
 }
@@ -882,27 +556,11 @@ export function skinRosterOf(data: SkeletonData): SkinRoster {
  * #1052): it names the runtime, and that function does not.
  */
 function spineSubstitution(atlasText: string): { pages: string[]; regions: Map<string, SubstituteRegion> } {
-  const regions = new Map<string, SubstituteRegion>();
-  const names: string[] = [];
-  const atlas = new TextureAtlas(atlasText);
-  for (const page of atlas.pages) names.push(page.name);
-  for (const region of atlas.regions) {
-    const page = { name: region.page.name, width: region.page.width, height: region.page.height };
-    regions.set(regionKey(region), {
-      page,
-      x: region.x,
-      y: region.y,
-      width: region.width,
-      height: region.height,
-      degrees: region.degrees,
-      pageUvs: (art) => {
-        const uvs = new Array<number>(art.length).fill(0);
-        MeshAttachment.computeUVs(region, [...art], uvs);
-        return uvs;
-      },
-    });
-  }
-  return { pages: names, regions };
+  return substitutionOf(new TextureAtlas(atlasText), (region, art) => {
+    const uvs = new Array<number>(art.length).fill(0);
+    MeshAttachment.computeUVs(region, [...art], uvs);
+    return uvs;
+  });
 }
 
 // ---------------------------------------------------------------------------

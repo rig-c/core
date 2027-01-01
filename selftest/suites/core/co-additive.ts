@@ -32,10 +32,11 @@ import { RUNTIME_TIMELINE, type RuntimeTimelineRow } from '../../../src/assertio
 import { additiveViews, modelAnimationTimelines } from '../../../src/assertions/model/slider_composition.ts';
 import { modelConstraintTargets } from '../../../src/assertions/model/constraint_targets.ts';
 import { type CoreContext, dependencies } from './context.ts';
+import { additiveBoundaryProbes } from './co-additive/boundaries.ts';
 
 /**
  * A Spine skeleton reaching every timeline spelling a document's animation
- * can hold (`ADDITIVE_APPLY`, `src/core/additive.ts`), one animation per
+ * can hold (`ADDITIVE_MODE`, `src/core/additive.ts`), one animation per
  * timeline, in three value variants: `live` keys away from the setup, `setup`
  * keys stating the setup values, `zero` keys stating the identity (0, scale 1,
  * white, nothing shown, no draw-order move). What the class depends on beside
@@ -309,8 +310,7 @@ export function runCoAdditive(
   //
   // Issue #1025, cut 4c-5: A40 asks what a timeline does when applied twice with
   // `add`, and the runtime answers by posing (`timelineAddBehaviour`). The
-  // class turned out to be a computation, not a table (`src/core/additive.ts`'
-  // header): the kind decides what an application can do, and the target's
+  // class turned out to be a computation, not a table (`src/core/additive/probe.ts`): the kind decides what an application can do, and the target's
   // activity under each skin, whether a deform's record is shown and whether
   // the added value is 0 decide what it does. So the core poses the same probe
   // over the document, and this holds it to the runtime's: every timeline of a
@@ -328,8 +328,9 @@ export function runCoAdditive(
   // against the object spine-core loaded, the two tables' spellings against
   // each other, and a row of the runtime's table misspelled turns red only that
   // row's timelines.
+  // A small fixture also holds exact attachment addresses, own mode rows and empty timelines.
   unit('CO27', () => {
-    const probes: string[] = [];
+    const probes = additiveBoundaryProbes();
     let builds: ReturnType<typeof additiveSeedBuilds> = [];
     try {
       builds = additiveSeedBuilds(join(work, 'co27'));

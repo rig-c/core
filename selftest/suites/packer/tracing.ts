@@ -126,7 +126,7 @@ export function checkTracing(
   // its Σ must not be below tolerance 0's; where every region's owned set is
   // the same under both, the packs are the same pack. Printed: per set, how
   // many region-kind regions own the same texels under both. Also held: the
-  // defaults the instrument restates are the ones `src/compile.ts` states.
+  // defaults the instrument restates are the ones the mesh generator states.
   const ownedSame = traceSets.map((set) => {
     const masks = tightnesses.map(({ tightness }) => tracedInputs(set.inputs, set.skeleton, noScales, tightness));
     const regionKind = regionKindRegions(set.skeleton).regions;
@@ -153,18 +153,19 @@ export function checkTracing(
   );
   const ORDER_SET = 'contained/free';
   const ordered = orderRows.find((r) => r.key === ORDER_SET);
-  const compileText = readFileSync(join(ROOT, 'src', 'compile.ts'), 'utf8');
-  const statedDefaults = /const CONTOUR_DEFAULTS = \{ margin: (\d+(?:\.\d+)?), maxVertices: (\d+), alpha: (\d+) \} as const;/.exec(compileText);
+  const generatorPath = 'src/compile/rig-mesh-generators.ts';
+  const generatorText = readFileSync(join(ROOT, generatorPath), 'utf8');
+  const statedDefaults = /const CONTOUR_DEFAULTS = \{ margin: (\d+(?:\.\d+)?), maxVertices: (\d+), alpha: (\d+) \} as const;/.exec(generatorText);
   const pk103 = [
     ...(ordered === undefined ? [`${ORDER_SET}: not packed`] : ordered.mesher > ordered.zero ? [] : [`${ORDER_SET}: the two tightnesses do not differ here (traced:0 ${ordered.zero}, mesher ${ordered.mesher}), or the mesher packs smaller`]),
     ...(ownedSame.some((s) => s.subsetAreas !== null) ? [] : ['no set has a region-kind region owning the same texels under both tightnesses, so the equal half was never packed']),
     ...ownedSame.flatMap((s) => (s.subsetAreas !== null && s.subsetAreas[0] !== s.subsetAreas[1] ? [`${s.name}: its ${s.same} region(s) owning the same texels under both pack to ${s.subsetAreas[0]} and ${s.subsetAreas[1]}`] : [])),
     ...ownedSame.flatMap((s) => (s.same === s.kinds ? orderRows.filter((r) => r.key.startsWith(`${s.name}/`) && r.zero !== r.mesher).map((r) => `${r.key}: every owned set the same under both tightnesses and the packs differ (${r.zero} against ${r.mesher})`) : [])),
     ...(statedDefaults === null
-      ? ['src/compile.ts no longer states CONTOUR_DEFAULTS in the form this control reads']
+      ? [`${generatorPath} no longer states CONTOUR_DEFAULTS in the form this control reads`]
       : Number(statedDefaults[1]) === CONTOUR_GENERATOR_DEFAULTS.margin && Number(statedDefaults[2]) === CONTOUR_GENERATOR_DEFAULTS.maxVertices && Number(statedDefaults[3]) === CONTOUR_GENERATOR_DEFAULTS.alpha
         ? []
-        : [`src/compile.ts states margin ${statedDefaults[1]}, maxVertices ${statedDefaults[2]}, alpha ${statedDefaults[3]} and tools/trace_footprint.ts restates ${JSON.stringify(CONTOUR_GENERATOR_DEFAULTS)}`]),
+        : [`${generatorPath} states margin ${statedDefaults[1]}, maxVertices ${statedDefaults[2]}, alpha ${statedDefaults[3]} and tools/trace_footprint.ts restates ${JSON.stringify(CONTOUR_GENERATOR_DEFAULTS)}`]),
   ];
   const pk103Held = pk103.length === 0;
   say(
@@ -175,7 +176,7 @@ export function checkTracing(
       pk103,
       `${orderRows.map((r) => `${r.key}: traced:0 ${r.zero}, traced:t=${TRACE_TOLERANCE} ${r.mesher}${r.zero === r.mesher ? ' (equal)' : ''}`).join('; ')}; ` +
         `region-kind regions owning the same texels under both, and those alone packed free under each: ${ownedSame.map((s) => `${s.name} ${s.same}/${s.kinds}${s.subsetAreas === null ? '' : ` (${s.subsetAreas.join(' = ')})`}`).join(', ')}; ` +
-        `defaults margin ${CONTOUR_GENERATOR_DEFAULTS.margin}, maxVertices ${CONTOUR_GENERATOR_DEFAULTS.maxVertices}, alpha ${CONTOUR_GENERATOR_DEFAULTS.alpha} as src/compile.ts states them`,
+        `defaults margin ${CONTOUR_GENERATOR_DEFAULTS.margin}, maxVertices ${CONTOUR_GENERATOR_DEFAULTS.maxVertices}, alpha ${CONTOUR_GENERATOR_DEFAULTS.alpha} as ${generatorPath} states them`,
     ),
     'issue #1115: tolerance 0 is the polygon no mesher improves on and the mesher\'s is what a conversion emits; a ' +
       'mesher column below the lattice one on a set where they differ would be a reading of something other than the two polygons',

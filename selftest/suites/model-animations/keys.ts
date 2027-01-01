@@ -3,6 +3,7 @@ import { ANIMATIONS_PROBE_IDLE } from '../../support/model-fixtures.ts';
 import { emitAnimation } from '../../../src/emit_spine.ts';
 import { type SpineSkeletonJson } from '../../../src/types.ts';
 import { modelKey, modelAnimation, IK_FLAGS_AT_DEFAULT, compileAnimationsProbe, type AnimationProbe } from './probe.ts';
+import { checkAttachmentTargets } from './attachment-targets.ts';
 
 export function checkKeys(say: (name: string, ok: boolean, detail: string, why: string) => void, probe: AnimationProbe): void {
   const { everyModel, everyFile, setupIndex } = probe;
@@ -57,4 +58,5 @@ export function checkKeys(say: (name: string, ok: boolean, detail: string, why: 
       'issue #921 and #369: `stepped` is the format\'s word for a hold and the model keeps it because its one consumer reads the same word; a curve is absolute control points, as `bezierForChannel` computes them',
     );
   }
+  checkAttachmentTargets(say);
 }

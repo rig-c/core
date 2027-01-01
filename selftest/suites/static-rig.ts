@@ -13,6 +13,7 @@ import { runStoredKeyTimeCases } from './static-rig/stored-key-times.ts';
 import { runFloat32EmissionCases } from './static-rig/float32-emission.ts';
 import { runEditorObjectKeyOrderCases, runEditorMeshAndSkinKeyOrderCases } from './static-rig/editor-key-order.ts';
 import { runParserDefaultCases } from './static-rig/parser-defaults.ts';
+import { runPolygonEncodingCases } from './static-rig/polygon-encoding.ts';
 
 function runStaticRigSuite(): number {
   const dirs = writeProbeRig();
@@ -37,6 +38,7 @@ function runStaticRigSuite(): number {
   runStageCropCases(say);
   runStoredKeyTimeCases(say);
   runFloat32EmissionCases(say);
+  runPolygonEncodingCases(say);
   runEditorObjectKeyOrderCases(say);
   runParserDefaultCases(say);
   runEditorMeshAndSkinKeyOrderCases(say);

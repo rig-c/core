@@ -215,7 +215,7 @@ export const MOTION_TYPES = {
  */
 export const MOTION_ENUMS = {
   MotionSpec: { spec: { owner: 'parseMotionSpecInto' } },
-  MotionTrack: { property: { owner: 'compileTrack' } },
+  MotionTrack: { property: { owner: 'compileRigSlotTrack' } },
   TrackDeriveTurn: { kind: { owner: 'readTurn' } },
   DeformTurn: { kind: { owner: 'evaluateDeformTransform' } },
   DeformAffine: { kind: { owner: 'evaluateDeformTransform' } },

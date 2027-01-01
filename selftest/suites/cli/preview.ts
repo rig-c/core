@@ -327,7 +327,7 @@ function previewControls(say: (name: string, ok: boolean, detail: string, why: s
       check(`single case ${i + 1}`, candidate, readConfigs(buildPreview(candidate)).get('rigc-player'));
       check(`pane ${i + 1}`, candidate, panes.get(`rigc-player-${i + 1}`));
     }
-    say('CLI133_PREVIEW_CONFIG_KEEPS_PAGE_NAMES_DISTINCT_FROM_DOCUMENT_AND_PROTOTYPE_KEYS', probes.length === 0,
+    say('CLI135_PREVIEW_CONFIG_KEEPS_PAGE_NAMES_DISTINCT_FROM_DOCUMENT_AND_PROTOTYPE_KEYS', probes.length === 0,
       probeDetail(probes.length === 0, probes, 'single and pane scripts pass every page and both original documents to the player'),
       'the object evaluated by the script and the keys the player uses must carry the same bytes');
   }

@@ -5,6 +5,13 @@ import { RUNTIME_PI } from '../core/world.ts';
 import { RuntimeInputError } from './model.ts';
 const PI2 = RUNTIME_PI * 2;
 const INV_PI2 = 1 / PI2;
+
+function stepDamping(damping: number, step: number): number {
+  const exponent = 60 * step;
+  // The 60 fps step gives a unit exponent, so the current damping is already the factor.
+  return exponent === 1 ? damping : Math.pow(damping, exponent);
+}
+
 export interface PhysicsState {
   /** The next update takes the bone where it is and integrates nothing: set by a reset and on a constraint never updated. */
   pending: boolean;
@@ -102,7 +109,7 @@ export function stepRuntimePhysics(r: CorePhysicsRecord, s: PhysicsState, w: Flo
         s.uy = by;
       }
       if (a >= t) {
-        d = Math.pow(r.damping, 60 * t);
+        d = stepDamping(r.damping, t);
         const m = r.massInverse * t;
         const e = r.strength;
         const wind = r.wind * f;
@@ -148,9 +155,12 @@ export function stepRuntimePhysics(r: CorePhysicsRecord, s: PhysicsState, w: Flo
         const lagged = s.rotateLag * shown;
         let rr = Math.atan2(dy + s.ty, dx + s.tx) - ca - (s.rotateOffset - lagged) * mr;
         s.rotateOffset += (rr - Math.ceil(rr * INV_PI2 - 0.5) * PI2) * i;
-        rr = (s.rotateOffset - lagged) * mr + ca;
-        c = Math.cos(rr);
-        sn = Math.sin(rr);
+        // Rotation-only inertia needs no direction until a fixed step runs.
+        if (scaleX || s.remaining >= t) {
+          rr = (s.rotateOffset - lagged) * mr + ca;
+          c = Math.cos(rr);
+          sn = Math.sin(rr);
+        }
         if (scaleX) {
           rr = l * Math.sqrt(w[boneOffset + 0] * w[boneOffset + 0] + w[boneOffset + 2] * w[boneOffset + 2]);
           if (rr > 0) s.scaleOffset += ((dx * c + dy * sn) * i) / rr;
@@ -163,7 +173,7 @@ export function stepRuntimePhysics(r: CorePhysicsRecord, s: PhysicsState, w: Flo
       }
       a = s.remaining;
       if (a >= t) {
-        if (d === -1) d = Math.pow(r.damping, 60 * t);
+        if (d === -1) d = stepDamping(r.damping, t);
         const m = r.massInverse * t;
         const e = r.strength;
         const ax = r.wind * env[0] + r.gravity * env[2];

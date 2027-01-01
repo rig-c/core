@@ -268,7 +268,8 @@ export function solveTwo(
     }
   }
   const signs = (psx < 0 ? -1 : 1) * (psy < 0 ? -1 : 1);
-  const offset = Math.atan2(cy, cx);
+  // atan2 keeps the sign of zero on the positive x axis.
+  const offset = cy === 0 && cx > 0 ? cy : Math.atan2(cy, cx);
   const parentRotation = L[pl + L_ROTATION];
   const parentChange = (a1 - signs * offset) * DEG + (psx < 0 ? 180 : 0) - parentRotation;
   L[pl + L_ROTATION] = parentRotation + wrap180(parentChange) * mix;

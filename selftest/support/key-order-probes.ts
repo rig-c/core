@@ -124,9 +124,9 @@ function readingSiteAt(skeleton: unknown, path: string, object: Record<string, u
   return {
     object,
     previous: () => {
-      const m = /^(.*)\[(\d+)\]$/.exec(path);
-      if (m === null || m[2] === '0') return null;
-      const at = `${m[1]}[${Number(m[2]) - 1}]`;
+      const m = /\[(\d+)\]$/.exec(path);
+      if (m === null || m[1] === '0') return null;
+      const at = `${path.slice(0, m.index)}[${Number(m[1]) - 1}]`;
       const before = kindedObjectAt(skeleton, at);
       return before === null ? null : readingSiteAt(skeleton, at, before);
     },

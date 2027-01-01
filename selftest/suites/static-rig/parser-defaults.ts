@@ -187,6 +187,45 @@ function runParserDefaultCases(say: StaticRigCaseReporter): void {
       'constraint that drives `y` alone the parser never reads `mixX`, so the fallback is 0, and `A48` refused ' +
       'the rebuild the row produced',
   );
+
+  const sequenceProbes = ['plain', 'line\nbreak', 'line\u2028separator'].flatMap((name) => {
+    const sequence = [{ time: 0, delay: 0.25 }, { time: 1 }, { time: 2, delay: 0 }, { time: 3, delay: 0 }];
+    const skeleton = { animations: { [name]: { attachments: { default: { slot: { frames: { sequence } } } } } } };
+    withoutParserDefaults(skeleton);
+    const path = `.animations.${name}.attachments.default.slot.frames.sequence[1]`;
+    const carried = parserReading(PARSER_DEFAULTS['attachment sequence key'], readingSiteAt(skeleton, path, sequence[1]), 'delay');
+    if (carried !== 0.25) return [`${JSON.stringify(name)} reads the first omitted delay as ${carried}`];
+    const written = sequence.map((key) => key.delay ?? 'absent');
+    return JSON.stringify(written) === JSON.stringify([0.25, 'absent', 0, 'absent'])
+      ? []
+      : [`${JSON.stringify(name)} writes delays ${JSON.stringify(written)}`];
+  });
+  say(
+    'S116_A_SEQUENCE_KEEPS_ITS_DELAY_RESET_WHEN_AN_ANIMATION_NAME_CONTAINS_A_LINE_BREAK',
+    sequenceProbes.length === 0,
+    probeDetail(sequenceProbes.length === 0, sequenceProbes, 'plain, newline and U+2028 names all write the reset to 0 and omit the repeated 0'),
+    'The delay carries from the previous key. A name containing a line break is part of the path to that key.',
+  );
+
+  const ownFieldProbes = ['constructor', '__proto__'].flatMap((field) => {
+    const row = { [field]: null };
+    const absent = { object: {}, previous: () => null };
+    const atDefault = { [field]: null };
+    const stated = { [field]: 'written' };
+    withoutParserDefaults({ bones: [atDefault, stated] }, { bone: row });
+    return [
+      ...(parserReading({}, absent, field) === undefined ? [] : [`${field}: read a value absent from both the object and the row`]),
+      ...(parserReading(row, absent, field) === null ? [] : [`${field}: missed the row's fallback`]),
+      ...(!Object.hasOwn(atDefault, field) ? [] : [`${field}: kept the stated default`]),
+      ...(Object.hasOwn(stated, field) && stated[field] === 'written' ? [] : [`${field}: lost the stated nondefault`]),
+    ];
+  });
+  say(
+    'S117_PARSER_DEFAULTS_USE_OWN_FIELDS_FOR_CONSTRUCTOR_AND_PROTO',
+    ownFieldProbes.length === 0,
+    probeDetail(ownFieldProbes.length === 0, ownFieldProbes, 'both names read an own fallback, omit an own default, and keep an own nondefault'),
+    'A field inherited by a JavaScript object is absent from its JSON. Omission compares the written field and its own fallback row.',
+  );
 }
 
 /**

@@ -1858,6 +1858,12 @@ mismatch reason remains in the refusal: no silent substitute is selected by
 this entry. Unknown animation and missing `pageFor` page are `Error`s naming
 the requested name and available names. A forced-core flag keeps the existing
 deferred choice check; it alone does not prove `candidate.choice.core` exists.
+
+`rasterisePiece` needs complete triangles of integer indices into the mesh's
+vertices. Check the named slot and index on refusal. Project to finite pixel
+coordinates and supply matching UVs for each vertex. A non-finite bilinear
+sample reports the offending texel coordinates.
+
 To use a Spine export or `forced: 'spine'`, install the runtime and explicitly
 import `@rig-c/core/render` first; importing `render-shared` never registers it.
 
@@ -5708,6 +5714,12 @@ time, the animation time and the events stay on the steps, so the player keeps
 agreeing with `render` — and left out, a track steps the physics by the step itself,
 exactly as before. Which clock a player with a real clock uses is the player's
 question, and rigc does not answer it.
+
+Pass `'animation'` or `'setup'` as the reset argument to `poseRawAnimation` and
+`poseRawAnimationEach`. The optional `clock` callback on the latter must return
+a finite, nonnegative step. An invalid reset or clock, or overflow of the
+running track or physics time, raises `CoreInputError` before the affected
+pose reaches the visitor. Reduce the step or shorten the walk on overflow.
 
 A player's `adjust` option on `openTrack` or `openTracks` receives
 `(locals, ctx)` (issue #1540). `LocalAdjustContext`, `LocalAdjust`,
@@ -12458,6 +12470,8 @@ and *only at 1* narrows that to the one value the editor leaves it out at — me
 `sack-pro` writes `"mixX": 0, "mixY": 0` on six transform keys, where the parser would
 read an absent `mixY` as that same `0`. *The key before's* is a sequence key's
 `delay`, which the parser carries from the previous key (`lastDelay`).
+An explicit zero after a nonzero delay resets that carry, even when the
+animation name contains a line break.
 
 ⚠️ **What is not a row, and why.**
 
@@ -13756,6 +13770,9 @@ The physics clock is a running sum, never the animation time; constructor option
 time. `physicsTime` exposes that sum. A non-finite or negative delta/clock result
 or an overflow of either clock throws `RuntimeInputError` naming the call.
 The same error names an invalid physics phase, reset target or clock option.
+The first `step` checks the clock callback before resetting physics. If it
+returns an invalid value, the pose and event list stay as they were before
+the call. Correct the clock and retry the step.
 `physicsTranslate(x, y, scope?)` and
 `physicsRotate(x, y, degrees, scope?)` shift the previous origins across every
 physics constraint when `scope` is omitted, or only across the named physics

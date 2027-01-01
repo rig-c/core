@@ -43,25 +43,20 @@
 
 import type { CorePhysicsRecord } from '../../core/constraints_physics.ts';
 import { RuntimeDrawClipper } from '../clip_draw.ts';
-import { freshPhysicsState, resetPhysicsState, stepRuntimePhysics, type PhysicsState } from '../physics.ts';
+import { freshPhysicsState, resetPhysicsState, type PhysicsState } from '../physics.ts';
+import { LOCALS, RuntimeInputError, WORLDS, type RuntimeAnimation, type RuntimeEvent, type RuntimeModel } from '../model.ts';
+import { poseConstraintPass, type ConstraintFrame } from './instance-constraints.ts';
 import {
-  IK_COMPRESS, IK_STRETCH, LOCALS, RuntimeInputError,
-  W_A, W_B, W_C, W_D, WORLDS,
-  type RuntimeAnimation, type RuntimeEvent, type RuntimeIk, type RuntimeModel,
-  type RuntimePath, type RuntimeSlider, type RuntimeTransform,
-} from '../model.ts';
-import { constraintValues } from './constraint-values.ts';
-import { solveOne, solveTwo } from './ik.ts';
-import { solvePath, type PathScratch } from './path-constraint.ts';
+  advanceTrackTime, checkApplyInputs, checkResetTarget, checkRestoreTimes, checkStepClock, checkStepDelta, poseClock,
+} from './instance-input.ts';
+import { poseSliderAttachments } from './instance-slots.ts';
+import type { PathScratch } from './path-constraint.ts';
 import {
   advancedPhysicsTime, checkPhysicsPhase, checkPhysicsScope, physicsTimelines, resetPhysicsValues,
   rotatePhysics, setPhysicsEnvironment, translatePhysics,
 } from './physics-state.ts';
-import { repose } from './repose.ts';
-import { sliderBones, sliderSampleTime } from './slider.ts';
-import { deformValues, sliderDeforms, sliderSlots, slotValues } from './slots.ts';
+import { deformValues, slotValues } from './slots.ts';
 import { collectEvents, poseBoneTimelines } from './timelines.ts';
-import { solveTransform } from './transform-constraint.ts';
 import { computeVertices } from './vertices.ts';
 import { createHierarchyTrig, poseHierarchy } from './world.ts';
 
@@ -150,6 +145,7 @@ export class RuntimePose {
   private readonly clock: ((dt: number) => number) | undefined;
 
   readonly #pathScratch: PathScratch;
+  readonly #constraintFrame: ConstraintFrame;
   readonly #physicsMovement: Float64Array;
   readonly #prepareDeform = (write: boolean): void => {
     this.resetDeform();
@@ -169,12 +165,7 @@ export class RuntimePose {
   constructor(model: RuntimeModel, options: RuntimePoseOptions = {}) {
     this.model = model;
     this.clipping = model.attachments.some(at => at.clip !== undefined) ? new RuntimeDrawClipper(model) : null;
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-      throw new RuntimeInputError('RuntimePose: options must be an object');
-    }
-    const clock = options.clock;
-    if (clock !== undefined && typeof clock !== 'function') throw new RuntimeInputError('RuntimePose: clock must be a function');
-    this.clock = clock;
+    this.clock = poseClock(options);
     this.hasPhysics = model.constraints.some(c => c.kind === 'physics');
     this.physicsStates = model.constraints.map(() => freshPhysicsState());
     this.physicsRecords = model.constraints.map(c => c.kind === 'physics' ? { ...c.setup } : null);
@@ -217,14 +208,6 @@ export class RuntimePose {
     this.pathWorldPts = new Float64Array(mv);
     this.pathChain = new Float64Array(mv > 0 ? mv + 4 : 0);
     this.pathCurveEnds = new Float64Array(mv > 0 ? Math.ceil(mv / 6) + 1 : 0);
-    // Sized by the longest target list (`RuntimeModel.scratch`): a transform may name one bone several times, and every entry is applied and reposed.
-    this.changed = new Int32Array(model.scratch);
-    this.inWorld = new Int32Array(model.scratch);
-    this.changedMark = new Uint8Array(nb);
-    this.inWorldMark = new Uint8Array(nb);
-    this.below = new Uint8Array(nb);
-    this.#allActive = model.active.every(flag => flag === 1);
-    this.visit = new Uint8Array(nb);
     this.#pathScratch = {
       spaces: this.pathSpaces,
       lengths: this.pathLengths,
@@ -233,6 +216,42 @@ export class RuntimePose {
       chain: this.pathChain,
       curveEnds: this.pathCurveEnds,
       segmentEnds: this.pathSegmentEnds,
+    };
+    // Sized by the longest target list (`RuntimeModel.scratch`): a transform may name one bone several times, and every entry is applied and reposed.
+    this.changed = new Int32Array(model.scratch);
+    this.inWorld = new Int32Array(model.scratch);
+    this.changedMark = new Uint8Array(nb);
+    this.inWorldMark = new Uint8Array(nb);
+    this.below = new Uint8Array(nb);
+    this.#allActive = model.active.every(flag => flag === 1);
+    this.visit = new Uint8Array(nb);
+    this.#constraintFrame = {
+      world: this.world,
+      locals: this.locals,
+      cursors: this.cursors,
+      ikMix: this.ikMix,
+      ikSoftness: this.ikSoftness,
+      ikFlags: this.ikFlags,
+      mixes: this.mixes,
+      sliderTime: this.sliderTime,
+      sliderMix: this.sliderMix,
+      sliderAt: this.sliderAt,
+      pathValues: this.pathValues,
+      pathSlotSign: this.pathSlotSign,
+      pathScratch: this.#pathScratch,
+      deform: this.deformBuffer,
+      deformed: this.deformed,
+      transformWorld: this.w,
+      changed: this.changed,
+      inWorld: this.inWorld,
+      changedMark: this.changedMark,
+      inWorldMark: this.inWorldMark,
+      below: this.below,
+      allActive: this.#allActive,
+      visit: this.visit,
+      physicsRecords: this.physicsRecords,
+      physicsStates: this.physicsStates,
+      environment: this.environment,
     };
   }
 
@@ -257,8 +276,7 @@ export class RuntimePose {
    * Unlike setAnimation + apply, restoration never replays the initial interval.
    */
   restore(name: string, trackTime: number, animationTime: number): void {
-    if (!Number.isFinite(trackTime)) throw new RuntimeInputError(`restore: track time ${trackTime} is not finite`);
-    if (!Number.isFinite(animationTime)) throw new RuntimeInputError(`restore: animation time ${animationTime} is not finite`);
+    checkRestoreTimes(trackTime, animationTime);
     this.setAnimation(name);
     this.trackTime = trackTime;
     if (!this.model.restoreEventsFromStart) this.eventTime = animationTime;
@@ -284,9 +302,7 @@ export class RuntimePose {
   apply(t: number, physics: RuntimePhysicsPhase = 'none', delta = 0): void {
     const anim = this.current;
     if (anim === null) throw new RuntimeInputError('apply: no animation is set (setAnimation first)');
-    if (!Number.isFinite(t)) throw new RuntimeInputError(`apply: the time ${t} is not finite`);
-    if (!Number.isFinite(delta) || delta < 0) throw new RuntimeInputError(`apply: physics delta ${delta} is not finite and at or above 0`);
-    checkPhysicsPhase('apply', physics);
+    checkApplyInputs(t, delta, physics);
     const updatesPhysics = physics !== 'none';
     const nextPhysicsTime = updatesPhysics ? advancedPhysicsTime('apply', this.physicsTime, delta) : this.physicsTime;
     this.physicsPhase = physics;
@@ -309,18 +325,17 @@ export class RuntimePose {
   step(dt: number): void {
     const anim = this.current;
     if (anim === null) throw new RuntimeInputError('step: no animation is set (setAnimation first)');
-    if (!Number.isFinite(dt) || dt < 0) throw new RuntimeInputError(`step: delta ${dt} is not finite and at or above 0`);
+    checkStepDelta(dt);
+    const moved = this.clock === undefined ? dt : this.clock(dt);
+    checkStepClock(moved);
+    const trackTime = advanceTrackTime(this.trackTime, dt);
+    advancedPhysicsTime('step', this.physicsTime, moved);
     if (!this.physicsReady && this.hasPhysics) {
-      // Initial physics setup must not consume the event interval of this step.
+      // Only a valid step can reset physics. Preserve its event interval.
       const lastEventTime = this.eventTime;
       this.apply(this.time, 'reset', 0);
       this.eventTime = lastEventTime;
     }
-    const moved = this.clock === undefined ? dt : this.clock(dt);
-    if (!Number.isFinite(moved) || moved < 0) throw new RuntimeInputError(`step: physics clock moved by ${moved}, not finite and at or above 0`);
-    const trackTime = this.trackTime + dt;
-    if (!Number.isFinite(trackTime)) throw new RuntimeInputError(`step: track time ${this.trackTime} plus delta ${dt} is not finite`);
-    advancedPhysicsTime('step', this.physicsTime, moved);
     this.trackTime = trackTime;
     this.apply(anim.duration === 0 ? 0 : trackTime % anim.duration, 'update', moved);
   }
@@ -344,53 +359,16 @@ export class RuntimePose {
   }
 
   private poseConstraints(anim: RuntimeAnimation | null, t: number): void {
-    constraintValues(
-      this.model.constraints, this.cursors, anim, t, this.ikMix, this.ikSoftness, this.ikFlags, this.mixes,
-      this.sliderTime, this.sliderMix, this.pathValues,
+    poseConstraintPass(
+      this.model, this.#constraintFrame, anim, t, this.time, this.physicsTime,
+      this.physicsPhase !== 'none', this.physicsPhase === 'reset',
     );
-    this.solveConstraints();
     this.sliderAttachments();
-  }
-
-  /** Every applied constraint in the document's order, each followed by the update order's repose (`applyConstraints`). */
-  private solveConstraints(): void {
-    const cs = this.model.constraints;
-    const hasPath = this.model.hasPath;
-    for (let k = 0; k < cs.length; k++) {
-      if (hasPath) this.snapSlotBones(k, false);
-      const c = cs[k];
-      if (!c.applied) continue;
-      if (c.kind === 'ik') this.solveIk(c, k);
-      else if (c.kind === 'transform') this.solveTransform(c, k);
-      else if (c.kind === 'slider') this.solveSlider(c, k);
-      else if (c.kind === 'path') this.solvePath(c, k);
-      else if (this.physicsPhase !== 'none' && !this.model.omitPhysics) {
-        const b = c.bones[0];
-        if (stepRuntimePhysics(this.physicsRecords[k]!, this.physicsStates[k], this.world, b * WORLDS, this.model.lengths[b], this.physicsTime, this.physicsPhase === 'reset', this.environment)) {
-          this.changed[0] = this.inWorld[0] = b;
-          this.repose(1, 1);
-        }
-      }
-      if (hasPath) this.snapSlotBones(k, true);
-    }
-  }
-
-  private snapSlotBones(at: number, after: boolean): void {
-    const cs = this.model.constraints;
-    const W = this.world;
-    for (let k = 0; k < cs.length; k++) {
-      const c = cs[k];
-      if (c.kind !== 'path' || c.slotEventAt !== at || c.slotEventAfter !== after || (k === at && !after)) continue;
-      const sb = c.slotBone * WORLDS;
-      this.pathSlotSign[k] = W[sb + W_A] * W[sb + W_D] - W[sb + W_B] * W[sb + W_C] > 0 ? 1 : -1;
-    }
   }
 
   /** Reset where the consumer starts: the setup pose or animation pose zero. */
   resetPhysics(at: 'setup' | 'animation' = 'animation'): void {
-    if (at !== 'setup' && at !== 'animation') {
-      throw new RuntimeInputError(`resetPhysics: target ${String(at)} must be "setup" or "animation"`);
-    }
+    checkResetTarget(at);
     if (at === 'animation' && this.current === null) {
       // Keep apply's refusal, but leave the clocks and springs intact.
       throw new RuntimeInputError('apply: no animation is set (setAnimation first)');
@@ -435,65 +413,8 @@ export class RuntimePose {
     if (resets) this.physicsLast = t;
   }
 
-  private solveSlider(c: RuntimeSlider, k: number): void {
-    const alpha = this.sliderMix[k];
-    if (alpha === 0) return;
-    const at = this.model.sliderAsTrack ? this.time : sliderSampleTime(c, this.sliderTime[k], this.world, this.locals);
-    this.sliderAt[k] = at;
-    if (this.physicsPhase !== 'none') {
-      physicsTimelines(
-        c.animation.physics, this.model.constraints, this.physicsRecords, this.physicsStates, this.cursors,
-        at, alpha, c.setup.additive, false, undefined, this.physicsTime,
-      );
-    }
-    sliderBones(c, at, alpha, this.locals, this.model.setup, this.cursors);
-    for (let q = 0; q < c.bones.length; q++) this.changed[q] = c.bones[q];
-    if (c.bones.length > 0) this.repose(c.bones.length, 0);
-  }
-
-  private solvePath(c: RuntimePath, k: number): void {
-    const n = solvePath(
-      this.model, c, k, this.world, this.pathValues, this.pathSlotSign,
-      this.#pathScratch, this.deformBuffer, this.deformed, this.changed, this.inWorld,
-    );
-    if (n > 0) this.repose(n, n);
-  }
-
   private sliderAttachments(): void {
-    const cs = this.model.constraints;
-    for (let k = 0; k < cs.length; k++) {
-      const c = cs[k], alpha = this.sliderMix[k];
-      if (c.kind !== 'slider' || !c.applied || alpha === 0) continue;
-      const t = this.sliderAt[k];
-      sliderSlots(c, this.model, t, alpha, this.shown, this.drawOrder, this.light, this.dark, this.deformed, this.cursors, this.#prepareDeform);
-      sliderDeforms(c, this.model, t, alpha, this.shown, this.deformBuffer, this.deformed, this.cursors, this.#prepareDeform);
-    }
-  }
-
-  private solveIk(c: RuntimeIk, k: number): void {
-    const mix = this.ikMix[k];
-    if (mix === 0) return;
-    const flags = this.ikFlags[k];
-    if (c.bones.length === 1) {
-      solveOne(this.model, this.locals, this.world, c.bones[0], c.target, mix, (flags & IK_COMPRESS) !== 0, (flags & IK_STRETCH) !== 0, c.scaleY);
-      this.changed[0] = c.bones[0];
-      this.repose(1, 0);
-    } else if (solveTwo(this.model, this.locals, this.world, c, mix, this.ikSoftness[k], flags)) {
-      this.changed[0] = c.bones[0];
-      this.repose(1, 0);
-    }
-  }
-
-  private solveTransform(c: RuntimeTransform, k: number): void {
-    const n = solveTransform(c, k, this.mixes, this.locals, this.world, this.w, this.changed, this.inWorld);
-    if (n > 0) this.repose(n, c.localTarget ? 0 : n);
-  }
-
-  private repose(nChanged: number, nInWorld: number): void {
-    repose(
-      this.model, this.world, this.locals, this.changed, this.inWorld,
-      this.changedMark, this.inWorldMark, this.below, this.visit, this.#allActive, nChanged, nInWorld,
-    );
+    poseSliderAttachments(this.model, this, this.sliderMix, this.sliderAt, this.deformBuffer, this.deformed, this.cursors, this.#prepareDeform);
   }
 
   /** Reset the flags and values at most once per pose, before the first write that needs it. */

@@ -94,13 +94,13 @@
  * survey's interface to its posers, the core's poser and the survey off a
  * model document — is `./deformsurvey.ts`, moved there unchanged so that
  * A39's model-side supplier can reach the survey without reaching spine-core.
- * This file is spine-core's reader and poser and the entries that choose
- * between the two, and re-exports every name it exported before.
+ * This file supplies the runtime classes and pose recipes. The survey reads
+ * the parsed structure in `./deformmeasure/structure.ts` and the posed mesh
+ * in `./deformmeasure/mesh-pose.ts`. The survey entries and re-exports stay here.
  */
 import {
   AnimationState,
   AnimationStateData,
-  type Attachment,
   AtlasAttachmentLoader,
   type Bone,
   type CurveTimeline,
@@ -121,23 +121,15 @@ import {
   Slider,
   SliderData,
   TextureAtlas,
-  type Timeline,
 } from '@esotericsoftware/spine-core';
 // #969: the core's side of the seam — the model document read.
 import { readModel } from './core/index.ts';
 // #1019: what the survey reads of the skeleton's structure, and the model document's reading of it.
-import {
-  modelStructure,
-  type SurveyAnimation,
-  type SurveyCurve,
-  type SurveyDeformTimeline,
-  type SurveyMesh,
-  type SurveySkin,
-  type SurveySlider,
-  type SurveyStructure,
-} from './deformstructure.ts';
+import { modelStructure, type SurveyStructure } from './deformstructure.ts';
+import { spinePose } from './deformmeasure/mesh-pose.ts';
+import { runtimeStructure, type RuntimeLinks } from './deformmeasure/structure.ts';
 // Issue #1025 (cut 4c-3): the half of the survey that names no runtime class.
-import { BEZIER_POINTS, corePoser, surveyCombinationsWith, surveyWith, type CombinedSurveyPoser, type DeformSurvey, type DialField, type ShownReading, type SurveyPose } from './deformsurvey.ts';
+import { corePoser, surveyCombinationsWith, surveyWith, type CombinedSurveyPoser, type DeformSurvey, type DialField } from './deformsurvey.ts';
 import type { DeformSliderCombination } from './types.ts';
 // Issue #1052: the choice of reader and poser over a build is `./deformbuild.ts`'s, where an entry that links nothing of
 // the runtime can load it; this file's half of it — the survey through spine-core — is registered into the seam below.
@@ -359,305 +351,18 @@ export function curveStorage(timeline: CurveTimeline): ArrayLike<number> {
   return (timeline as unknown as { curves: ArrayLike<number> }).curves;
 }
 
-/**
- * The mesh's world vertices with one deform array written into the slot.
- *
- * The array is copied rather than aliased: for an unweighted attachment with no
- * `vertices` on its key, `SkeletonJson` stores the ATTACHMENT'S OWN setup array
- * as that key's deform, and handing the runtime a live reference to it would let
- * a later write edit the mesh itself.
- */
-function worldWithDeform(
-  posed: Skeleton,
-  slotIndex: number,
-  attachment: MeshAttachment,
-  deform: ArrayLike<number>,
-): Float32Array {
-  const count = attachment.worldVerticesLength;
-  const slot = posed.slots[slotIndex];
-  const array = slot.appliedPose.deform;
-  array.length = deform.length;
-  for (let i = 0; i < deform.length; i++) array[i] = deform[i];
-  const world = new Float32Array(count);
-  attachment.computeWorldVertices(posed, slot, 0, count, world, 0, 2);
-  array.length = 0;
-  return world;
-}
-
-/**
- * What one slot shows of one mesh at the pose it is currently in, and at what
- * alpha — with no opinion about whether that is a reason for anything.
- *
- * `alpha` is `slot.color.a × attachment.color.a`, which is the product
- * `src/render.ts` builds a piece's tint from; it is 0 when the slot shows some
- * other attachment, because then none of this mesh is on screen. The skeleton's
- * own colour is deliberately not a factor: it is runtime state a consumer sets,
- * not something the skeleton data can say, and `src/render.ts` does not read it
- * either.
- */
-function shownAt(posed: Skeleton, slotIndex: number, attachment: MeshAttachment): ShownReading {
-  const pose = posed.slots[slotIndex]?.appliedPose;
-  const shown: Attachment | null = pose?.attachment ?? null;
-  // The same comparison `DeformTimeline.applyToSlot` makes before it writes
-  // anything, so "shown" here means exactly "the runtime deforms it here".
-  const showsThisMesh = shown !== null && shown.timelineAttachment === attachment;
-  const slotAlpha = pose?.color.a ?? 0;
-  const attachmentAlpha = shown instanceof MeshAttachment ? shown.color.a : 1;
-  return {
-    shown: shown?.name ?? null,
-    showsThisMesh,
-    slotAlpha,
-    attachmentAlpha,
-    alpha: showsThisMesh ? slotAlpha * attachmentAlpha : 0,
-  };
-}
-
-/**
- * Which skin holds this attachment, and under which placeholder — the other two
- * thirds of the `skin/slot/attachment` triple the format keys a deform timeline
- * on, and the triple `explain` already prints for the timeline itself.
- *
- * ⚠️ Recovered by identity rather than by name. A `DeformTimeline` carries the
- * attachment it RESOLVED to and neither the skin it came out of nor the
- * placeholder it was written as, and those two are not the same string in
- * general: a skin puts its own attachment behind a shared placeholder, which is
- * the whole point of skins. So the scan compares the attachment object, and the
- * placeholder printed is the one the spec wrote.
- *
- * ⭐ The `Skin` it found comes back with the name, because that object is what
- * the pose wears (`skeletonUnderSkin`, issue #583). Handing the pose the name
- * instead would resolve it again through `SkeletonData.findSkin`, which returns
- * the FIRST skin of that name — a second resolution that can land somewhere else
- * on a skeleton declaring two, and land there silently.
- *
- * `holder` is `null` only when no skin carries this attachment at all. Nothing
- * reaches that through `SkeletonJson`, which resolves a deform timeline's
- * attachment out of a skin before it can build the timeline, so it is the
- * defensive branch and not a case: the pose then wears nothing and behaves
- * exactly as every pose here did before #583.
- */
-function placementOf(
-  data: SkeletonData,
-  slotIndex: number,
-  attachment: Attachment,
-): { skin: string; holder: Skin | null; placeholder: string } {
-  for (const skin of [data.defaultSkin, ...data.skins]) {
-    if (!skin) continue;
-    const entries: Array<{ placeholder: string; attachment: unknown }> = [];
-    skin.getAttachmentsForSlot(slotIndex, entries as Parameters<typeof skin.getAttachmentsForSlot>[1]);
-    for (const entry of entries) {
-      if (entry.attachment === attachment) return { skin: skin.name, holder: skin, placeholder: entry.placeholder };
-    }
-  }
-  return { skin: 'default', holder: null, placeholder: attachment.name };
-}
-
-// --- #1019 the runtime's reading of the structure: begin ---
-//
-// `src/deformstructure.ts` states what the survey reads of a skeleton's
-// structure and gives the model document's reading of it. This is the other
-// one — the survey's reads as they always were, off spine-core's parsed
-// `SkeletonData`, moved behind the interface unchanged — and the spine-core
-// poser over the same objects. The two are made together because the poser
-// needs the parsed objects the handles stand for: a handle the model
-// document's reader made carries none, and is refused here by name.
-
-/** The parsed objects behind the runtime reader's handles — what spine-core's poser is handed. */
-interface RuntimeLinks {
-  skin(handle: SurveySkin | null): Skin | null;
-  mesh(handle: SurveyMesh): MeshAttachment;
-  slider(handle: SurveySlider): SliderData;
-}
-
-/**
- * The slot timelines' key times on `slots` — every timeline carrying a
- * `slotIndex`, duck-typed (see `scanDeformSpan`'s visibility split).
- *
- * ⭐ Duck-typed rather than matched against a list of classes, because a list
- * is a thing that goes stale when the format grows a timeline and the failure
- * would be silent.
- */
-function visibilityKeyTimes(timelines: readonly Timeline[], slots: ReadonlySet<number>): number[] {
-  const times: number[] = [];
-  for (const timeline of timelines) {
-    const carrier = timeline as unknown as { slotIndex?: unknown };
-    if (typeof carrier.slotIndex !== 'number' || !slots.has(carrier.slotIndex)) continue;
-    const entries = timeline.getFrameEntries();
-    for (let i = 0; i < timeline.getFrameCount(); i++) times.push(timeline.frames[i * entries]);
-  }
-  return times;
-}
-
-/**
- * spine-core's parsed skeleton read as the survey's structure, and posed by
- * spine-core — the survey as it always was (the section's note).
- */
-function runtimeSide(data: SkeletonData): { structure: SurveyStructure; poser: CombinedSurveyPoser; links: RuntimeLinks } {
-  const skins = new Map<Skin, SurveySkin>();
-  const skinBack = new Map<SurveySkin, Skin>();
-  const skinOf = (skin: Skin | null): SurveySkin | null => {
-    if (skin === null) return null;
-    let handle = skins.get(skin);
-    if (handle === undefined) {
-      handle = { name: skin.name };
-      skins.set(skin, handle);
-      skinBack.set(handle, skin);
-    }
-    return handle;
-  };
-  const meshes = new Map<MeshAttachment, SurveyMesh>();
-  const meshBack = new Map<SurveyMesh, MeshAttachment>();
-  const meshOf = (attachment: MeshAttachment, slotIndex: number): SurveyMesh => {
-    const already = meshes.get(attachment);
-    if (already !== undefined) return already;
-    const placed = placementOf(data, slotIndex, attachment);
-    const handle: SurveyMesh = {
-      name: attachment.name,
-      triangles: attachment.triangles,
-      worldVerticesLength: attachment.worldVerticesLength,
-      weighted: attachment.bones !== null,
-      timelineSlots: attachment.timelineSlots,
-      record: placed.holder === null ? null : { skin: placed.skin, slot: data.slots[slotIndex]?.name ?? `#${slotIndex}`, placeholder: placed.placeholder },
-    };
-    meshes.set(attachment, handle);
-    meshBack.set(handle, attachment);
-    return handle;
-  };
-  const deformOf = (timeline: DeformTimeline): SurveyDeformTimeline => {
-    const attachment = timeline.attachment;
-    const mesh = attachment instanceof MeshAttachment ? meshOf(attachment, timeline.slotIndex) : null;
-    return {
-      slotIndex: timeline.slotIndex,
-      mesh,
-      frames: timeline.frames,
-      vertices: (frame) => timeline.vertices[frame],
-      curve: (frame): SurveyCurve => {
-        const curves = curveStorage(timeline);
-        const code = curves[frame];
-        // 1 is STEPPED and 0 LINEAR; 2 + i is BEZIER, its sampled points starting at `i`.
-        if (code === 1) return { kind: 'stepped' };
-        if (code === 0) return { kind: 'linear' };
-        const points: number[] = [];
-        for (let i = code - 2, n = code - 2 + BEZIER_POINTS * 2; i < n; i++) points.push(curves[i]);
-        return { kind: 'bezier', points };
-      },
-      placement: () => {
-        const placed = placementOf(data, timeline.slotIndex, attachment);
-        return { skin: placed.skin, holder: skinOf(placed.holder), placeholder: placed.placeholder };
-      },
-    };
-  };
-  const animations: SurveyAnimation[] = data.animations.map((anim) => ({
-    name: anim.name,
-    deforms: anim.timelines.flatMap((timeline) => (timeline instanceof DeformTimeline ? [deformOf(timeline)] : [])),
-    slotKeyTimes: (slots) => visibilityKeyTimes(anim.timelines, slots),
-  }));
-  const sliderBack = new Map<SurveySlider, SliderData>();
-  const sliders: SurveySlider[] = [];
-  for (const constraint of data.constraints) {
-    if (!(constraint instanceof SliderData)) continue;
-    // The animation and the property are read when they are used, as they always were: only a slider with an
-    // animation is planned, and only one with a bone has a property — a bone-less one's is not set at all.
-    const handle: SurveySlider = {
-      name: constraint.name,
-      mix: constraint.setupPose.mix,
-      animation: constraint.animation?.name ?? '',
-      get duration() {
-        return constraint.animation.duration;
-      },
-      bone: constraint.bone?.name ?? null,
-      local: constraint.local,
-      get stated() {
-        return readerField(constraint.property);
-      },
-      get reader() {
-        return constraint.property.constructor.name;
-      },
-      get from() {
-        return constraint.property.offset;
-      },
-      to: constraint.offset,
-      scale: constraint.scale,
-      loop: constraint.loop,
-    };
-    sliders.push(handle);
-    sliderBack.set(handle, constraint);
-  }
-  const structure: SurveyStructure = {
-    skins: [data.defaultSkin, ...data.skins].flatMap((k, i, all) => (k !== null && all.indexOf(k) === i ? [skinOf(k) as SurveySkin] : [])),
-    animations,
-    sliders,
-    slotName: (index) => data.slots[index]?.name ?? `#${index}`,
-    skinsNamed: (name) => data.skins.filter((k) => k.name === name).length,
-  };
-  const foreign = (what: string): Error => new Error(`internal: spine-core's poser was handed a ${what} another reader made — it poses the parsed skeleton's own objects`);
-  const links: RuntimeLinks = {
-    skin: (handle) => {
-      if (handle === null) return null;
-      const skin = skinBack.get(handle);
-      if (skin === undefined) throw foreign(`skin "${handle.name}"`);
-      return skin;
-    },
-    mesh: (handle) => {
-      const mesh = meshBack.get(handle);
-      if (mesh === undefined) throw foreign(`mesh "${handle.name}"`);
-      return mesh;
-    },
-    slider: (handle) => {
-      const slider = sliderBack.get(handle);
-      if (slider === undefined) throw foreign(`slider "${handle.name}"`);
-      return slider;
-    },
-  };
-  return { structure, poser: spinePoser(data, links), links };
-}
-// --- #1019 the runtime's reading of the structure: end ---
-
-/** A live spine-core skeleton, read the way the survey always read it. */
-function spinePose(skeleton: Skeleton, links: RuntimeLinks): SurveyPose {
-  return {
-    under: () => skeleton.skin?.name ?? null,
-    shownAt: (slotIndex, handle) => shownAt(skeleton, slotIndex, links.mesh(handle)),
-    deformed: (slotIndex, handle) => {
-      const attachment = links.mesh(handle);
-      const count = attachment.worldVerticesLength;
-      const world = new Float32Array(count);
-      attachment.computeWorldVertices(skeleton, skeleton.slots[slotIndex], 0, count, world, 0, 2);
-      return world;
-    },
-    plain: (slotIndex, handle) => {
-      const attachment = links.mesh(handle);
-      const count = attachment.worldVerticesLength;
-      const slot = skeleton.slots[slotIndex];
-      slot.appliedPose.deform.length = 0;
-      const world = new Float32Array(count);
-      attachment.computeWorldVertices(skeleton, slot, 0, count, world, 0, 2);
-      return world;
-    },
-    withDeform: (slotIndex, handle, deform) => worldWithDeform(skeleton, slotIndex, links.mesh(handle), deform),
-    rows: (slotIndex, handle, deform) => {
-      const attachment = links.mesh(handle);
-      const slot = skeleton.slots[slotIndex];
-      const array = slot.appliedPose.deform;
-      const kept = [...array];
-      if (deform === 'cleared') array.length = 0;
-      else if (deform !== 'posed') {
-        array.length = deform.length;
-        for (let i = 0; i < deform.length; i++) array[i] = deform[i];
-      }
-      const out = new Array<number>(attachment.worldVerticesLength);
-      attachment.computeWorldVertices(skeleton, slot, 0, attachment.worldVerticesLength, out, 0, 2);
-      array.length = kept.length;
-      for (let i = 0; i < kept.length; i++) array[i] = kept[i];
-      return out;
-    },
-  };
+function runtimeSide(data: SkeletonData): { structure: SurveyStructure; poser: CombinedSurveyPoser } {
+  const { structure, links } = runtimeStructure(data, { MeshAttachment, DeformTimeline, SliderData, curveStorage, readerField });
+  return { structure, poser: spinePoser(data, links) };
 }
 
 /** The survey's poses through spine-core — the recipes the survey has always taken (`poseAt`; the dial below). */
-function spinePoser(data: SkeletonData, links: RuntimeLinks): CombinedSurveyPoser {
+function spinePoser(
+  data: SkeletonData,
+  links: RuntimeLinks<MeshAttachment, SliderData>,
+): CombinedSurveyPoser {
   return {
-    track: (skin, animation, time) => spinePose(poseAt(data, links.skin(skin), animation, time), links),
+    track: (skin, animation, time) => spinePose(poseAt(data, links.skin(skin), animation, time), links, MeshAttachment),
     combination: (skin, inputs) => {
       const skeleton = skeletonUnderSkin(data, links.skin(skin));
       skeleton.setupPose();
@@ -682,7 +387,7 @@ function spinePoser(data: SkeletonData, links: RuntimeLinks): CombinedSurveyPose
         const sample = loop && animation.duration === 0 && instance.bone !== null ? 0 : time;
         applied.set(name, loop && animation.duration !== 0 ? sample % animation.duration : sample);
       }
-      return { pose: spinePose(skeleton, links), applied };
+      return { pose: spinePose(skeleton, links, MeshAttachment), applied };
     },
     dial: (skin, handle) => {
       const slider = links.slider(handle);
@@ -708,7 +413,7 @@ function spinePoser(data: SkeletonData, links: RuntimeLinks): CombinedSurveyPose
           if (slider.local) bone.appliedPose.validateLocalTransform(skeleton);
           return { read: slider.property.value(skeleton, bone.appliedPose, slider.local, DIAL_ZERO_OFFSETS), applied: instance.appliedPose.time };
         },
-        pose: () => spinePose(skeleton, links),
+        pose: () => spinePose(skeleton, links, MeshAttachment),
       };
     },
   };

@@ -136,6 +136,50 @@ export function runReportControls(faithful: CheckReport): number {
   refusal('CH1977B20_DUPLICATE_ROSTER', (r) => { r.chains.push(r.chains[0]); },
     `chains[${base.chains.length}].name: found ${JSON.stringify(base.chains[0].name)}, expected a unique name in this list`);
 
+  refusal('C53_REPORT_REFUSES_AN_UNKNOWN_FRAMING_SCOPE', (r) => {
+    Object.assign(r, { framingScope: 'constructor' });
+  }, 'framingScope: found "constructor", expected per-shot or shared');
+  refusal('C54_REPORT_REFUSES_UNKNOWN_TOP_LEVEL_FRAMING', (r, a) => {
+    Object.assign(r, { viewport: a.viewport, framing: '__proto__' });
+  }, 'framing: found "__proto__", expected candidate-pixels, frames-viewport or viewport-flag');
+  refusal('C55_REPORT_REFUSES_UNKNOWN_PER_SHOT_FRAMING', (r, a) => {
+    Object.assign(r, { framingScope: 'per-shot', framing: null, viewport: null });
+    Object.assign(a, { framing: 'constructor' });
+  }, 'animations[0].framing: found "constructor", expected candidate-pixels, frames-viewport or viewport-flag');
+  const unpaired = anim.frames.reduce((max, frame) => Math.max(max, frame.index), -1) + 1;
+  refusal('C56_REPORT_REFUSES_A_WORST_FRAME_THAT_WAS_NEVER_COMPARED', (_, a) => {
+    a.worstMae = 4;
+    a.worstMaeFrame = unpaired;
+  }, `animations[0].worstMaeFrame: found ${unpaired}, expected a compared frame index`);
+  refusal('C57_REPORT_REFUSES_INHERITED_FRAME_MEASUREMENTS', (_, a) => {
+    const frame = a.frames[0];
+    Object.setPrototypeOf(frame, { mae: frame.mae });
+    Reflect.deleteProperty(frame, 'mae');
+  }, 'animations[0].frames[0].mae: found undefined, expected a finite number');
+  refusal('C58_REPORT_REFUSES_DUPLICATE_FRAME_INDICES', (_, a) => {
+    a.frames.push({ ...a.frames[0] });
+    a.compared = a.frames.length;
+  }, `animations[0].frames[${anim.frames.length}].index: found ${first.index}, expected a unique frame index in this set`);
+  refusal('C59_REPORT_REFUSES_AN_EXACT_SENTINEL_ON_NONZERO_WORST_MAE', (_, a) => {
+    a.worstMae = 4;
+    a.worstMaeFrame = -1;
+  }, 'animations[0].worstMaeFrame: found -1, expected a compared frame index for nonzero worstMae');
+
+  const still = structuredClone(base);
+  const shot = still.animations[0];
+  const index = Math.max(shot.candidateFrames, unpaired);
+  shot.frames = [{ ...shot.frames[0], index, mae: 4, change: null }];
+  shot.compared = shot.referenceFrames = 1;
+  shot.candidateFrames = index + 1;
+  shot.worstMae = 4;
+  shot.worstMaeFrame = shot.worstDriftFrame = index;
+  shot.changePairs = shot.changeDisagreements = 0;
+  shot.worstChangeFrame = -1;
+  const worst = `worst 4.00 at f${String(index).padStart(4, '0')}`;
+  const kept = checkLines(still).some((line) => line.includes(worst));
+  bad += reportCase('C52_A_MEASURED_WORST_FRAME_IS_PRINTED', kept, `expected ${JSON.stringify(worst)}, found: ${kept}`,
+    'a reference may keep one late still, so a valid compared frame index can exceed the number of rows');
+
   // These names are data. A chain recurring across sets must still roll up once.
   const oldName = anim.chains[0].chain;
   base.chains = base.chains.map(c => c.name === oldName ? { ...c, name: '__proto__' } : c);

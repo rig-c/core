@@ -485,7 +485,7 @@ an agent host looks for them, scanning `PACKAGE_ROOT/skills` and every
 shipping `skills/<name>/SKILL.md` that resolves by `realpathSync` into `@rig-c/*` or
 declares a `github.com/rig-c/` `repository` in `package.json` — never by directory
 name alone) reachable from the project's `node_modules`, and
-reporting `[<package>]` on each line. Run it through the
+reporting `[<package>]` on each line. A `SKILL.md` marker must resolve to a regular file. Run it through the
 project's own install — `bun rigc skills install` — so the links point into that
 project's `node_modules/rig-c/skills/` (or `node_modules/@rig-c/core/skills/`) and
 its sibling packages; in a
@@ -515,6 +515,11 @@ resolves to <path>` (or `to nothing`), and under `--copy` `a directory that is n
 the package's copy (<file> differs)`. A link to the package's own folder is not in
 the way however it is spelled, so an absolute link somebody else made is kept and
 reported `already linked`.
+
+`--copy` copies a linked skill folder as a directory. Nested links remain links.
+A link in place of a copied file differs even if its target has the same bytes.
+If the destination resolves inside a source skills directory or skill folder,
+the command exits 1 before writing. Choose a separate directory with `--dir`.
 
 `review` is the third, and it is a launcher: its body is the `rig-review` bin of
 `@rig-c/review`, a separate package rigc does not depend on and **never installs**.
@@ -5843,8 +5848,12 @@ to that constraint's step, or `null` when it has never been evaluated. In
 particular composed tracks before `start()` and inactive constraints have no
 evaluated values. Returning resolved setup defaults there would invent a pose:
 the parser has read them, but the integrator has not used them. A single track
-evaluates pose 0 when opened, including under `reset: 'setup'`. Setting or
-clearing changes `override` immediately, while `effective` keeps describing the
+evaluates pose 0 when opened, including under `reset: 'setup'`. A nested
+`step` or a step that would overflow track time throws `CoreInputError` before
+that call advances the track. If a custom physics clock overflows after the
+step has begun, reopen the refused track.
+
+Setting or clearing changes `override` immediately, while `effective` keeps describing the
 previous evaluation until the next pose. No reset or fake evaluation is done to
 fill a readout. Values omitted by the author come from the existing resolved
 records; this API defines no second default table.
@@ -6505,7 +6514,8 @@ and never on `(0, 90°)` when `|A₀ / A_axis| ≥ 1`) rather than `tan t = A₀
 (§3.4.5) with `asin`, so the reported ceiling stays the exact angle `A39` fires at;
 mixing `"narrowing": false` and the default (`true`) on the same attachment and axis
 is refused (`CE_COMPILE_DEFORM_TURN_NARROWING_MIXED`), because one attachment and axis
-cannot have both the `asin` and `atan` ceilings at once.
+cannot have both the `asin` and `atan` ceilings at once. The narrowing check
+compares skin, slot and attachment names separately, even when they contain `/`.
 
 Six things this construct is bounded by, and each one is a refusal rather than a
 convention:
@@ -8122,7 +8132,7 @@ Fix A00 and run it again.
 
 | Assertion | Profile | What tripped it, and where to fix it |
 | --- | --- | --- |
-| <a id="A00_MODEL_READ"></a>`A00_MODEL_READ` | both | **Printed only by `cli_core.ts build` and `repack`**, where it runs before every other rule and its line leads the lines of its verdict; `cli.ts` never prints it, because there the parse is `A00_ROUNDTRIP_PARSE`'s. rigc's own reader of the model document (`readModel`) refused the `skeleton.model.json` this build compiled — the model side's parse, and like A00 the row to read first: when it fails, `A00_MODEL_REGIONS_ON_PAGES` **SKIPs** naming it and every registry rule of the model side **SKIPs** with *the model side read no document to measure*. The detail is the reader's own sentence, naming each path it refused, the value there and what it must be: `the model document: 1 problem(s): skins[0] "default".attachments["torso"]["torso"]: width is "wide", not a finite number`, `spec is "rigc-compiled/9", not "rigc-compiled/3" (…)`, `section "rig" is missing`, or `… in the rig section the model side reads its declarations from: rig.archetype is 7, not a string`. ⚠️ **No file of yours reaches it, written or edited**: the document it reads is the one the compiler just wrote in the same process, before anything is on disk, and `validate` on this entry refuses a rigc build rather than reading one (`RC36`). So a FAIL here is the compiler writing a document its own reader refuses — a rigc fault, whatever the spec says. Report it with the rig spec, the motion spec, the manifest and art if the build used them, and the command line. Not one of the registry's assertions: it is one of the two rows that make a core-entry summary total two more than `cli.ts`'s (§5.2 above) |
+| <a id="A00_MODEL_READ"></a>`A00_MODEL_READ` | both | **Printed only by `cli_core.ts build` and `repack`**, where it runs before every other rule and its line leads the lines of its verdict; `cli.ts` never prints it, because there the parse is `A00_ROUNDTRIP_PARSE`'s. rigc's own reader of the model document (`readModel`) refused the `skeleton.model.json` this build compiled — the model side's parse, and like A00 the row to read first: when it fails, `A00_MODEL_REGIONS_ON_PAGES` **SKIPs** naming it and every registry rule of the model side **SKIPs** with *the model side read no document to measure*. The detail is the reader's own sentence, naming each path it refused, the value there and what it must be: `the model document: 1 problem(s): skins[0] "default".attachments["torso"]["torso"]: width is "wide", not a finite number`, `spec is "rigc-compiled/9", not "rigc-compiled/3" (…)`, `section "rig" is missing`, or `… in the rig section the model side reads its declarations from: rig.archetype is 7, not a string`. IK and transform targets require known fields and dense lists. Within an animation, each IK or transform constraint has at most one target entry and its key times must still increase at Float32 precision. Repeated bone and slot targets remain legal. ⚠️ **No file of yours reaches it, written or edited**: the document it reads is the one the compiler just wrote in the same process, before anything is on disk, and `validate` on this entry refuses a rigc build rather than reading one (`RC36`). So a FAIL here is the compiler writing a document its own reader refuses — a rigc fault, whatever the spec says. Report it with the rig spec, the motion spec, the manifest and art if the build used them, and the command line. Not one of the registry's assertions: it is one of the two rows that make a core-entry summary total two more than `cli.ts`'s (§5.2 above) |
 | <a id="A00_MODEL_REGIONS_ON_PAGES"></a>`A00_MODEL_REGIONS_ON_PAGES` | both | **Printed only by `cli_core.ts build` and `repack`**, run second, after `A00_MODEL_READ`. A record of the document that draws through an atlas region — a region, a mesh or a linked mesh, every frame of a `sequence` by its numbered name — resolves through a region no page of the document holds, or states that the build had no rectangle for it: `skin "default" slot "torso" placeholder "torso": resolves through the region "torso_typo", which no page of the document holds`, beside `…: the region record's atlas is null — the build had no rectangle for "torso_typo", and a runtime loading it finds no region`. **The rig spec reaches this one**: an attachment with no `image`, its `width` and `height` given, whose `path` names a region the build atlases no art for. `A08_REGION_NAMES_MATCH_ATTACHMENTS` fails on the same record with the attachment's own name, and the round trip refuses the same build at A08 and `A00_ROUNDTRIP_PARSE`. Change the attachment's `path` in the rig spec to a region the build has — a PNG under `images`, or a region of the `--atlas-in` pack — or give it the `image` it draws. Two more shapes it prints are documents a build of this rigc does not write, so on `build` they are a rigc fault, reported as for `A00_MODEL_READ`: `the document is rigc-compiled/1, which states no pages, …` and `the model document's sequences: … start is "x", not a whole number of at least 0`. **SKIP** when `A00_MODEL_READ` refused the document (it names that row), and when no record draws through a region — a rig with no region, mesh or linked-mesh attachment. Not one of the registry's assertions, for the reason the row above gives |
 | <a id="A00_ROUNDTRIP_PARSE"></a>`A00_ROUNDTRIP_PARSE` | both | `spine-core` could not parse the skeleton or the atlas. Almost everything else in the report is downstream of this one — fix it first. When it fails, every rule that reads the loaded skeleton or the loaded atlas reports **SKIP** saying so by name, so the row count stays at the full registry and the summary's *measured* figure tells you how little was actually asked. ⚠️ **Two rules run before it and can be upstream of it**: `A31_DRAW_ORDER_OFFSETS_RESOLVE`, because a bad draw-order key makes the loader spin rather than return, and `A08_REGION_NAMES_MATCH_ATTACHMENTS`, because a `path` naming no region makes it throw. The round trip is still attempted either way; when the loader refuses a path A08 has already refused, this row **defers** to A08 by name instead of restating the miss in the parser's poorer words Under `cli_core.ts build`, which links none of spine-core, it is a **SKIP** naming spine-core — the one rule of the registry that entry does not run. The entry that links spine-core runs it on `build` and `validate`: installed, the same `rigc` once `@esotericsoftware/spine-core` is installed beside the package; from a clone, `bun cli.ts` (`RC28`). |
 | <a id="A01_NO_LEGACY_TOPLEVEL_CONSTRAINT_ARRAYS"></a>`A01_NO_LEGACY_TOPLEVEL_CONSTRAINT_ARRAYS` | both | a 4.1/4.2-shaped `ik`/`transform`/`path`/`physics`/`slider` array. rigc emits the 4.3 `constraints` array, so this normally means hand-edited JSON Under `cli_core.ts build` the same clause runs over the text the emitter wrote and prints this line in the same words (`RC28`). |
@@ -10780,6 +10790,11 @@ plays what the fit found**, and it belongs before the measures rather than after
 of them.
 
 ### 9.2 Reading the table
+
+When formatting a saved report, `checkLines` requires each set to carry its own
+`animation` and `candidateAnimation` fields, each a string or `null`. Two nulls
+mean setup pose. A named animation with a null candidate has no match.
+An invalid or missing field raises `CheckError` with its path before printing.
 
 ```
   framed to  256x116px  0.116677 px/unit  world x[-782.1 .. 1412.0] y[-794.7 .. 199.5]  (fitted to the candidate's own drawn pixels)
@@ -13890,3 +13905,9 @@ A missing UV entry raises `REDUCE_UV_RANGE`. A missing point, weight list or
 binding raises `REDUCE_INPUT_MISSING`, as do coordinates that overflow the
 triangle area band in Spine world. Supply each indexed value and check the
 drawing units and frame before measuring again.
+
+For `skinning`, state the envelope fields and `maxResidual` directly, including
+an explicit `null` for an undeclared bound. Each deform timeline needs an
+animation name, its own attachment reference (`skin`, `slot`, `attachment`)
+and keys. Missing or inherited fields in these declarations raise
+`REDUCE_INPUT_MISSING` at the affected path.

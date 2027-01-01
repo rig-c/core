@@ -174,42 +174,8 @@
  *
  * ## Reading local values back from a world transform (`localFromWorld`)
  *
- * The runtime's re-derived values were read directly: a second transform
- * constraint with `localSource` reading the bone's `rotate`, `x`, `y`,
- * `scaleX`, `scaleY`, `shearY` onto an unrelated bone's `x` at scale 10000
- * gave each to 1e-10, and they agree with these rules on every probe:
- *
- * - `normal`: the local matrix is the parent's inverse (1 over its
- *   determinant, multiplied in) times the world matrix, and the local
- *   position the same inverse applied to the world origin's offset. Then
- *   `scaleX` is the x column's length and `shearX` is 0; ⚠️ **a local x
- *   column shorter than 0.0001 is read as `scaleX` 0**, `shearY` 0, `scaleY`
- *   the y column's length and `rotation` the y column's angle less 90 —
- *   measured on a column collapsed to 1.8e-6 by two `scaleX` properties, where
- *   the runtime read `rotation` −248.958 (the unwrapped y angle less 90) and
- *   `scaleX` 0. Otherwise `rotation` is the x column's angle, `scaleY` the y
- *   column's length — NEGATIVE when the determinant is — and `shearY` the y
- *   column's angle less `rotation + 90`, or less `rotation − 90` when the
- *   determinant is negative, brought once into (−180, 180]. The negative
- *   `scaleY` and the right angle taken off the other way are what reproduce
- *   the runtime's ±2.66e-6° residual on a reflected bone: 138 of 400
- *   reflected and sheared probes missed with a positive `scaleY`; turning the
- *   y angle by 180 first agrees to 1e-10 and not to the bit (below).
- * - `onlyTranslation`: the world matrix is the local matrix.
- * - `noRotationOrReflection`: the local matrix is taken against the parent's
- *   conformal matrix (the frame `./world.ts` builds for that mode), and the
- *   parent's x-axis angle is added to the rotation.
- * - `noScale`, `noScaleOrReflection`: `rotation` is the angle of the parent's
- *   inverse applied to the world x column; the frame the forward pose builds
- *   from that rotation (`noScaleDirection` in `./world.ts`) is formed, both
- *   world columns are read in it (flipped when the parent reflects, for
- *   `noScale`), and that local matrix is decomposed with its x column's
- *   angle — a residual of rounding — kept as `shearX`, and `shearY` measured
- *   from 0, as the forward frame `frame(0, shearX, shearY, …)` reads them.
- *
- * Each of the five held on 300 probes at the million-unit amplifier: a world
- * edit on the bone, then a translation-only edit on its parent that makes the
- * bone re-posed from its re-derived values (`CC06`).
+ * The five inherit modes and their `CC06` probes are described in
+ * `./constraints/frames.ts`.
  *
  * ## To the bit (issue #966)
  *
@@ -233,7 +199,7 @@
  *   reads the shear as `yAngle − (rotation + 90)`;
  * - and, in the second cut (the band `CW` controls; each rule planted back to
  *   the reading before it by a `SolverRules` flag), the three read-back forms
- *   above — a reflected bone's shear as the y angle less `rotation − 90`
+ *   in `./constraints/frames.ts` — a reflected bone's shear as the y angle less `rotation − 90`
  *   (`CW01`); `noRotationOrReflection`'s columns as `(pa·wa + pc·wc)·(1/(pa² +
  *   pc²))` and `(pa·wc − pc·wa)·(1/|det|)` (`CW02`); the `noScale` modes read
  *   in the frame of the rotation read first, the residual kept as `shearX`
@@ -242,7 +208,7 @@
  *   population (`CR07`) from 140 to 150 of 150; an additive world-space
  *   `shearY` as `(v + 90)·RAD − 90·RAD` (`CW04`: the transform population
  *   from 865 to 900 of 900); a transform timeline's mixes through the setup
- *   blend (`CW05`); and the two-bone ik over a parent whose scale is 0, below;
+ *   blend (`CW05`); and the two-bone ik over a parent whose scale is 0 (`./constraints/ik.ts`);
  * - and a path timeline's position, spacing and mixes through the setup blend
  *   too (issue #984, `CY01`; *The timelines*, below), and a slider
  *   timeline's `time` and `mix` (issue #991, `CZ03`).
@@ -255,208 +221,22 @@
  * modes' local values read bit-exact before their world did, which is how
  * the kept `shearX` was found.
  *
- * ## ik — one bone
+ * ## ik — one and two bones
  *
- * The bone turns so its x axis points at the target. With `v` the target in
- * the bone's parent frame:
- *
- * - `normal`, `noScale`, `noScaleOrReflection`: the parent's world matrix,
- *   inverted by dividing by its determinant, applied to the target's offset
- *   from the PARENT's world origin, less the bone's local `x`, `y`.
- *   `onlyTranslation`: the target's offset from the bone's own world origin,
- *   as it is. `noRotationOrReflection`: as `normal`, with the parent's
- *   conformal matrix (x axis kept, y axis at 90° with length |det| / |x|) for
- *   its matrix, and the parent's x-axis angle added to the angle. Each other
- *   reading of that mode missed 14 to 200 of 300 probes; the offset from the
- *   bone's own origin, for `normal`, is the same number up to rounding and
- *   was exact on every random probe — ⚠️ but a target AT the bone's origin
- *   has only rounding noise for a direction, and the runtime turned such a
- *   bone to 56.56° where that reading read 30° (0.3345 off in `b`); the
- *   parent-origin reading reproduces the noise exactly (`CC04`).
- * - The rotation it needs is `atan2(v)` less `shearX` less the current
- *   rotation, plus 180 when `scaleX` is negative, brought once into
- *   (−180, 180], times `mix`, added to the rotation.
- * - `compress` / `stretch`: with `len` the bone's `length` times `scaleX` and
- *   `d` the length of `v` — of the world offset for the two `noScale` modes —
- *   when `len` is above 0.00001 (issue #966, by bisection: 0.00001 exactly is
- *   left alone and the double above is scaled; 0.0001, the reading before,
- *   left every bone between the two unscaled) and the target is nearer (`compress`) or
- *   farther (`stretch`), `scaleX` is multiplied by `(d / len − 1) · mix + 1`.
- *   With `scaleY` `uniform` `scaleY` is multiplied by the same `s`; with
- *   `volume` it is divided by `s`, except below 0.7 where it is divided by
- *   `0.25 + s · 0.642857`. That constant is measured: a bone of `scaleY`
- *   100000 compressed to seven lengths read `(1/scaleY − 0.25) / s` =
- *   0.642857000 to nine places on every one, and the break is between 0.6999
- *   and 0.7001.
- * - `mix` 0 leaves the bone alone.
- *
- * Measured: 1,000 random probes each over rotated, scaled, reflecting and
- * sheared parents and bones, all five inherit modes, `compress`, `stretch`,
- * the three `scaleY` modes and random `mix`, all exact (`CC02`).
- *
- * ## ik — two bones
- *
- * The public documentation: the second bone must be a child of the first;
- * the child's tip reaches the target; `bendPositive` picks the side;
- * `softness` slows the chain as it straightens; `stretch` scales it to reach.
- * Measured, in the parent's parent frame (the "grandparent", its world
- * matrix inverted by multiplying by 1 over its determinant):
- *
- * - **Either bone not `normal`: the constraint does nothing** (all four
- *   other modes on each bone, 200 probes each).
- * - The parent keeps its shear. ⚠️ The public page says the parent's local
- *   shear is set to 0; spine-core 4.3.13 keeps it (100 sheared probes: 100
- *   off with the shear zeroed, 0 kept).
- * - **Uniform** when the parent's |scaleX| and |scaleY| differ by at most
- *   0.00001 — measured between 9.9e-6 (uniform) and 1.01e-5 (not), at scales
- *   0.5, 1 and 2. The public page's "nonuniform" was read as 0.0001 at first,
- *   and a world-edited parent at 1.00005 went 2,261,052 units off at the
- *   amplifier.
- * - The child's local `y` is set to 0 when the scale is not uniform or
- *   `stretch` is on; otherwise it is kept, and it offsets the angles by
- *   `atan2(y, x)` of the child's local position — unscaled.
- * - `l1` is the distance, in the grandparent frame, from the parent's local
- *   origin to the child's world origin (that is, the parent's world matrix
- *   applied to the child's local `x`, `y`); `l2` is the child's `length`
- *   times |its scaleX|; the target is read in the same frame.
- * - **softness**: `s` = `softness` · |parent scaleX| · (|child scaleX| + 1) ·
- *   0.5; with `d` the target's distance and `sd = d − l1 − l2·|scaleX| + s`,
- *   when `sd > 0` the target is drawn in toward the parent by
- *   `(sd − s·(1 − q²)) / d` of itself, `q = min(1, sd / 2s) − 1`: the chain
- *   reaches `d − sd²/4s` until `sd` is `2s`, and full length after. Measured
- *   on a straight chain at eleven distances and two softnesses, then at the
- *   amplifier: the fully softened chain is ill-conditioned (its bend is the
- *   arc-cosine of 1 − a few ulp), and only this arithmetic, with the
- *   subtraction in this order and the square root (not `hypot`) for `l1`,
- *   read it exactly — 132, 102, 59 and 10 of 1,000 missed on the way.
- * - **Uniform**: the law of cosines, `cos = (d² − l1² − l2²) / (2·l1·l2)`
- *   with `l2` scaled by |scaleX|; below −1 the bend is π·bend, above 1 it is
- *   0 and `stretch` multiplies the parent's `scaleX` (and `scaleY` for
- *   `uniform`, divides it for `volume`) by `(d/(l1+l2) − 1)·mix + 1`. The
- *   parent's angle is one `atan2` of the target turned back by the bend's
- *   offset — the difference of two `atan2`s is off by 2π about 1 time in 30,
- *   and 2π in the runtime's degrees is not 2π.
- * - **Not uniform**: the child's tip at `(X, Y)` in the parent's scaled frame
- *   solves `(b² − a²)X² − 2b²·l1·X + b²·l1² + a²·d² − a²b² = 0`
- *   (`a`, `b` = `l2` times |scaleX|, |scaleY|), solved the numerically stable
- *   way and taking the root of smaller magnitude; when it has none, the
- *   nearest reachable pose of the three candidates — folded, straight and the
- *   ellipse's vertex — on the side of the midpoint of their squared reaches
- *   the target is. The folded bend is π in the runtime's own π (3.1415927);
- *   the parent's angle is here the DIFFERENCE of two `atan2`s.
- * - The parent's rotation is the angle less the offset, plus 180 when its
- *   `scaleX` is negative, and the child's is `(bend + offset)·deg − shearX`,
- *   times the product of the parent's scale signs, plus 180 when the child's
- *   `scaleX` is negative. Each change is brought once into (−180, 180] —
- *   **−180 goes to 180**: a folded chain under a reflecting parent read the
- *   same child angle for both bends, measured at `mix` 0.5 — and multiplied
- *   by `mix`.
- *
- * Measured: 2,000 random probes per combination — grandparents rotated,
- * scaled, reflecting and sheared; parents uniform, reflecting and not
- * uniform; children offset in `y`, scaled, reflecting and sheared; `stretch`,
- * `softness`, the `scaleY` modes, both bends, random `mix` — exact at the
- * amplifier (`CC03`). Degenerate cases (`CC04`): the child at the parent's
- * origin, the target at the parent's origin, the chain exactly straight,
- * exactly folded, the softness onset and its end, a child of length 0 — all
- * exact. The runtime throws on an ik whose (first) bone is the root, so the
- * reader refuses it. A collapsed grandparent (determinant 0) is left to the
- * oracle's ill-conditioned rule, which excludes the bone and everything below
- * it — the one case where the core's value is not the runtime's.
- *
- * **A parent whose scale is 0** (issue #966, reducing #959's third class, "a
- * transform collapsing a bone's scale, with an ik below it", to a two-bone ik
- * with no transform at all; `CW06`–`CW08`, compared by `Object.is` on every
- * bone, the ones compare's ill-conditioned rule leaves out included):
- *
- * - a scale of 0 counts as POSITIVE in the product of the parent's scale
- *   signs that turns the child's offset and angle — `Math.sign` read it as 0
- *   and read 59 of 300 iks over a parent of `scaleY` 0 exact;
- * - **a child whose origin is nearer the parent's than 0.00001** in the
- *   grandparent frame (`l1`) makes the constraint a one-bone ik on the parent
- *   — stretched as the constraint says, never compressed, its `scaleY` mode
- *   read as none — with the child posed at rotation 0 and the local `y` the
- *   solver set. A parent `scaleX` of 0 puts every child there (2 of 300
- *   exact before). By bisection on the parent's x scale at three child
- *   offsets and three rotations the edge is the distance, not the scale:
- *   0.00001 exactly solves and the double below folds (`CW07`). The child at
- *   the parent's origin (`CC04`) is the same fold.
+ * The target frames, stretch and compression, softness, and degenerate
+ * chain measurements (`CC02`–`CC04`, `CW06`–`CW08`) are in
+ * `./constraints/ik.ts`.
  *
  * ## transform
  *
- * 4.3's form: `properties` maps each source property (`rotate`, `x`, `y`,
- * `scaleX`, `scaleY`, `shearY`) with its `offset` to one or more target
- * properties, each with `offset`, `scale` and `max`. For each constrained
- * bone, each source property in the document's order, each target property:
- *
- * - **The source's value.** World (`localSource` false): `rotate` is the x
- *   column's angle, plus the constraint's `rotation` — negated when the source
- *   reflects — and then brought into [0, 360) by adding 360 once when below 0
- *   (a scale of 0.5 read 95 for a source at −170); `x`, `y` are the source's
- *   world transform applied to the constraint's `x`, `y`; `scaleX`, `scaleY`
- *   the column lengths plus the constraint's offsets; `shearY` the angle
- *   between the columns less 90, plus `shearY`. Local: the source's local
- *   value (as constraints so far left it) plus the offset, unwrapped.
- * - Less the source property's `offset`, times the target property's `scale`
- *   (absent 1), plus its `offset` (absent 0); with `clamp`, held between its
- *   `offset` and its `max` whichever is larger — `max` absent reads 1 (a
- *   clamped 30 read 1).
- * - **The mix** of the target property: `mixRotate`, `mixX`, `mixScaleX`,
- *   `mixShearY` absent read 1 for a driven property; `mixY` absent reads the
- *   resolved `mixX` when `x` is driven and 0 when it is not, `mixScaleY` the
- *   same over `scaleX` (the parser's reading, `src/keyorder.ts`'s note on the
- *   transform constraint, measured again here). A mix of 0 applies nothing.
- * - **World** (`localTarget` false): `rotate` turns both columns by the
- *   change to the value (or by the value, `additive`) brought once into
- *   (−180, 180] and times the mix; `x`, `y` move the world origin; `scaleX`,
- *   `scaleY` scale a column to the value (or by it, additive: `1 + (v−1)·mix`);
- *   `shearY` turns the y column to `v + 90` degrees from the x column, the
- *   change brought once into (−π, π] with the RUNTIME's π (78 of 300 missed
- *   with Math.PI), keeping its length — additive, it turns the y column by
- *   `((v + 90)·RAD − 90·RAD)·mix`, unwrapped (issue #966, `CW04`: `v·RAD`
- *   agrees on the grid and read 35 of 132 probes last-bit off). **Local**: the local field moves
- *   toward the value by the mix (additive: adds `v·mix`, or scales by
- *   `1 + (v−1)·mix`).
- *
- * Measured: 800 probes per property in world mode over reflecting, sheared,
- * offset, scaled and clamped sources and targets; 300 per property and mode
- * pair for local, additive and both; 1,000 with random cross-mappings (a
- * property to several, several to one); the six identity mappings in both
- * key orders — all exact, amplified (`CC07`). Every one on bones of all five
- * inherit modes.
+ * The source readings, mapping and application order, and parser defaults
+ * for the mixes (`CC07`, `CW04`) are in `./constraints/transform.ts`.
  *
  * ## The timelines
  *
- * An `ik` timeline keys `mix` and `softness` (two curve channels) and
- * `bendPositive`, `compress`, `stretch` (stepped: the flags of the last key
- * at or before `t`); a `transform` timeline keys the six mixes (six
- * channels). The key search and the curves are construct 4's
- * (`keyIndexAt`, `channelAt` in `./animation.ts`), key times and values
- * float32, a Bézier from the stated numbers. Before the first key the
- * constraint's own values; a key omitting a field reads the parser's value
- * for it — `mix` 1, `softness` 0, `bendPositive` true, `compress` and
- * `stretch` false; a transform key's mixes 1, `mixY` the key's `mixX`
- * (`src/keyorder.ts`, `PARSER_DEFAULTS`). `CC08` holds each. The keyed values
- * reach the pose through the setup blend at alpha 1, `setup + (value −
- * setup)·1`, for both kinds (issue #966: the ik's mix on the corpus, the
- * transform's six mixes on `CW05`'s probe, where the value as keyed read 0
- * of 60 exact).
- *
- * A `path` timeline's values — `position`, `spacing` and the three mixes
- * (`./constraints_path.ts`, *The record and its timelines*) — reach the pose
- * through the same setup blend (issue #984). The reading before was the
- * value as keyed; the corpus could not tell them apart, since its one row
- * keying a path timeline keys `position` over a setup position of 0, where
- * `0 + (value − 0)·1` is the value to the bit. Measured on `CY01`'s probes —
- * 60 per timeline, keyed by Bézier segments over setup values that include 0
- * and negatives, in every position, spacing and rotate mode, one to three
- * bones, under `--raw` at 40 irrational samples, tolerance 0 — the value as
- * keyed read position 33, spacing 40 and mix 1 of 60 bit-exact (0 of 60 with
- * all three keyed), the blend 60 of 60 on each; each mix channel alone
- * planted back to the value as keyed turns the mix population red.
- *
- * A `slider` timeline's `time` and `mix` go through the same setup blend
- * (issue #991, `CZ03`; `./constraints_slider.ts`, *Its timelines*).
+ * The key channels, parser defaults and measured setup blend for the five
+ * kinds (`CC08`, `CW05`, `CY01`, `CZ03`) are in
+ * `./constraints/timelines.ts`.
  *
  * ## Purity
  *

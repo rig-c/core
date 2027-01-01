@@ -98,6 +98,12 @@ function frameReadings(path: string, frame: FrameCheck): void {
 function animationReadings(path: string, anim: AnimationCheck): void {
   figures(path, anim, 'fps', 'referenceFrames', 'candidateFrames', 'compared');
   text(`${path}.dir`, anim.dir);
+  // The heading distinguishes a setup pose from an unmatched animation by
+  // the two explicit nulls. Missing names cannot make that decision.
+  for (const key of ['animation', 'candidateAnimation'] as const) {
+    const value = Object.hasOwn(anim, key) ? anim[key] : undefined;
+    if (value !== null && typeof value !== 'string') refuse(`${path}.${key}`, value, 'a string or null');
+  }
   framingHow(`${path}.framing`, anim.framing);
   each(`${path}.notes`, anim.notes, text);
   viewport(`${path}.viewport`, anim.viewport);

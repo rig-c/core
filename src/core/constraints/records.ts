@@ -73,7 +73,7 @@ export interface CoreTransformRecord {
   clamp: boolean;
   /** The constraint's offsets: `rotation`, `x`, `y`, `scaleX`, `scaleY`, `shearY`, by the property they offset. */
   offsets: Record<TransformProperty, number>;
-  /** The resolved mixes, by property — the header's reading of an absent one. */
+  /** The resolved mixes, by property — `./transform.ts`'s reading of an absent one. */
   mixes: Record<TransformProperty, number>;
   skin: boolean;
   /** An applied skin's `transform` list names it (the header's rule); set per skin view by `underSkin` in `../index.ts`. */
@@ -114,10 +114,11 @@ function boneList(raw: Record<string, unknown>, bones: ReadonlySet<string>, wher
     return [];
   }
   const out: string[] = [];
-  raw.bones.forEach((b, i) => {
+  for (let i = 0; i < raw.bones.length; i++) {
+    const b: unknown = Object.hasOwn(raw.bones, i) ? raw.bones[i] : undefined;
     if (typeof b !== 'string' || !bones.has(b)) problems.push(`${where}: bones[${i}] ${JSON.stringify(b)} is not a bone of this document`);
     else out.push(b);
-  });
+  }
   return out;
 }
 
@@ -130,7 +131,7 @@ function boneRef(raw: Record<string, unknown>, key: string, bones: ReadonlySet<s
   return v;
 }
 
-/** The mix of `property` as the header reads an absent one. */
+/** The mix of `property` as `./transform.ts` reads an absent one. */
 function resolvedMix(raw: Record<string, unknown>, property: TransformProperty, driven: ReadonlySet<TransformProperty>, where: string, problems: string[]): number {
   const stated = raw[TRANSFORM_MIXES[property]];
   if (stated !== undefined) return num(raw, TRANSFORM_MIXES[property], 0, where, problems);

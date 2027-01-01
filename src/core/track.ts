@@ -164,8 +164,9 @@
  * - **The seek** stays the caller's — open, then step to the time — and its
  *   steps go through the same clock, so a seek's physics is the physics of
  *   the steps it took.
- * - **A clock that returns no time** — not finite, or below 0 — refuses the
- *   step by name after the track time has moved, so the track stays refused.
+ * - **A clock that returns no time** — not finite, below 0, or too large to
+ *   add to the physics clock with a finite sum — refuses the step by name
+ *   after the track time has moved, so the track stays refused.
  *
  * `CO53` holds the mechanism on LS05's spring probe (every constraint update
  * takes the steps exact arithmetic takes; the frame clock is red), `CO54` the
@@ -213,158 +214,17 @@
  * is `stepSchedule` in `./constraints_physics.ts`. A second dump would be the
  * same numbers twice.
  *
- * ⛔ **A track refused part-way stays refused.** A step is checked before
- * anything moves; a refusal past that — a construct the core leaves out, a
+ * ⛔ **A track refused part-way stays refused.** The step and its running
+ * track time must be finite. These checks and the refusal of a nested
+ * `step` from a callback precede any movement by that call. A refusal
+ * further into a step — a construct the core leaves out, a
  * non-finite vertex or write — comes after the track time and the physics
  * have moved, so every later `step` refuses naming the step it was refused
  * at, and the caller opens the track again. So does an error the caller's own
  * `adjust` throws: it is thrown mid-step, after the same moves. Seeking is the caller's too: a physics rig has
  * history, so a seek is "open, then step to the time".
  */
-import { CoreInputError, type CompiledDocument } from './index.ts';
-import { checkedClock, checkedPhysicsScope, environmentOf, openRawTrack, rotateOn, setEnvironmentOn, stepRawTrack, translateOn, type RawPose, type RawReset, type TrackState, type WalkMode } from './raw.ts';
-import type { LocalAdjust, TimelinePlant } from './animation.ts';
-import type { PhysicsEnvironment } from './constraints_physics.ts';
-import { LivePhysicsParameters, type PhysicsParameterPatch, type PhysicsParameterRead } from './physics_parameters.ts';
+export { openTrack, type LiveTrack, type TrackOptions } from './tracks/single.ts';
 export type { PhysicsParameters, PhysicsParameterPatch, PhysicsParameterRead } from './physics_parameters.ts';
 export type { AdjustableLocals, BoneLocals, LocalAdjust, LocalAdjustContext } from './animation.ts';
 export type { PhysicsEnvironment } from './constraints_physics.ts';
-
-/** How a live track is opened: whether it loops, and where its physics is reset (`RawReset`) — both the caller's, neither with a default — the caller's adjustment of every pose's bone locals (the header's *The adjustment*), and what each step moves the physics clock by (the header's *The physics clock*). */
-export interface TrackOptions {
-  loop: boolean;
-  reset: RawReset;
-  adjust?: LocalAdjust;
-  /** What each step of `dt` moves the skeleton's physics clock by — `physicsClockStep` is the render's; absent, the step itself. The track time, the animation time and the events stay on the running sum of the steps. */
-  clock?: (dt: number) => number;
-}
-
-/** A live track (`openTrack`): pose 0, then one pose per `step`. */
-export interface LiveTrack {
-  /** Pose 0, posed when the track was opened: the batch walk's first pose under the same `reset`. */
-  readonly first: RawPose;
-  /** The next pose: the track time moved by `dt`, a finite time at or above 0. */
-  step(dt: number): RawPose;
-  /** The running sum of the steps taken, 0 before the first. */
-  readonly trackTime: number;
-  /** The time the latest pose applied the animation at (0 for pose 0). */
-  readonly animationTime: number;
-  /** The runtime's duration of the animation (`CoreAnimationTimelines.duration`). */
-  readonly duration: number;
-  /** Sets the world every physics constraint answers from the next pose on (the header's *The environment*): `wind` and `gravity` as spine-core's `Skeleton.windX, windY` and `gravityX, gravityY` — x right, y down — either left out to keep the one that stands. Until set, `{ wind: [1, 0], gravity: [0, 1] }`, the runtime's own. */
-  setEnvironment(environment: Partial<PhysicsEnvironment>): void;
-  /** The environment the next pose answers. */
-  readonly environment: PhysicsEnvironment;
-  /** Merges a finite six-field patch for one physics constraint, applied from the next pose until clear. */
-  setPhysicsParameters(name: string, patch: PhysicsParameterPatch): void;
-  /** Pending patch and the last evaluated six values; null effective means not yet evaluated (e.g. inactive). */
-  readPhysicsParameters(name: string): PhysicsParameterRead;
-  /** Removes the patch for the next pose without resetting velocities, offsets or the clock. */
-  clearPhysicsParameters(name: string): void;
-  /** Scope omitted: all physics; otherwise exact physics names, validated atomically. Empty selects none, duplicates select once.
-   * Movement changes remembered world origins synchronously, before the next evaluation.
-   * spine-core's `Skeleton.physicsTranslate`: the consumer moved the whole rig by `(x, y)` in the skeleton's world (y up) since the last pose, and every physics constraint's next update sees it. */
-  physicsTranslate(x: number, y: number, scope?: readonly string[]): void;
-  /** Same scope contract as physicsTranslate. The consumer turned by `degrees` (counter-clockwise) about explicit `(x, y)` in the skeleton's world; changes remembered origins, not tip direction or angular velocity. */
-  physicsRotate(x: number, y: number, degrees: number, scope?: readonly string[]): void;
-}
-
-/** The two modes: a track that holds at its duration is the raw entry's walk; a looping one fires its events across the wrap and cuts its clipped rows (`live`). Neither keeps a non-finite value. */
-const HELD: WalkMode = { loop: false, keep: false };
-const LOOPED: WalkMode = { loop: true, keep: false, live: true };
-
-/**
- * One animation opened on a live track (the header): refused by name where the
- * batch walk refuses the same document and animation, pose 0 posed, then
- * stepped one `dt` at a time.
- */
-export function openTrack(doc: CompiledDocument, animation: string, options: TrackOptions, plant: TimelinePlant = {}): LiveTrack {
-  if (typeof options !== 'object' || options === null || typeof options.loop !== 'boolean') throw new CoreInputError(`the live track's options.loop is ${JSON.stringify((options as Partial<TrackOptions> | null)?.loop)}, not true or false`);
-  if (options.reset !== 'animation' && options.reset !== 'setup') throw new CoreInputError(`the live track's options.reset is ${JSON.stringify(options.reset)}, not "animation" or "setup"`);
-  if (options.adjust !== undefined && typeof options.adjust !== 'function') throw new CoreInputError(`the live track's options.adjust is ${typeof options.adjust}, not a function`);
-  if (options.clock !== undefined && typeof options.clock !== 'function') throw new CoreInputError(`the live track's options.clock is ${typeof options.clock}, not a function`);
-  const mode = options.loop ? LOOPED : HELD;
-  const clock = options.clock === undefined ? undefined : checkedClock(options.clock, 'the live track\'s');
-  const parameters = new LivePhysicsParameters(doc);
-  const { track, first } = openRawTrack(doc, animation, plant, options.reset, clock === undefined ? mode : { ...mode, clock: (dt) => clock(dt) }, options.adjust, (ctx) => { ctx.parameters = parameters; });
-  return new Track(track, first, parameters);
-}
-
-class Track implements LiveTrack {
-  readonly first: RawPose;
-  private readonly track: TrackState<RawPose>;
-  private steps = 0;
-  private latest: number;
-  private refused: string | null = null;
-
-  constructor(track: TrackState<RawPose>, first: RawPose, private readonly parameters: LivePhysicsParameters) {
-    this.track = track;
-    this.first = first;
-    this.latest = first.animationTime;
-  }
-
-  get trackTime(): number {
-    return this.track.trackTime;
-  }
-
-  get animationTime(): number {
-    return this.latest;
-  }
-
-  get duration(): number {
-    return this.track.duration;
-  }
-
-  get environment(): PhysicsEnvironment {
-    return environmentOf(this.track.ctx);
-  }
-
-  setEnvironment(environment: Partial<PhysicsEnvironment>): void {
-    this.live('setEnvironment');
-    setEnvironmentOn(this.track.ctx, environment, 'the live track\'s');
-  }
-
-  setPhysicsParameters(name: string, patch: PhysicsParameterPatch): void {
-    this.live('setPhysicsParameters');
-    this.parameters.set(name, patch);
-  }
-
-  readPhysicsParameters(name: string): PhysicsParameterRead {
-    return this.parameters.read(name);
-  }
-
-  clearPhysicsParameters(name: string): void {
-    this.live('clearPhysicsParameters');
-    this.parameters.clear(name);
-  }
-
-  physicsTranslate(x: number, y: number, scope?: readonly string[]): void {
-    this.live('physicsTranslate');
-    translateOn(this.track.ctx, x, y, 'the live track\'s', checkedPhysicsScope(this.track.doc, scope, 'the live track\'s'));
-  }
-
-  physicsRotate(x: number, y: number, degrees: number, scope?: readonly string[]): void {
-    this.live('physicsRotate');
-    rotateOn(this.track.ctx, x, y, degrees, 'the live track\'s', checkedPhysicsScope(this.track.doc, scope, 'the live track\'s'));
-  }
-
-  /** A refused track refuses every call that would move it, naming the step it was refused at. */
-  private live(call: string): void {
-    if (this.refused !== null) throw new CoreInputError(`the live track was refused at step ${this.refused}, after its time and physics had moved; open the track again (${call} not made)`);
-  }
-
-  step(dt: number): RawPose {
-    const n = this.steps + 1;
-    if (this.refused !== null) throw new CoreInputError(`the live track was refused at step ${this.refused}, after its time and physics had moved; open the track again`);
-    if (typeof dt !== 'number' || !Number.isFinite(dt) || dt < 0) throw new CoreInputError(`the live track's step ${n} is ${String(dt)}, not a finite time at or above 0`);
-    try {
-      const pose = stepRawTrack(this.track, dt);
-      this.steps = n;
-      this.latest = pose.animationTime;
-      return pose;
-    } catch (err) {
-      this.refused = `${n} (${err instanceof Error ? err.message : String(err)})`;
-      throw err;
-    }
-  }
-}

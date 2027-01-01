@@ -1,3 +1,44 @@
+/**
+ * ## Reading local values back from a world transform (`localFromWorld`)
+ *
+ * The runtime's re-derived values were read directly: a second transform
+ * constraint with `localSource` reading the bone's `rotate`, `x`, `y`,
+ * `scaleX`, `scaleY`, `shearY` onto an unrelated bone's `x` at scale 10000
+ * gave each to 1e-10, and they agree with these rules on every probe:
+ *
+ * - `normal`: the local matrix is the parent's inverse (1 over its
+ *   determinant, multiplied in) times the world matrix, and the local
+ *   position the same inverse applied to the world origin's offset. Then
+ *   `scaleX` is the x column's length and `shearX` is 0; ⚠️ **a local x
+ *   column shorter than 0.0001 is read as `scaleX` 0**, `shearY` 0, `scaleY`
+ *   the y column's length and `rotation` the y column's angle less 90 —
+ *   measured on a column collapsed to 1.8e-6 by two `scaleX` properties, where
+ *   the runtime read `rotation` −248.958 (the unwrapped y angle less 90) and
+ *   `scaleX` 0. Otherwise `rotation` is the x column's angle, `scaleY` the y
+ *   column's length — NEGATIVE when the determinant is — and `shearY` the y
+ *   column's angle less `rotation + 90`, or less `rotation − 90` when the
+ *   determinant is negative, brought once into (−180, 180]. The negative
+ *   `scaleY` and the right angle taken off the other way are what reproduce
+ *   the runtime's ±2.66e-6° residual on a reflected bone: 138 of 400
+ *   reflected and sheared probes missed with a positive `scaleY`; turning the
+ *   y angle by 180 first agrees to 1e-10 and not to the bit
+ *   (`../constraints.ts`, *To the bit*).
+ * - `onlyTranslation`: the world matrix is the local matrix.
+ * - `noRotationOrReflection`: the local matrix is taken against the parent's
+ *   conformal matrix (the frame `../world.ts` builds for that mode), and the
+ *   parent's x-axis angle is added to the rotation.
+ * - `noScale`, `noScaleOrReflection`: `rotation` is the angle of the parent's
+ *   inverse applied to the world x column; the frame the forward pose builds
+ *   from that rotation (`noScaleDirection` in `../world.ts`) is formed, both
+ *   world columns are read in it (flipped when the parent reflects, for
+ *   `noScale`), and that local matrix is decomposed with its x column's
+ *   angle — a residual of rounding — kept as `shearX`, and `shearY` measured
+ *   from 0, as the forward frame `frame(0, shearX, shearY, …)` reads them.
+ *
+ * Each of the five held on 300 probes at the million-unit amplifier: a world
+ * edit on the bone, then a translation-only edit on its parent that makes the
+ * bone re-posed from its re-derived values (`CC06`).
+ */
 import { type CoreInheritMode, type CoreWorld, RUNTIME_PI, modeMatrix, noScaleDirection, worldTransforms } from '../world.ts';
 import type { ModelBone } from '../../model.ts';
 
@@ -9,7 +50,7 @@ export const RAD = RUNTIME_PI / 180;
 // solving
 // ---------------------------------------------------------------------------
 
-/** A change brought once into (−180, 180] — the header's measured wrap (−180 goes to 180). */
+/** A change brought once into (−180, 180] — the wrap measured in `./ik.ts` (−180 goes to 180). */
 export function wrap180(r: number): number {
   return r > 180 ? r - 360 : r <= -180 ? r + 360 : r;
 }
@@ -25,7 +66,7 @@ export function modeOf(bone: ModelBone): CoreInheritMode {
 
 /**
  * The rules issue #979 measured on collapsed frames and on bones the posed
- * skin leaves unposed (the header's *Unposed bones and collapsed frames*),
+ * skin leaves unposed (`../constraints.ts`'s *Unposed bones and collapsed frames*),
  * as one object so that a control can plant each one back to the reading
  * before it (`CorePlant.solver`); nothing else passes another.
  */
@@ -115,7 +156,7 @@ export function solverRules(plant: Partial<SolverRules> | undefined): Readonly<S
   return plant === undefined ? RUNTIME_SOLVER_RULES : { ...RUNTIME_SOLVER_RULES, ...plant };
 }
 
-/** The runtime's `scaleY` for a bone an ik scaled by `s` along its length (the header's `volume` measurement). */
+/** The runtime's `scaleY` for a bone an ik scaled by `s` along its length (the `volume` measurement in `./ik.ts`). */
 export function volumeScaleY(scaleY: number, s: number): number {
   return scaleY / (s < 0.7 ? 0.25 + s * 0.642857 : s);
 }
@@ -156,7 +197,7 @@ export function poseBone(state: SolverState, b: ModelBone): void {
   state.world.set(b.name, { a, b: bb, c, d, worldX: p.a * x + p.b * y + p.worldX, worldY: p.c * x + p.d * y + p.worldY });
 }
 
-/** The bone's local values read back from its world transform — the header's `localFromWorld`. */
+/** The bone's local values read back from its world transform, as measured above. */
 export function localFromWorld(b: ModelBone, p: CoreWorld, w: CoreWorld, rules: Readonly<SolverRules> = RUNTIME_SOLVER_RULES): void {
   const mode = b.parent === undefined ? 'normal' : modeOf(b);
   const pid = 1 / (p.a * p.d - p.b * p.c);

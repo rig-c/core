@@ -1,4 +1,5 @@
 import { clipShapeOf, clipThrough, convexWhy, poseClipped } from '../../../src/core/clipping.ts';
+import { readConstraintRecord, readConstraintTimelines } from '../../../src/core/constraints.ts';
 import { readSliderTimelines } from '../../../src/core/constraints_slider.ts';
 import { probeDetail } from '../../support/report.ts';
 import type { CoreContext } from './context.ts';
@@ -54,4 +55,53 @@ export function checkReaderBoundaries(say: CoreContext['say']): void {
   say('CQ13_SLIDER_CONSTRAINT_TARGETS_AND_KEYS_MUST_SURVIVE_SAMPLING', slidersOK,
     probeDetail(slidersOK, sliderFaults, `${cases.length} malformed lists refused, one dense time key read back`),
     'a slider samples one target by name and stores its key times and values at Float32 precision');
+
+  const constraintFaults: string[] = [];
+  const inheritedIndex = (values: unknown[], index: number, entry: unknown): unknown[] =>
+    Object.setPrototypeOf(values, Object.assign(Object.create(Array.prototype), { [index]: entry }));
+  const boneNames = new Set(['root', 'constructor', '__proto__']);
+  const parents = new Map([['constructor', 'root']]);
+  const readIk = (bones: unknown[], problems: string[]) =>
+    readConstraintRecord({ bones, target: '__proto__' }, 'ik', '__proto__', 'constraint "__proto__"', boneNames, parents, problems);
+  for (const bones of [new Array(2), inheritedIndex(new Array(2), 1, '__proto__')]) {
+    bones[0] = 'constructor';
+    const problems: string[] = [];
+    if (readIk(bones, problems) !== undefined || problems.length !== 1 || !problems[0].includes('bones[1] undefined is not a bone of this document')) {
+      constraintFaults.push(`expected a refusal for non-own bones[1], got [${problems}]`);
+    }
+  }
+  const cleanIk = readIk(['constructor'], constraintFaults);
+  if (cleanIk?.kind !== 'ik' || cleanIk.bones[0] !== 'constructor') constraintFaults.push('lost the declared bone named "constructor"');
+
+  const constraintNames = [{ name: '__proto__', kind: 'ik' }, { name: 'constructor', kind: 'transform' }] as const;
+  const ik = (keys: unknown[]) => ({ name: '__proto__', keys });
+  const transform = (keys: unknown[]) => ({ name: 'constructor', keys });
+  const ikTarget = ik([{ time: 0, mix: 0.5 }]);
+  const transformTarget = transform([{ time: 0, mixX: 0.25 }]);
+  const collidingTimes = [{ time: 1 }, { time: 1 + 2 ** -25 }];
+  const malformedConstraints: Array<[unknown, string]> = [
+    [{ ik: Array(1) }, 'ik[0] names no constraint'],
+    [{ ik: inheritedIndex(Array(1), 0, ikTarget) }, 'ik[0] names no constraint'],
+    [{ ik: [ik(Array(1))] }, 'keys[0] is not an object'],
+    [{ ik: [ik([{ time: 0, curve: Array(8) }, { time: 1 }])] }, 'curve is'],
+    [{ ik: [ik(collidingTimes)] }, 'same Float32 time'],
+    [{ transform: [transform(collidingTimes)] }, 'same Float32 time'],
+    [{ ik: [ikTarget, ik([{ time: 0, mix: 0 }])] }, 'ik constraint "__proto__" is keyed by more than one target entry'],
+    [{ transform: [transformTarget, transform([{ time: 0 }])] }, 'transform constraint "constructor" is keyed by more than one target entry'],
+    [{ ['constructor']: [] }, 'field "constructor"'],
+    [{ ik: [{ ...ikTarget, ['__proto__']: {} }] }, 'field "__proto__"'],
+  ];
+  for (const [value, expected] of malformedConstraints) {
+    const problems: string[] = [];
+    readConstraintTimelines(value, 'motion', constraintNames, problems);
+    if (problems.length !== 1 || !problems[0].includes(expected)) constraintFaults.push(`expected "${expected}", got [${problems}]`);
+  }
+  const keyed = readConstraintTimelines({ ik: [ikTarget], transform: [transformTarget] }, 'motion', constraintNames, constraintFaults);
+  if (keyed.ik[0]?.keys[0]?.values[0] !== 0.5 || keyed.transform[0]?.keys[0]?.values[1] !== 0.25) {
+    constraintFaults.push('lost the declared constraint names or their dense key values');
+  }
+  const constraintsOK = constraintFaults.length === 0;
+  say('CQ14_IK_AND_TRANSFORM_CONSTRAINTS_REFUSE_MALFORMED_BONE_AND_TIMELINE_ENTRIES', constraintsOK,
+    probeDetail(constraintsOK, constraintFaults, `2 non-own bone entries and ${malformedConstraints.length} malformed timeline lists refused, 2 declared constraint names and dense keys read back`),
+    'a missing bone, a skipped key or an ambiguous target changes which bone or value a constraint poses');
 }

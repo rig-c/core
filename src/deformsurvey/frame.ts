@@ -64,9 +64,9 @@ export function measurePosed(
   const before = triangleAreas(plain, triangles);
   const after = triangleAreas(deformed, triangles);
   const band = areaBand(before, plain, deformed);
-  // DM02 deliberately records the runtime's NaNs when the slot shows
-  // a different, smaller mesh. Only reachable, drawn keys enter A39.
-  if (!Number.isFinite(band) && draw.blank === null && !dial?.unreachable) {
+  // DM02 and DM12 deliberately record the runtime's NaNs when the slot shows
+  // a different, smaller mesh. Only reachable keys showing this mesh enter A39.
+  if (!Number.isFinite(band) && draw.blank === null && draw.showsThisMesh && !dial?.unreachable) {
     refuseNonfiniteBand(attachment, time, band, plain, deformed);
   }
 

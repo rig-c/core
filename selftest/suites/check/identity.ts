@@ -4,6 +4,7 @@ import { harnessTemp } from '../../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../../support/report.ts';
 import { runCli } from '../../support/run-cli.ts';
 import { checkAgainstFrames, checkLines, SUBPIXEL_CLAMP, type CheckReport } from '../../../src/check.ts';
+import { animationLines } from '../../../src/check/report/animation.ts';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { comparedSets } from './reports.ts';
@@ -112,7 +113,9 @@ function runIdentityControls() {
       ...curveReport,
       animations: curveReport.animations.map((anim) => ({ ...anim, worstMaeFrame: -1 })),
     };
-    const forcedLines = checkLines(forced);
+    // Exercise the formatter itself. The report boundary now refuses a
+    // nonzero error paired with the exact sentinel before it can print.
+    const forcedLines = forced.animations.flatMap(anim => animationLines(anim, false, false));
     const maeLines = (lines: string[]): string[] => lines.filter((line) => /^ {5}MAE\s/.test(line));
     const sentinelProbes = [
       ...(identitySets.length > 0 && identitySets.every((anim) => anim.worstMaeFrame < 0)

@@ -27,6 +27,7 @@ import {
 import { modelDocumentRefusal } from '../support/model-probes.ts';
 import { ROOT } from '../support/root.ts';
 import { checkCompilerBoundary } from './model-document/compiler-boundary.ts';
+import { checkConstraintBoundaries } from './model-document/constraint-boundaries.ts';
 import { modelDocumentProbe, checkCompilation } from './model-document/compilation.ts';
 import { checkDocumentGrid, checkFloat32 } from './model-document/numbers.ts';
 import { checkSpineBinding } from './model-document/spine-binding.ts';
@@ -126,6 +127,7 @@ function runModelDocumentSuite(): { failures: number; gateHole: boolean } {
     );
   }
   checkCompilerBoundary(say);
+  checkConstraintBoundaries(say, work);
   checkCompilation(say, probe, work);
 
   // --- MD05: build writes the document beside the pair, the same on two runs --

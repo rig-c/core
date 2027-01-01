@@ -393,9 +393,8 @@ export function createEditorOrders(
         if (typeof editorNameOrder(names[i], names[j]) !== 'number') return attachments;
       }
     }
-    const ordered: Record<string, T> = {};
-    for (const name of [...names].sort((a, b) => editorNameOrder(a, b) as number)) ordered[name] = attachments[name];
-    return ordered;
+    names.sort((a, b) => editorNameOrder(a, b) as number);
+    return Object.fromEntries(names.map((name) => [name, attachments[name]] as const));
   }
 
   /** How many pairs a refusal spells out before it starts counting them instead. */

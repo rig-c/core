@@ -249,7 +249,11 @@ function arrange(object: Rec, rank: ReadonlyMap<string, number>): void {
   if (order.every((key, i) => key === keys[i])) return;
   const entries = order.map((key) => [key, object[key]] as const);
   for (const key of keys) delete object[key];
-  for (const [key, value] of entries) object[key] = value;
+  for (const [key, value] of entries) {
+    // Deleting an own __proto__ exposes the inherited setter during reordering.
+    if (key === '__proto__') Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
+    else object[key] = value;
+  }
 }
 
 /**

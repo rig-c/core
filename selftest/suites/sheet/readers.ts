@@ -1,9 +1,9 @@
 import { probeDetail } from '../../support/report.ts';
 import { ROOT } from '../../support/root.ts';
 import { writeStubEditor } from '../../support/stub-editor.ts';
-import { SHEET_MANIFEST_FILE } from '../../../src/sheet.ts';
+import { SHEET_MANIFEST_FILE, type SheetManifest } from '../../../src/sheet.ts';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ORIGIN, type SheetFixture } from './fixture.ts';
 
@@ -57,7 +57,7 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
     const writeFakePkgRoot = (
       label: string,
       opts: {
-        deps?: Record<string, string>;
+        deps?: unknown;
         devDeps: Record<string, string>;
         lockText: string;
         pixiInstalledVersion?: string;
@@ -85,7 +85,11 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
       return dir;
     };
 
-    const validLock = `"pixi.js": "8.22.0",\n"phaser": "3.90.0",\n"pixi.js@8.22.0"\n"phaser@3.90.0"\n`;
+    const lockWithPhaser = (spec: string, resolved: string): string => `{
+      "workspaces": { "": { "devDependencies": { "pixi.js": "8.22.0", "phaser": "${spec}", }, }, },
+      "packages": { "pixi.js": ["pixi.js@8.22.0", "", {}], "phaser": ["phaser@${resolved}", "", {}], },
+    }\n`;
+    const validLock = lockWithPhaser('3.90.0', '3.90.0');
     const cases: Array<{ label: string; rootDir: string; expectedSubstring: string }> = [
       {
         label: 'caret-range-pixi',
@@ -116,7 +120,7 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
         label: 'lockfile-drift',
         rootDir: writeFakePkgRoot('lock-drift', {
           devDeps: { 'pixi.js': '8.22.0', phaser: '3.90.0' },
-          lockText: `"pixi.js": "8.22.0",\n"phaser": "3.90.0",\n"pixi.js@8.22.0"\n"phaser@3.89.0"\n`,
+          lockText: lockWithPhaser('3.90.0', '3.89.0'),
         }),
         expectedSubstring: 'resolves "phaser" to "3.89.0", required "3.90.0"',
       },
@@ -128,6 +132,39 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
           pixiInstalledVersion: '8.21.0',
         }),
         expectedSubstring: 'has version "8.21.0", required exact pin "8.22.0"',
+      },
+      {
+        label: 'lock-spec-in-comment',
+        rootDir: writeFakePkgRoot('lock-spec-in-comment', {
+          devDeps: { 'pixi.js': '8.22.0', phaser: '3.90.0' },
+          lockText: '// "phaser": "3.90.0"\n' + lockWithPhaser('3.89.0', '3.90.0'),
+        }),
+        expectedSubstring: 'records "phaser" spec as "3.89.0", required exact pin "3.90.0"',
+      },
+      {
+        label: 'lock-resolution-in-comment',
+        rootDir: writeFakePkgRoot('lock-resolution-in-comment', {
+          devDeps: { 'pixi.js': '8.22.0', phaser: '3.90.0' },
+          lockText: '/* "phaser@3.90.0" */\n' + lockWithPhaser('3.90.0', '3.89.0'),
+        }),
+        expectedSubstring: 'resolves "phaser" to "3.89.0", required "3.90.0"',
+      },
+      {
+        label: 'lock-duplicate-pin',
+        rootDir: writeFakePkgRoot('lock-duplicate-pin', {
+          devDeps: { 'pixi.js': '8.22.0', phaser: '3.90.0' },
+          lockText: validLock.replace('"phaser": "3.90.0"', '"phaser": "3.90.0", "ph\\u0061ser": "3.90.0"'),
+        }),
+        expectedSubstring: 'has duplicate key "phaser" on line',
+      },
+      {
+        label: 'malformed-dependencies',
+        rootDir: writeFakePkgRoot('malformed-dependencies', {
+          deps: 42,
+          devDeps: { 'pixi.js': '8.22.0', phaser: '3.90.0' },
+          lockText: validLock,
+        }),
+        expectedSubstring: 'dependencies is 42, required a dependency table',
       },
     ];
 
@@ -186,6 +223,12 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
         args: ['--sheet', stretchSetDir, '--timeout', '0', '--browser', stubBrowser],
         wantExit: 2,
         wantSub: '--timeout must be a positive finite number',
+      },
+      {
+        label: 'overflowing-timeout',
+        args: ['--sheet', stretchSetDir, '--timeout', '2147483.648', '--browser', stubBrowser],
+        wantExit: 2,
+        wantSub: '--timeout exceeds the maximum of 2147483.647 seconds',
       },
       {
         label: 'missing-sheet-dir',
@@ -257,4 +300,124 @@ export function checkReaders(say: (name: string, ok: boolean, detail: string, wh
       ORIGIN,
     );
   }
+
+  const sidecarRoot = join(work, 'sheet-reader-inputs');
+  const copiedSet = join(sidecarRoot, 'bounce');
+  const manifestPath = join(copiedSet, SHEET_MANIFEST_FILE);
+  const manifestText = readFileSync(join(stretchSetDir, SHEET_MANIFEST_FILE), 'utf8');
+  const manifest = JSON.parse(manifestText) as SheetManifest;
+  mkdirSync(copiedSet, { recursive: true });
+  writeFileSync(manifestPath, manifestText);
+  for (const { image, table } of manifest.pages) {
+    copyFileSync(join(stretchSetDir, image), join(copiedSet, image));
+    copyFileSync(join(stretchSetDir, table), join(copiedSet, table));
+  }
+  const missingBrowser = join(sidecarRoot, 'missing-chromium');
+  const checkRefusals = (
+    id: string, sheetDir: string,
+    cases: readonly { label: string; plant: () => void; expected: string }[],
+  ): void => {
+    const probes: string[] = [];
+    for (const { label, plant, expected } of cases) {
+      plant();
+      const res = runSheetReaders(['--sheet', sheetDir, '--browser', missingBrowser]);
+      if (res.status !== 1 || res.stdout !== '' || !res.stderr.startsWith('sheet_readers error: ') ||
+          !res.stderr.includes(expected)) {
+        probes.push(`${label}: expected exit 1 and ${JSON.stringify(expected)}, got exit ${res.status}, stdout=${JSON.stringify(res.stdout)} stderr=${JSON.stringify(res.stderr)}`);
+      }
+    }
+    const ok = probes.length === 0;
+    say(id, ok, probeDetail(ok, probes, `${cases.length}/${cases.length} host cases named the expected refusal`), ORIGIN);
+  };
+
+  // The valid first set must not hide a broken or repeated second set.
+  const sidecarPath = join(sidecarRoot, 'frames.json');
+  const declaredSheet = { manifest: SHEET_MANIFEST_FILE };
+  const writeSets = (sets: Array<{ dir?: string; animation?: string; sheet?: typeof declaredSheet }>): void => {
+    writeFileSync(sidecarPath, JSON.stringify({ sets }));
+  };
+  checkRefusals('SH35_SHEET_READERS_CHECK_EACH_DECLARED_ROOT_SET_ONCE', sidecarRoot, [
+    {
+      label: 'missing-declared-manifest',
+      plant: () => writeSets([{ dir: 'bounce', sheet: declaredSheet }, { dir: 'lost', sheet: declaredSheet }]),
+      expected: `${sidecarPath} sets[1] declares a sheet but its manifest is missing at ${join(sidecarRoot, 'lost', SHEET_MANIFEST_FILE)}`,
+    },
+    {
+      label: 'duplicate-directory',
+      plant: () => writeSets([{ dir: 'bounce', sheet: declaredSheet }, { dir: './bounce', sheet: declaredSheet }]),
+      expected: `${sidecarPath} sets[1] references duplicate sheet directory ${copiedSet} (also listed by sets[0])`,
+    },
+    {
+      label: 'legacy-set-and-undeclared-nonsheet',
+      plant: () => writeSets([{ animation: 'bounce' }, { dir: 'not-a-sheet' }]),
+      expected: `Playwright Chromium browser not found at ${missingBrowser}`,
+    },
+  ]);
+
+  const first = manifest.frames[0];
+  const page = manifest.pages[first.page];
+  const tablePath = join(copiedSet, page.table);
+  const tableText = readFileSync(tablePath, 'utf8');
+  const table = JSON.parse(tableText) as Record<string, unknown>;
+  const writeInputs = (nextManifest = manifestText, nextTable = tableText): void => {
+    writeFileSync(manifestPath, nextManifest);
+    writeFileSync(tablePath, nextTable);
+  };
+  const writeFirstKey = (key: string): void => {
+    writeInputs(JSON.stringify({
+      ...manifest, frames: [{ ...first, key }, ...manifest.frames.slice(1)],
+    }));
+  };
+  checkRefusals('SH36_SHEET_READERS_NAME_MALFORMED_OR_SHADOWED_HOST_RECORDS', copiedSet, [
+    {
+      label: 'inherited-constructor',
+      plant: () => writeFirstKey('constructor'),
+      expected: `${manifestPath} frame "constructor" is missing from ${page.table}`,
+    },
+    {
+      label: 'inherited-proto',
+      plant: () => writeFirstKey('__proto__'),
+      expected: `${manifestPath} frame "__proto__" is missing from ${page.table}`,
+    },
+    {
+      label: 'coerced-namespace',
+      plant: () => writeInputs(JSON.stringify({ ...manifest, namespace: [manifest.namespace] })),
+      expected: `${manifestPath} namespace is ${JSON.stringify([manifest.namespace])}, required a nonempty string`,
+    },
+    {
+      label: 'missing-frames-table',
+      plant: () => writeInputs(manifestText, JSON.stringify({ ...table, frames: undefined })),
+      expected: `${tablePath} frames is undefined, required a frame key table`,
+    },
+    {
+      label: 'null-page-descriptor',
+      plant: () => writeInputs(manifestText, 'null'),
+      expected: `${tablePath} contains null, required a JSON object`,
+    },
+    {
+      label: 'duplicate-escaped-frame',
+      plant: () => {
+        const key = JSON.stringify(first.key);
+        const escaped = key.replace('/', '\\u002f');
+        const serialized = JSON.stringify(table);
+        writeInputs(manifestText, serialized.replace(`${key}:`, `${key}:null,${escaped}:`));
+      },
+      expected: `${tablePath} has duplicate key ${JSON.stringify(first.key)} on line`,
+    },
+    {
+      label: 'manifest-canvas-differs-from-frame',
+      plant: () => writeInputs(JSON.stringify({
+        ...manifest, sourceSize: { ...manifest.sourceSize, w: manifest.sourceSize.w + 1 },
+      })),
+      expected: `${tablePath} frame ${JSON.stringify(first.key)} sourceSize is ${first.sourceSize.w}x${first.sourceSize.h}, required ${manifest.sourceSize.w + 1}x${manifest.sourceSize.h} from ${manifestPath}`,
+    },
+    {
+      label: 'nonfinite-manifest-canvas',
+      plant: () => {
+        const planted = JSON.stringify({ ...manifest, sourceSize: { w: 'overflow', h: manifest.sourceSize.h } });
+        writeInputs(planted.replace('"overflow"', '1e309'));
+      },
+      expected: `${manifestPath} sourceSize is Infinityx${manifest.sourceSize.h}, required positive integer dimensions`,
+    },
+  ]);
 }

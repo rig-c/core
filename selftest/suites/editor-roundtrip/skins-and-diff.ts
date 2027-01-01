@@ -11,6 +11,7 @@ import {
   movedReportedMeasures,
 } from '../../../src/diff.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
+import { reportReaders } from './report-readers.ts';
 import { type Say, type prepareEditor } from './prepare-editor.ts';
 
 export function skinsAndDiff(say: Say, editorFixture: ReturnType<typeof prepareEditor>): void {
@@ -353,4 +354,5 @@ export function skinsAndDiff(say: Say, editorFixture: ReturnType<typeof prepareE
         'checkout, and an install predating #578 writes no header at all',
     );
   }
+  reportReaders(say, root);
 }

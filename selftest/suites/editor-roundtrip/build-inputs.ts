@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { shapeDiff, shapeOf } from '../../../tools/editor_roundtrip.ts';
 import { writeBundlePlist, runRoundtrip } from './stubs.ts';
 import { writeStubEditor } from '../../support/stub-editor.ts';
@@ -7,6 +7,40 @@ import { type Say, type prepareEditor } from './prepare-editor.ts';
 
 export function buildInputs(say: Say, editorFixture: ReturnType<typeof prepareEditor>): void {
   const { root } = editorFixture;
+
+  // A missing editor also exits 1, but only after clearing the output.
+  // Check the input bytes as well as the refusal and its position before step 0.
+  {
+    const faults: string[] = [];
+    for (const kind of ['same', 'parent', 'linked', 'export', 'editor', 'sibling']) {
+      const dir = join(root, 'output-boundary', kind);
+      const build = join(dir, 'build');
+      const out = kind === 'same' ? build : kind === 'parent' || kind === 'linked' ? dir : join(dir, 'build-out');
+      mkdirSync(build, { recursive: true });
+      mkdirSync(out, { recursive: true });
+      const files = new Map([[join(build, 'skeleton.json'), '{}\n'], [join(build, 'skeleton.atlas'), 'page.png\n']]);
+      const exported = join(out, 'saved.json');
+      if (kind === 'export') files.set(exported, '{}\n');
+      const editor = kind === 'editor' ? join(out, 'editor') : join(dir, 'missing-editor');
+      if (kind === 'editor') files.set(editor, 'editor sentinel');
+      for (const [file, bytes] of files) writeFileSync(file, bytes);
+      const input = kind === 'linked' ? join(root, 'linked-build') : build;
+      if (kind === 'linked') symlinkSync(build, input, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = runRoundtrip(['--build', input, '--out', out, '--editor', editor,
+        ...(kind === 'export' ? ['--exported', exported] : [])]);
+      const flag = kind === 'export' ? '--exported' : kind === 'editor' ? '--editor' : '--build';
+      const expected = kind === 'sibling' ? 'Spine editor not found' : `clearing --out ${out} would remove ${flag}`;
+      if (result.status !== 1 || !result.stderr.includes(expected) || (kind !== 'sibling' && result.stdout !== '')) {
+        faults.push(`${kind} exit=${result.status} stderr=${result.stderr.trim()}`);
+      }
+      for (const [file, bytes] of files) {
+        if (!existsSync(file) || readFileSync(file, 'utf8') !== bytes) faults.push(`${kind} lost ${file}`);
+      }
+    }
+    say('ERT104_OUTPUT_CLEANUP_PRESERVES_THE_BUILD_AND_SAVED_EXPORT', faults.length === 0,
+      faults.join('; ') || 'same directory, ancestor, linked build, saved export and editor refused before step 0. A sibling reached the editor check',
+      'the tool reads its inputs before clearing --out and still needs them afterwards');
+  }
 
   // --- ERT10-11: step 6 can see a constraint at all — issue #561 -------------
   //
@@ -94,6 +128,27 @@ export function buildInputs(say: Say, editorFixture: ReturnType<typeof prepareEd
       '4.3 does not read those arrays at all — the constraint vanishes with no error, which is A01 — so a summary ' +
         'that counted them would be reporting a difference the runtime cannot see, and reporting it in the same ' +
         'column as the differences it can',
+    );
+  }
+
+  {
+    const path = join(root, 'own-constraint-types.json');
+    writeFileSync(path, JSON.stringify({ constraints: [
+      { type: 'constructor' }, { type: '__proto__' }, { type: 'constructor' }, { type: 'path' },
+    ] }));
+    const shape = shapeOf(path);
+    const ordinary = { ...shape, constraints: { path: 1 } };
+    const inherited = Object.create({ constructor: 9, path: 4 }) as Record<string, number>;
+    const lost = shapeDiff(shape, ordinary);
+    const added = shapeDiff({ ...shape, constraints: inherited }, shape);
+    const held = Object.hasOwn(shape.constraints, '__proto__') && Object.hasOwn(shape.constraints, 'constructor') &&
+      JSON.stringify(lost) === JSON.stringify(['__proto__ constraints: build 1 -> export 0', 'constructor constraints: build 2 -> export 0']) &&
+      JSON.stringify(added) === JSON.stringify(['__proto__ constraints: build 0 -> export 1', 'constructor constraints: build 0 -> export 2', 'path constraints: build 0 -> export 1']);
+    say(
+      'ERT97_CONSTRAINT_COUNTS_AND_SHAPE_DIFF_USE_OWN_TYPES',
+      held,
+      `counted ${JSON.stringify(shape.constraints)}, lost ${JSON.stringify(lost)}, added ${JSON.stringify(added)}`,
+      'both the counter and the exported shape comparison must distinguish declared types from inherited keys',
     );
   }
 

@@ -275,8 +275,17 @@ function validateInput(input: MeshMeasureInput): void {
   }
   present(who, 'regionArtSamples', input.regionArtSamples, 'one { region, minArtSamples } per region');
   if (!Array.isArray(input.regionArtSamples)) refuse('REDUCE_INPUT_MISSING', `${who}: regionArtSamples is not a list; required one { region, minArtSamples } per region`);
+  for (let i = 0; i < input.regionArtSamples.length; i++) {
+    if (!Object.hasOwn(input.regionArtSamples, i)) {
+      refuse('REDUCE_INPUT_MISSING', `${who}: regionArtSamples[${i}] is missing; required a { region, minArtSamples } entry for a declared region`);
+    }
+  }
   const names = new Set<string>();
-  targets.regions.forEach((region, i) => {
+  for (let i = 0; i < targets.regions.length; i++) {
+    if (!Object.hasOwn(targets.regions, i)) {
+      refuse('REDUCE_INPUT_MISSING', `${who}: targets.regions[${i}] is missing; required a refinement region with a non-empty name`);
+    }
+    const region = targets.regions[i];
     if (!isObject(region) || typeof region.name !== 'string' || region.name === '') {
       refuse('REDUCE_INPUT_MISSING', `${who}: targets.regions[${i}] has no name; required a non-empty name, which every row of the region is keyed by`);
     }
@@ -286,12 +295,16 @@ function validateInput(input: MeshMeasureInput): void {
       refuse('REDUCE_INPUT_MISSING', `${who}: region "${region.name}" has a polygon of ${Array.isArray(region.polygon) ? region.polygon.length : 'no'} vertices; required at least 3`);
     }
     for (const field of ['maxEdgeLength', 'transition', 'grade'] as const) present(`${who}, region "${region.name}"`, field, region[field], 'a finite number');
-    present(`${who}, region "${region.name}"`, 'approximation', region.approximation, 'an approximation or null');
+    const approximation = region.approximation;
+    present(`${who}, region "${region.name}"`, 'approximation', approximation, 'an approximation or null');
+    if (approximation !== null && !isFiniteNumber(approximation.maxError)) {
+      refuse('REDUCE_INPUT_MISSING', `${who}, region "${region.name}": approximation.maxError is ${String(approximation.maxError)}; required a finite number`);
+    }
     const floors = input.regionArtSamples.filter((f) => isObject(f) && f.region === region.name);
     if (floors.length !== 1 || !Number.isInteger(floors[0].minArtSamples) || floors[0].minArtSamples < 1) {
       refuse('REDUCE_INPUT_MISSING', `${who}: region "${region.name}" has ${floors.length} sample floor(s) in regionArtSamples; required exactly one, a whole number >= 1 (P9)`);
     }
-  });
+  }
   input.regionArtSamples.forEach((f, i) => {
     if (!isObject(f) || !names.has(f.region)) refuse('REDUCE_INPUT_MISSING', `${who}: regionArtSamples[${i}] names ${JSON.stringify(isObject(f) ? f.region : f)}, which no region is; required a floor for a declared region`);
   });

@@ -11,7 +11,7 @@ import type { CompileResult, MotionSpec, MotionValueKey } from '../../src/types.
 import { join } from 'node:path';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { compile, CompileError } from '../../src/compile.ts';
-import { BONE_TRACKS, PHYSICS_TRACKS } from '../../src/compile/keys-colour.ts';
+import { BONE_TRACKS, PHYSICS_TRACKS, colourKey, headerBoxNumber, keyTime, rgbaHex } from '../../src/compile/keys-colour.ts';
 import { compileDeformTrack, compileEvents, compileSequenceTrack, compileValueTrack, rawCurve } from '../../src/compile/motion-tracks.ts';
 import { raisedBy } from '../support/plant-faults.ts';
 import { float32Step } from '../../src/timelines.ts';
@@ -626,6 +626,58 @@ function runKeyTimeSuite(): number {
       frames[1].mode === 'loop' && JSON.stringify(pulse) === '[{"time":0}]',
     JSON.stringify({ hold, taps, frames, pulse }),
     'A declared event may share a prototype spelling and a firing time. Holds, inherited delay and plain resets retain their encoding.',
+  );
+
+  const prototypeTimelines = ['constructor', '__proto__'].flatMap((property) => {
+    const keys = [{ t: 0, v: [1, 1, 1, 1] }];
+    return [
+      { property, target: 'slot "block"', code: 'CE_COMPILE_SLOT_TRACK_PROPERTY_UNKNOWN', motion: orderMotion(0, { property, slot: 'block', keys }) },
+      {
+        property, target: 'group "tiles"', code: 'CE_COMPILE_GROUP_TRACK_PROPERTY_UNKNOWN',
+        motion: { ...orderMotion(0, { property, group: 'tiles', keys }), groups: { tiles: ['block'] } },
+      },
+    ];
+  }).map(({ property, target, code, motion: input }) => {
+    const got = orderRefusal(input);
+    const ok = got.code === code && got.message.includes(target) && got.message.includes(`no timeline "${property}"`);
+    return { ...got, ok };
+  });
+  say('K29_prototype_names_do_not_select_slot_or_constraint_timelines',
+    prototypeTimelines.every(({ ok }) => ok), JSON.stringify(prototypeTimelines),
+    'An inherited property used to claim a constraint family before the compiler reached the slot or group refusal.',
+  );
+
+  const lagOverflow = orderRefusal(orderMotion(3.4028235e38, {
+    slot: 'block', property: 'rgba', lag: 2e38, keys: [{ t: 2e38, v: [1, 1, 1, 1] }],
+  }));
+  say('K30_slot_lag_overflow_cannot_be_floored_to_the_maximum_float32',
+    lagOverflow.code === finite && lagOverflow.message.includes('key time') && lagOverflow.message.includes('4e+38'),
+    lagOverflow.message, 'Two finite float32 operands used to emit a key at the declared maximum instead of refusing their sum.',
+  );
+  negative('K31_key_time_cannot_return_negative_infinity', () => keyTime(-Infinity),
+    finite, 'key time', '-Infinity', 'float32');
+  const headerSentinels = [NaN, Infinity, -Infinity, 4e38].map(headerBoxNumber);
+  say('K32_header_grid_preserves_nonfinite_results_for_its_callers',
+    Number.isNaN(headerSentinels[0]) && headerSentinels[1] === Infinity &&
+      headerSentinels[2] === -Infinity && headerSentinels[3] === Infinity,
+    headerSentinels.map(String).join(', '), 'A50 uses the header grid while inspecting poses that can be malformed.');
+
+  const invalidColour = 'CE_COMPILE_COLOUR_CHANNEL_VALUE_INVALID';
+  const sparseRgba = [1, 0, 0, 1];
+  delete sparseRgba[1];
+  negative('K33_a_sparse_setup_colour_cannot_emit_a_three_byte_rgba', () => rgbaHex(sparseRgba),
+    invalidColour, 'rgba value channel [1]', 'undefined', 'finite number');
+  negative('K34_a_two_colour_key_cannot_clamp_a_nonfinite_dark_channel',
+    () => colourKey('rgba2', [1, 1, 1, 1, 0, Infinity, 0]), invalidColour, 'rgba2 value channel [5]', 'Infinity', 'finite number');
+  negative('K35_a_hex_colour_key_cannot_spell_nan_as_a_byte', () => colourKey('rgb', [NaN, 0, 1]),
+    invalidColour, 'rgb value channel [0]', 'NaN', 'finite number');
+  negative('K36_an_alpha_writer_cannot_emit_float32_overflow', () => colourKey('alpha', [4e38]),
+    invalidColour, 'alpha value channel [0]', '4e+38', 'finite number from 0 to 1');
+  const clamped = rgbaHex([-1, 0.5, 2, 1]);
+  const alpha = [colourKey('alpha', [0]), colourKey('alpha', [1])];
+  say('K37_finite_hex_channels_keep_byte_clamping_and_alpha_keeps_its_endpoints',
+    clamped === '0080ffff' && alpha[0].value === 0 && alpha[1].value === 1,
+    JSON.stringify({ clamped, alpha }), 'Hex channels keep their byte encoding and numeric alpha still writes both legal endpoints.',
   );
   return bad;
 }

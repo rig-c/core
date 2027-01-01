@@ -454,9 +454,11 @@ export function runMeasurement(fixtures: ReturnType<typeof qualityFixtures>) {
     const thrown: Array<[string, MeshMeasureInput, string]> = [
       ['REDUCE_INPUT_MISSING', { ...base(), minArtSamples: undefined as unknown as number }, 'minArtSamples is missing'],
       ['REDUCE_THRESHOLD_RANGE', { ...base(), art: { ...base().art, threshold: 0 } }, 'threshold is 0'],
+      ['REDUCE_MASK_SIZE', { ...base(), art: { ...base().art, mask: { ...rectMask, width: 0 } } }, `the mask is 0x${H}`],
       ['REDUCE_MASK_SIZE', { ...base(), art: { ...base().art, mask: { ...rectMask, alpha: rectMask.alpha.slice(1) } } }, `holds ${W * H - 1} bytes`],
       ['REDUCE_MASK_SIZE', { ...base(), art: { ...base().art, frame: mqFrame(W + 2, H) } }, `the mask is ${W}x${H}`],
       ['REDUCE_UV_RANGE', { ...base(), source: { ...exact, uvs: [1.5, ...exact.uvs.slice(1)] } }, 'is 1.5'],
+      ['REDUCE_UV_RANGE', { ...base(), source: { ...exact, uvs: [1e40, ...exact.uvs.slice(1)] } }, 'source.uvs[0] (vertex 0, u) is 1e+40'],
     ];
     const reached: string[] = [];
     for (const [code, input, found] of thrown) {
@@ -523,6 +525,83 @@ export function runMeasurement(fixtures: ReturnType<typeof qualityFixtures>) {
       held,
       probeDetail(held, probes, `${reached.length} refusal(s) reached, each naming ${who}, the value found and the requirement: ${reached.join(', ')} — thrown as MeshReductionError (a MeshError) for the input, a refused row for a region, an unsupported-topology termination for a mesh that is not one loop; the unplanted input is not refused`),
       '§1 and §5: the messages are the interface an agent that cannot see the mesh has, so each refusal names the object, the value it found and the value required',
+    );
+  }
+
+  // --- MQ194: region membership uses names as data -------------------------
+  {
+    const probes: string[] = [];
+    const region = (name: string): RefinementRegion => ({
+      name, polygon: mqSquare(C[0], C[1], 2), maxEdgeLength: W + H, transition: 0, grade: 0, approximation: null,
+    });
+    const names = ['__proto__', 'constructor'];
+    const artFit = { ...strict, maxOvershoot: 1e40 };
+    const report = measureMeshQuality(mqInput(rectMask, frame, exact, { ...noTargets, artFit, regions: names.map(region) }));
+    const echoed = report.effective.attachments[0].regions.map((r) => r.name);
+    const read = [...new Set(mqRows(report).flatMap((r) => r.object.region === null ? [] : [r.object.region]))];
+    if (echoed.join(',') !== names.join(',') || read.join(',') !== names.join(',') || !report.candidates[0].accepted) {
+      probes.push(`echoed ${echoed.join(', ')}; measured ${read.join(', ')}; accepted ${report.candidates[0].accepted}`);
+    }
+    const overshoot = mqRow(report, 'MQ_OVERSHOOT', null, 8);
+    if (overshoot?.state !== 'pass' || overshoot.bound?.value !== 1e40) probes.push(`finite drawing-pixel bound: ${mqSay(overshoot)}`);
+    const refused = refusalOf(mqInput(rectMask, frame, exact, { ...noTargets, regions: [region('constructor'), region('constructor')] }, {
+      regionArtSamples: [{ region: 'constructor', minArtSamples: 1 }],
+    }));
+    if (refused?.code !== 'REDUCE_INPUT_MISSING' || !refused.isMeshError || !refused.message.includes('region "constructor" is named twice; required one name per region')) {
+      probes.push(`duplicate constructor: ${refused?.message ?? 'returned'}`);
+    }
+    const held = probes.length === 0;
+    say(
+      'MQ194_RESERVED_REGION_NAMES_STAY_DISTINCT_AND_A_FINITE_DRAWING_PIXEL_BOUND_RETAINS_ITS_VALUE',
+      held,
+      probeDetail(held, probes, 'two distinct names measured and echoed, a duplicate refused, and the 1e+40 px bound passed at its supplied value'),
+      'region keys are caller-supplied names and drawing-pixel bounds are finite numbers',
+    );
+  }
+
+  // --- MQ195: the shared admission rejects sparse region data and nonfinite echoes ---
+  {
+    const probes: string[] = [];
+    const region: RefinementRegion = {
+      name: 'box', polygon: mqSquare(C[0], C[1], 2), maxEdgeLength: W + H, transition: 0, grade: 0,
+      approximation: { from: 'circle', policy: 'inscribed', maxError: 0.25 },
+    };
+    const input = mqInput(rectMask, frame, exact, { ...noTargets, artFit: strict, regions: [region] });
+    const sparseRegions = new Array<RefinementRegion>(1);
+    const sparseFloors = input.regionArtSamples.slice();
+    sparseFloors.length++;
+    const cases: Array<[MeshMeasureInput, string]> = [
+      [{ ...input, targets: { ...input.targets, regions: sparseRegions }, regionArtSamples: [] }, 'targets.regions[0] is missing; required a refinement region'],
+      [{ ...input, regionArtSamples: sparseFloors }, 'regionArtSamples[1] is missing; required a { region, minArtSamples } entry'],
+    ];
+    for (const maxError of [NaN, Infinity, -Infinity]) {
+      const regions = [{ ...region, approximation: { from: 'circle', policy: 'inscribed', maxError } }];
+      cases.push([{ ...input, targets: { ...input.targets, regions } }, `region "box": approximation.maxError is ${maxError}; required a finite number`]);
+    }
+    for (const [candidate, detail] of cases) {
+      const results = [
+        ['measure', refusalOf(candidate)],
+        ['reduce', reduceRefusalOf(mqReduceInput(candidate.source, {
+          targets: { artFit: strict, maxBoundaryDeviation: 0, regions: candidate.targets.regions },
+          regionArtSamples: candidate.regionArtSamples,
+        }))],
+      ] as const;
+      for (const [operation, refusal] of results) {
+        if (refusal?.code !== 'REDUCE_INPUT_MISSING' || !refusal.isMeshError || !refusal.message.includes('probe-slot/probe') || !refusal.message.includes(detail)) {
+          probes.push(`${operation}, ${detail}: ${refusal?.message ?? 'returned'}`);
+        }
+      }
+    }
+    const measured = measureMeshQuality(input);
+    if (!measured.candidates[0].accepted || !writeMeshQualityReport(measured).includes('"maxError": 0.25')) {
+      probes.push('the legal finite approximation was not accepted and echoed');
+    }
+    const held = probes.length === 0;
+    say(
+      'MQ195_SPARSE_REGION_LISTS_AND_NONFINITE_APPROXIMATION_ERRORS_ARE_REFUSED_BY_NAME',
+      held,
+      probeDetail(held, probes, `both operations refused each of ${cases.length} malformed inputs; the finite approximation was accepted and echoed`),
+      'region lists require actual entries, and an approximation error in the report must be a finite number',
     );
   }
 

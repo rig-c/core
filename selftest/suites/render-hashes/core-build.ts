@@ -28,7 +28,7 @@ import { digestDifferences, dirDigests } from './digests.ts';
 export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: RunInParallel): void {
   // --- RC27–RC32: one statement of a build, and the second entry's build (issues #1046, #1060) --
   //
-  // RC27 holds the one statement of a build (`resolveBuild` in src/cli/shared.ts): every command that takes one
+  // RC27 holds the one statement of a build (`resolveBuild` in src/cli/shared/build-files.ts): every command that takes one
   // refuses a directory holding no skeleton.json, and a path with nothing at it, by the same `nothing at <path>`,
   // exit 2, no stack, nothing written — #1046's ENOENT on `validate` and the EISDIR on `diff` were the two that read
   // the path unguarded — and the plant is that guard taken out. RC28 holds the round trip's rules restated over the
@@ -109,9 +109,10 @@ export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: 
         rmSync(join(planted, 'node_modules'), { recursive: true, force: true });
         symlinkSync(join(ROOT, 'node_modules'), join(planted, 'node_modules'), 'dir');
         const guard = '  if (!existsSync(skeletonPath)) throw new UsageError(`nothing at ${skeletonPath}`);\n';
-        const sharedText = readFileSync(join(planted, 'src', 'cli', 'shared.ts'), 'utf8');
-        if (sharedText.split(guard).length !== 2) probes.RC27.push('the plant found its guard line not exactly once in src/cli/shared.ts');
-        writeFileSync(join(planted, 'src', 'cli', 'shared.ts'), sharedText.split(guard).join(''));
+        const buildFiles = join(planted, 'src', 'cli', 'shared', 'build-files.ts');
+        const sharedText = readFileSync(buildFiles, 'utf8');
+        if (sharedText.split(guard).length !== 2) probes.RC27.push('the plant found its guard line not exactly once in src/cli/shared/build-files.ts');
+        writeFileSync(buildFiles, sharedText.split(guard).join(''));
         const plantedRun = runEntryIn(planted, 'cli.ts', ['validate', empty], work);
         if (plantedRun.status === 2 && firstErr(plantedRun) === `rigc: nothing at ${join(empty, 'skeleton.json')}`) probes.RC27.push('with the guard planted out, validate on an empty directory still refused by name — the probe does not see the guard');
         figures.RC27 =
@@ -453,7 +454,7 @@ export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: 
           return root;
         };
         // (a) The refusal of a command the entry does not run, reworded to `bun cli.ts <command>` alone.
-        const reworded = copyWith('reworded', false, join('src', 'cli', 'shared.ts'), 'installed, \\`rigc ${doc.name}\\` once @esotericsoftware/spine-core is installed beside the package; from a source checkout, ', '');
+        const reworded = copyWith('reworded', false, join('src', 'cli', 'shared', 'dispatch.ts'), 'installed, \\`rigc ${doc.name}\\` once @esotericsoftware/spine-core is installed beside the package; from a source checkout, ', '');
         if (reworded !== null) {
           const read = routeFaults(reworded, new Set<Reading>(['refusal']), null);
           if (read.faults.length === 0) probes.RC35.push('the refusal reworded to `bun cli.ts <command>` alone left RC33 green');
@@ -546,16 +547,16 @@ export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: 
         }
 
         const reds38: string[] = [];
-        const shared = join('src', 'cli', 'shared.ts');
+        const gateSource = join('src', 'cli', 'shared', 'dispatch.ts');
         // (a) The sentence keyed on the wrong condition — on an export, not on a build.
-        const inverted = copyWith('gated-inverted', false, shared, 'build.modelPath === null ? null : gatedOnWriteSentence', 'build.modelPath !== null ? null : gatedOnWriteSentence');
+        const inverted = copyWith('gated-inverted', false, gateSource, 'build.modelPath === null ? null : gatedOnWriteSentence', 'build.modelPath !== null ? null : gatedOnWriteSentence');
         if (inverted !== null) {
           const read = gatedFaults(inverted).faults;
           if (read.length === 0) probes.RC38.push('the sentence keyed on an export rather than a build left RC36 green');
           else reds38.push(`inverted condition: RC36 red on ${read.length} probe(s)`);
         }
         // (b) The table's mark taken off `validate` — the sentence never prints.
-        const unmarked = copyWith('gated-unmarked', false, shared, ', rerunsTheGate: true }', ' }');
+        const unmarked = copyWith('gated-unmarked', false, join('src', 'cli', 'shared', 'commands.ts'), ', rerunsTheGate: true }', ' }');
         if (unmarked !== null) {
           const read = gatedFaults(unmarked).faults;
           if (read.length === 0) probes.RC38.push("validate's rerunsTheGate mark taken away left RC36 green");
@@ -563,7 +564,7 @@ export function runCoreBuild({ work, say, galleryBuilds }: Gallery, inParallel: 
           else reds38.push(`mark removed: RC36 red on ${read.length} spelling(s)`);
         }
         // (c) The new sentence sending its reader to `bun cli.ts validate` with no install route.
-        const routeless38 = copyWith('gated-routeless', false, shared, "'with A00_ROUNDTRIP_PARSE alone reported as a SKIP.'", "'with A00_ROUNDTRIP_PARSE alone reported as a SKIP, which `bun cli.ts validate` runs.'");
+        const routeless38 = copyWith('gated-routeless', false, gateSource, "'with A00_ROUNDTRIP_PARSE alone reported as a SKIP.'", "'with A00_ROUNDTRIP_PARSE alone reported as a SKIP, which `bun cli.ts validate` runs.'");
         if (routeless38 !== null) {
           const read = routeFaults(routeless38, new Set<Reading>(['refusal']), null).faults;
           if (read.length === 0) probes.RC38.push('the gated-on-write sentence naming cli.ts without the route left RC33 green');

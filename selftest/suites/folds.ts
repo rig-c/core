@@ -1,4 +1,5 @@
 import { reportCase } from '../support/report.ts';
+import { runBoundaryControls } from './folds/boundaries.ts';
 import { runFrameControls } from './folds/frames.ts';
 import { runInspectControls } from './folds/inspect.ts';
 import { runDegenerateControls } from './folds/degenerate.ts';
@@ -18,6 +19,7 @@ function runFoldsSuite(): number {
   runFrameControls(reading, say);
   runInspectControls(reading, say);
   runDegenerateControls(reading, say);
+  runBoundaryControls(say);
   return bad;
 }
 

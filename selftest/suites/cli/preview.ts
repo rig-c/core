@@ -1,5 +1,6 @@
 import { mkdtempSync, existsSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { harnessTemp } from '../../support/harness-temp.ts';
 import { probeDetail } from '../../support/report.ts';
 import { writeProbeRig, writeProbePng } from '../../support/probe-rig.ts';
@@ -9,7 +10,7 @@ import { atlasPageNames } from '../../../src/render.ts';
 import { readPlate } from '../../../tools/plate.ts';
 import { SLIDE_MOTION } from '../../support/slide-probe-motion.ts';
 import { packageVersion } from '../../support/package-version.ts';
-import { PLAYER_SCRIPT_URL, type PreviewGate, buildPreview } from '../../../src/preview.ts';
+import { ATLAS_KEY, PLAYER_SCRIPT_URL, SKELETON_KEY, buildPreview, buildPreviewPanes, type PreviewGate, type PreviewInput } from '../../../src/preview.ts';
 import { MANIFEST_ELEMENT_ID } from '../../../src/ballot.ts';
 
 function previewControls(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
@@ -260,6 +261,75 @@ function previewControls(say: (name: string, ok: boolean, detail: string, why: s
         'nobody asked for, and the header is the only line the gate has any business in',
     );
     rmSync(work, { recursive: true, force: true });
+  }
+
+  {
+    type Config = { skeleton: string; atlas: string; rawDataURIs: Record<string, string> };
+    const readConfigs = (html: string): Map<string, Config> => {
+      const configs = new Map<string, Config>();
+      class Player {
+        constructor(id: string, config: Config) {
+          configs.set(id, config);
+        }
+      }
+      const script = /<script>\n([\s\S]*?)<\/script>/.exec(html)?.[1];
+      if (script !== undefined) runInNewContext(script, {
+        document: { getElementById: () => ({ setAttribute() {} }) },
+        window: { spine: { SpinePlayer: Player } },
+      });
+      return configs;
+    };
+    const input = (names: string[]): PreviewInput => ({
+      skeletonText: '{"bones":[{"name":"root"}]}',
+      atlasText: names.map((name) => `${name}\nsize: 1,1\n`).join('\n'),
+      pages: names.map((name, i) => ({ name, bytes: Uint8Array.of(i) })),
+      animation: null,
+      animations: [],
+      label: 'preview probe',
+      version: '0.0.0',
+      gate: { summary: 'probe', refusal: null },
+    });
+    const ordinary = input(['../parts/plate.png']);
+    const edgeCases = [
+      input(['__proto__']),
+      input(['constructor']),
+      input([SKELETON_KEY]),
+      input([ATLAS_KEY, `1-${ATLAS_KEY}`]),
+    ];
+    const probes: string[] = [];
+    const check = (where: string, candidate: PreviewInput, cfg: Config | undefined): void => {
+      if (cfg === undefined) {
+        probes.push(`${where}: the emitted script did not mount the player`);
+        return;
+      }
+      const assets = { ...cfg.rawDataURIs };
+      const read = (key: string): Buffer | null => {
+        if (!Object.hasOwn(assets, key)) return null;
+        return Buffer.from(assets[key].split(',')[1], 'base64');
+      };
+      if (read(cfg.skeleton)?.toString('utf8') !== candidate.skeletonText) probes.push(`${where}: lost the skeleton bytes`);
+      if (read(cfg.atlas)?.toString('utf8') !== candidate.atlasText) probes.push(`${where}: lost the original atlas text`);
+      const dir = cfg.atlas.slice(0, cfg.atlas.lastIndexOf('/') + 1);
+      for (const page of candidate.pages) {
+        const key = dir + page.name;
+        // The player's downloader and cache both index ordinary objects by this key.
+        if (Object.hasOwn(Object.prototype, key) || !read(key)?.equals(page.bytes)) {
+          probes.push(`${where}: page ${JSON.stringify(page.name)} does not have its own unshadowed bytes`);
+        }
+      }
+      if (candidate === ordinary && (cfg.skeleton !== SKELETON_KEY || cfg.atlas !== ATLAS_KEY)) {
+        probes.push(`${where}: the ordinary preview changed its embedded asset names`);
+      }
+    };
+    const candidates = [ordinary, ...edgeCases];
+    const panes = readConfigs(buildPreviewPanes(candidates, ordinary.version));
+    for (const [i, candidate] of candidates.entries()) {
+      check(`single case ${i + 1}`, candidate, readConfigs(buildPreview(candidate)).get('rigc-player'));
+      check(`pane ${i + 1}`, candidate, panes.get(`rigc-player-${i + 1}`));
+    }
+    say('CLI133_PREVIEW_CONFIG_KEEPS_PAGE_NAMES_DISTINCT_FROM_DOCUMENT_AND_PROTOTYPE_KEYS', probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'single and pane scripts pass every page and both original documents to the player'),
+      'the object evaluated by the script and the keys the player uses must carry the same bytes');
   }
 }
 

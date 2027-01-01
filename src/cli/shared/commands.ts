@@ -1,7 +1,7 @@
 import { DEFAULT_PADDING, DEFAULT_PAGE_EDGES, DEFAULT_PAGE_SIZE } from '../../atlas.ts';
 import { MAX_CANDIDATES, MIN_CANDIDATES } from '../../ballot.ts';
 import { IDENTITY_CORRESPONDENCE } from '../../correspondence.ts';
-import { INSPECT_DEFAULT_FPS } from '../../inspect.ts';
+import { INSPECT_DEFAULT_FPS, InspectError } from '../../inspect.ts';
 import { RUNG_IDS } from '../../ladder.ts';
 import { DEFAULT_SCALE_MAX, DEFAULT_SCALE_MIN } from '../../pose.ts';
 import { frameSetDir, frameSetSuffix, FRAMES_SIDECAR, PROTOCOL_FPS, SETUP_POSE_DIR } from '../../render_shared.ts';

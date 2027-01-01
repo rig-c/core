@@ -1,7 +1,7 @@
 import { probeDetail } from '../../support/report.ts';
-import { CompileError } from '../../../src/compile.ts';
-import { onModelGrid } from '../../../src/compile/keys-colour.ts';
-import { checkEnvelopeWeights, evaluateDeformEnvelope, evaluateDeformTransform, type DeformWave } from '../../../src/deformgen.ts';
+import { CompileError } from '../../../src/errors.ts';
+import { onModelGrid } from '../../../src/compile/keys-colour/number-grid.ts';
+import { checkEnvelopeWeights, evaluateDeformEnvelope, evaluateDeformTransform, type DeformTransform, type DeformWave } from '../../../src/deformgen.ts';
 
 export function runEnvelopeControls(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
   // Exercise the public evaluators directly. JSON cannot carry a hole or NaN,
@@ -108,5 +108,21 @@ export function runEnvelopeControls(say: (name: string, ok: boolean, detail: str
       duplicate.maxOffsetVertex === 0 && named.every((row) => JSON.stringify(row.weights) === '[0,0.5,1]'),
       JSON.stringify({ reversed, wide, empty, duplicate, named }),
       'Direction can reverse. Equal peaks keep the first vertex, and a mask name is a string even when it names a prototype property.');
+
+    const turn = { kind: 'yaw', degrees: 20, radius: 4 } as const;
+    const evalTransform = (transform: DeformTransform) => evaluateDeformTransform(transform, xy, onModelGrid, 'probe');
+    const bool = 'CE_DEFORM_FIELD_BOOLEAN';
+    refusals('DM21_DEFORM_TURN_FLAGS_DO_NOT_SILENTLY_TAKE_THE_DEFAULT', [
+      ['"depth" is "false"', bool, () => evalTransform({ ...turn, depth: 'false' } as unknown as DeformTransform)],
+      ['"narrowing" is "false"', bool, () => evalTransform({ ...turn, narrowing: 'false' } as unknown as DeformTransform)],
+    ], 'The direct evaluator requires real booleans. A string must not silently select cylinder depth or leave foreshortening enabled.');
+
+    const fromPrototype = 'CE_DEFORM_FIELD_INHERITED';
+    refusals('DM22_TRANSFORMS_AND_ENVELOPES_READ_ONLY_STATED_FIELDS', [
+      ['"kind" is inherited', fromPrototype, () => evalTransform(Object.create(wave) as DeformTransform)],
+      ['"phase" is inherited', fromPrototype, () => evalTransform(Object.assign(Object.create({ phase: 90 }), wave) as DeformTransform)],
+      ['"envelope.mask" is inherited', fromPrototype, () => evaluateDeformEnvelope(
+        Object.create({ mask: 'cloth' }), xy, { mask: 'cloth', levels: [0, 0.5, 1] }, onModelGrid, 'probe')],
+    ], 'An inherited field can change an evaluation while disappearing from the serialized spec.');
   }
 }

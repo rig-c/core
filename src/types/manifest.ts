@@ -1,4 +1,4 @@
-import type { SpecEnumTable, SpecTypeRow } from '../keys.ts';
+import type { SpecEnumTable, SpecTypeRow } from '../keys/spec-types.ts';
 
 // ---------------------------------------------------------------------------
 // Cut manifest (face class)
@@ -195,7 +195,7 @@ export const MANIFEST_MESH_KINDS = ['ring', 'ribbon'] as const satisfies Readonl
 
 /**
  * Who refuses each `enum` row of `MANIFEST_TYPES` outside its set (issue #900);
- * `SpecEnumTable` in [`keys.ts`](../keys.ts) says what an entry means.
+ * [`SpecEnumTable`](../keys/spec-types.ts) says what an entry means.
  *
  * 🚨 `mesh.kind` was listed as held by "the manifest mesh reader", and it was
  * not held at all: that reader has three places that ask the kind, and they

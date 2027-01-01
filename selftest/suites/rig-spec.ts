@@ -5,6 +5,7 @@ import { compile, CompileError } from '../../src/compile.ts';
 import { writeFileSync } from 'node:fs';
 import { checkDeclarations } from './rig-spec/declarations.ts';
 import { checkNumbers } from './rig-spec/numbers.ts';
+import { checkKeyWalks } from './rig-spec/key-walks.ts';
 import { checkValueTypes } from './rig-spec/value-types.ts';
 import { checkEnums } from './rig-spec/enums.ts';
 import { checkTimelines } from './rig-spec/timelines.ts';
@@ -67,6 +68,7 @@ function runRigSuite(): number {
   const context = { sourceText, rigPath, opts, pristine, dir };
   bad += checkDeclarations(context);
   bad += checkNumbers(context);
+  bad += checkKeyWalks();
   bad += checkValueTypes(context);
   bad += checkEnums(context);
   bad += checkTimelines(context);

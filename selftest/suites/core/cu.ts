@@ -40,11 +40,13 @@ import {
 } from '../../../src/core/uvs.ts';
 import { type Obj, type CoreContext } from './context.ts';
 import { type runCd } from './cd.ts';
+import { runCuAddresses } from './cu-addresses.ts';
 
 export function runCu(
   { parent, say, unit, built, rows, work, root, examplesHole }: CoreContext,
   { remainderPair, remainderSpine }: ReturnType<typeof runCd>,
 ): void {
+  if (parent) runCuAddresses(say);
 
 
   // ===========================================================================

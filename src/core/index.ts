@@ -102,14 +102,14 @@ export interface CoreStated {
   editorOrder: ModelEditorOrder;
 }
 
-function readConstraints(value: unknown, animations: readonly CoreAnimation[], bones: readonly ModelBone[], slots: readonly ModelSlot[], referenceScale: number, problems: string[]): CoreConstraint[] {
-  const names = new Set(bones.map((b) => b.name));
-  const slotBones = new Map(slots.map((s) => [s.name, s.bone]));
-  const parents = new Map(bones.map((b) => [b.name, b.parent]));
+function readConstraints(value: unknown, animations: readonly CoreAnimation[], bones: readonly ModelBone[], names: ReadonlySet<string>, slots: readonly ModelSlot[], referenceScale: number, problems: string[]): CoreConstraint[] {
   if (!Array.isArray(value)) {
     problems.push('constraints is not a list');
     return [];
   }
+  if (value.length === 0) return [];
+  const slotBones = new Map(slots.map((s) => [s.name, s.bone]));
+  const parents = new Map(bones.map((b) => [b.name, b.parent]));
   const out: CoreConstraint[] = [];
   // Constraint identities are scoped by kind across both declaration sources (#692).
   const seen = new Map<string, string>();
@@ -168,7 +168,7 @@ export function readModel(text: string, where = 'the model document'): CompiledD
   const animations = roster.map(({ name, slots, timelines, deforms }): CoreAnimation =>
     ({ name, slots, timelines, constraints: { ik: [], transform: [], path: [], physics: 0, slider: [] }, deforms }),
   );
-  const constraints = readConstraints(value.constraints, animations, bones, slots, referenceScale, problems);
+  const constraints = readConstraints(value.constraints, animations, bones, names, slots, referenceScale, problems);
   // Each skin's constraint lists name a constraint of that kind: the runtime's loader refuses any other name (`./skins.ts`).
   for (const skin of skins) {
     for (const kind of CORE_CONSTRAINT_KINDS) {
@@ -326,7 +326,11 @@ export interface CorePlant {
 
 /** The document's ik, transform and path constraint records, in its order — what `applyConstraints` runs. */
 export function constraintRecords(doc: CompiledDocument): CoreConstraintRecord[] {
-  return doc.constraints.flatMap((c) => (c.record === undefined ? [] : [c.record]));
+  const records: CoreConstraintRecord[] = [];
+  doc.constraints.forEach((c) => {
+    if (c.record !== undefined) records.push(c.record);
+  });
+  return records;
 }
 
 /** Bones active under this skin view, derived once per view object. */
@@ -427,10 +431,10 @@ export function poseSetup(doc: CompiledDocument, plant: CorePlant = {}, physics?
   // The draw order: the slot order, then each slider's draw-order key (`./draw_order.ts`), which needs the sliders' times, read off the bones.
   const orderWhy = bonesWhy === null ? null : slidersKeyingWhy(doc, 'drawOrder');
   let drawOrder: string[] | null = null;
+  let order: number[] | null = null;
   if (orderWhy === null) {
-    let order: number[] = doc.slots.map((_s, i) => i);
     for (const app of applied) order = (plant.drawOrder ?? drawOrderAt)(doc.slots.length, app.timelines.drawOrder, app.at) ?? order;
-    drawOrder = order.map((i) => doc.slots[i].name);
+    drawOrder = order === null ? doc.slots.map((s) => s.name) : order.map((i) => doc.slots[i].name);
   }
   let attachments: CoreAttachmentRow[] | null = null;
   let clips: CoreClipRow[] | null = null;
@@ -446,8 +450,12 @@ export function poseSetup(doc: CompiledDocument, plant: CorePlant = {}, physics?
     // From the setup placeholders; `attachmentStates` applies each slider's attachment key, then its deform and sequence keys, in order.
     const placeholders = new Map(doc.slots.map((sl) => [sl.name, sl.setup]));
     const states = attachmentStates(doc, resolve, placeholders, null, applied, plant);
-    const rank = new Map(drawOrder.map((n, i) => [n, i]));
-    const shown = [...states.shown].sort((a, b) => (rank.get(a.slot) ?? 0) - (rank.get(b.slot) ?? 0));
+    // attachmentStates returns a fresh array in slot order. Only a slider key can change that order.
+    const shown = states.shown;
+    if (order !== null) {
+      const rank = new Map(drawOrder.map((n, i) => [n, i]));
+      shown.sort((a, b) => (rank.get(a.slot) ?? 0) - (rank.get(b.slot) ?? 0));
+    }
     shownInOrder = states.why.length === 0 ? shown : null;
     const posed = poseGeometry(shown, world, sourceOfDoc(doc), round, { region: plant.region, vertices: plant.vertices }, drawWalkOf(doc, drawOrder, plant));
     const stateWhy = states.why.length === 0 ? null : `${states.why.join('; ')}`;

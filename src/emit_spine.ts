@@ -319,7 +319,13 @@ export function emitAttachment(att: SkinTableEntry, ownSlot: string, indexOf: (b
 export function emitSkinAttachments(table: SkinTable, indexOf: (bone: string) => number): Record<string, Record<string, SpineAttachment>> {
   // Slot and placeholder names are data, including __proto__.
   return Object.fromEntries(Object.entries(table).map(([slot, perSlot]) => {
-    const emitted = Object.fromEntries(Object.entries(perSlot).map(
+    const entries = Object.entries(perSlot);
+    if (entries.length === 1) {
+      const [placeholder, entry] = entries[0];
+      const emitted = Object.fromEntries([[placeholder, emitAttachment(entry, slot, indexOf)]]);
+      return [slot, emitted] as const;
+    }
+    const emitted = Object.fromEntries(entries.map(
       ([placeholder, entry]) => [placeholder, emitAttachment(entry, slot, indexOf)] as const,
     ));
     return [slot, emitted] as const;

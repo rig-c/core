@@ -359,6 +359,7 @@ export class RuntimePose {
   }
 
   private poseConstraints(anim: RuntimeAnimation | null, t: number): void {
+    if (this.model.constraints.length === 0) return;
     poseConstraintPass(
       this.model, this.#constraintFrame, anim, t, this.time, this.physicsTime,
       this.physicsPhase !== 'none', this.physicsPhase === 'reset',

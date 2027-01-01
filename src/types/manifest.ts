@@ -214,6 +214,6 @@ export const MANIFEST_ENUMS = {
         'anything else was read as a ribbon by the mesh checks and as a ring by the control-bone reader and the ' +
         'geometry builder, so the refusal it got named a fault the part did not have',
     },
-    hull: { owner: 'compileInto' },
+    hull: { owner: 'buildModel' },
   },
 } as const satisfies SpecEnumTable<typeof MANIFEST_TYPES>;

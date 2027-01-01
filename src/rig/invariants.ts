@@ -1,5 +1,5 @@
 import { CompileError } from '../errors.ts';
-import type { RigSpec } from '../rig.ts';
+import type { RigSpec } from './spec-types.ts';
 import { isObj } from './object.ts';
 
 /** Read the optional declaration identically in the authoring spec and compiled model. */

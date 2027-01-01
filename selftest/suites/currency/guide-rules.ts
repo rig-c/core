@@ -14,7 +14,7 @@ import { probeDetail } from '../../support/report.ts';
 import { PATH_MOVE, PATH_RIG, pathMotion } from '../../support/rig-fixture-variants.ts';
 import { STATIC_MOTION } from '../../support/static-motion.ts';
 import { threadedModel, validate } from '../../support/supplier-journal.ts';
-import { trackedFiles, trackedIn } from '../../support/tracked-paths.ts';
+import { rigSources, trackedFiles, trackedIn } from '../../support/tracked-paths.ts';
 import { type CurrencyContext } from './context.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -88,7 +88,7 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
       "a packed frame's rectangle is fixed",
       'a stated size that disagrees with a packed frame is refused',
     ];
-    const scanned = ['docs/AUTHORING.md', 'README.md', 'src/compile.ts', 'src/rig.ts'];
+    const scanned = ['docs/AUTHORING.md', 'README.md', 'src/compile.ts', ...rigSources(root)];
     const texts = scanned.map((path) => [path, readFileSync(join(root, path), 'utf8').replace(/\s+/g, ' ')] as const);
     const scanRetired = (population: ReadonlyArray<readonly [string, string]>): string[] =>
       population.flatMap(([path, text]) => RETIRED.filter((sentence) => text.includes(sentence)).map((sentence) => `${path} still says "${sentence}"`));
@@ -240,7 +240,7 @@ export function checkGuideRules({ say, root }: CurrencyContext): void {
       'which rigc re-measures',
       'reproduces every digit the editor printed',
     ];
-    const scanned = ['docs/AUTHORING.md', 'docs/INGEST.md', 'docs/SPEC_COVERAGE.md', 'README.md', 'src/compile.ts', 'src/rig.ts', 'src/ingest.ts', 'src/types.ts'];
+    const scanned = ['docs/AUTHORING.md', 'docs/INGEST.md', 'docs/SPEC_COVERAGE.md', 'README.md', 'src/compile.ts', ...rigSources(root), 'src/ingest.ts', 'src/types.ts'];
     const texts = scanned.map((path) => [path, readFileSync(join(root, path), 'utf8').replace(/\s*\*\s+/g, ' ').replace(/\s+/g, ' ')] as const);
     const scanRetired = (population: ReadonlyArray<readonly [string, string]>): string[] =>
       population.flatMap(([path, text]) => RETIRED.filter((sentence) => text.includes(sentence)).map((sentence) => `${path} still says "${sentence}"`));

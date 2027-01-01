@@ -1,5 +1,6 @@
 import { CompileError } from '../errors.ts';
-import type { RigSkeletonHeader, RigSpec } from '../rig.ts';
+import type { RigSkeletonHeader } from './setup-types.ts';
+import type { RigSpec } from './spec-types.ts';
 
 /**
  * Does this header state that the skeleton has no stage?

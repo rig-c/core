@@ -1,11 +1,9 @@
 import { CompileError } from '../errors.ts';
+import type { RigSkin, RigSkinAttachments, RigSkinEntry, RigSkinParts } from './attachment-types.ts';
+import { RIG_SKIN_CONSTRAINT_KEYS, type RigSkinConstraintKey } from './constraint-types.ts';
 import { isObj } from './object.ts';
-import type { RigSkin, RigSkinAttachments, RigSkinEntry, RigSkinParts } from '../rig.ts';
 
-/** The five per-type constraint lists a skin entry can carry (`:386-429`). */
-export const RIG_SKIN_CONSTRAINT_KEYS = ['ik', 'transform', 'path', 'physics', 'slider'] as const;
-
-export type RigSkinConstraintKey = (typeof RIG_SKIN_CONSTRAINT_KEYS)[number];
+export { RIG_SKIN_CONSTRAINT_KEYS, type RigSkinConstraintKey };
 
 /**
  * Every key the long form of a skin entry owns.

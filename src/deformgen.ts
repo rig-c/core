@@ -56,7 +56,7 @@
  */
 
 import { CompileError } from './errors.ts';
-import { RIG_INFLUENCE_SHAPES } from './rig.ts';
+import { RIG_INFLUENCE_SHAPES } from './rig/mesh-generator-types.ts';
 import { deformFields } from './deformgen/fields.ts';
 import { affine, bend, turn, wave } from './deformgen/models.ts';
 import { transformReport } from './deformgen/report.ts';

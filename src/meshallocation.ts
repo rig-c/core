@@ -29,11 +29,10 @@
  * loop runs in index order and every sort breaks its ties by index, so one
  * input reads one answer (A18's standard).
  *
- * ⚠️ This module and `src/meshquality.ts` import each other. As with
- * `src/mesh.ts`, it is safe only because neither reads the other's bindings at
- * the top level: every use is inside a function.
+ * Both entry points use the same region edge bound when measuring contrast.
  */
-import { regionEdgeBound, type MotionAmplitude, type RefinementRegion } from './meshquality.ts';
+import type { MotionAmplitude, RefinementRegion } from './meshquality/contract.ts';
+import { regionEdgeBound } from './meshquality/regions.ts';
 import type { AllocationArt, AllocationPlant, Pt, Reading, Weights } from './meshallocation/contract.ts';
 import { measureContrast, type AllocationContrast } from './meshallocation/contrast.ts';
 
@@ -44,7 +43,7 @@ export { shortcutTest } from './meshallocation/shortcuts.ts';
 export { boundaryNecessity, boundaryNecessityOnce, type BoundaryNecessity } from './meshallocation/boundary.ts';
 export type { AllocationContrast } from './meshallocation/contrast.ts';
 
-/** Only the entry reads the region rule from the report module, and only at call time. */
+/** Measure the contrast using the report's region rule. */
 export function allocationContrast(
   points: readonly Pt[],
   triangles: readonly number[],

@@ -1,4 +1,4 @@
-import type { MeshOutline } from '../mesh.ts';
+import type { MeshOutline } from '../mesh/outline.ts';
 import type { AttachmentRef, EvidenceSection, MeasureRow, MeshCounts, RasterSensitivity, SourceMesh, WorstSample } from './contract.ts';
 
 // ---------------------------------------------------------------------------

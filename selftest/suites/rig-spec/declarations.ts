@@ -53,6 +53,58 @@ export function checkDeclarations(
     );
   }
 
+  {
+    const root = { name: 'base' };
+    const rig = { spec: RIG_SPEC_VERSION, name: 'probe', bones: [root], slots: [] };
+    const malformed = [
+      ['RF151_BONE_FROM_REQUIRES_AN_OBJECT', 'CE_RIG_BONE_FROM_OBJECT', ['anchor', [], null],
+        (value: unknown) => ({ bones: [{ ...root, from: value }] }),
+        (value: unknown) => `bone "base" has from ${JSON.stringify(value)}; from must be an object`],
+      ['RF152_SKELETON_REQUIRES_AN_OBJECT', 'CE_RIG_SKELETON_OBJECT', [[], null],
+        (value: unknown) => ({ skeleton: value }),
+        (value: unknown) => `"skeleton" is ${JSON.stringify(value)}; "skeleton" must be an object`],
+      ['RF153_INVARIANTS_REQUIRE_AN_OBJECT', 'CE_RIG_INVARIANTS_OBJECT', ['axes', null],
+        (value: unknown) => ({ invariants: value }),
+        (value: unknown) => `"invariants" is ${JSON.stringify(value)}; "invariants" must be an object`],
+      ['RF156_ATTACHMENTS_REQUIRE_AN_OBJECT', 'CE_RIG_ATTACHMENT_OBJECT', [false, null, []],
+        (value: unknown) => ({
+          slots: [{ name: 'art', bone: 'base' }], skins: { default: { art: { pin: value } } },
+        }),
+        (value: unknown) => `skin "default" slot "art" attachment "pin" is ${JSON.stringify(value)}; an attachment must be an object`],
+    ] as const;
+    for (const [id, code, values, edit, message] of malformed) {
+      const failures = values.flatMap((value) => {
+        try {
+          parseRigSpec({ ...rig, ...edit(value) }, 'probe');
+          return [`accepted ${JSON.stringify(value)}`];
+        } catch (err) {
+          return err instanceof CompileError && err.code === code && err.message === `probe: ${message(value)}` ? [] : [String(err)];
+        }
+      });
+      bad += reportCase(id, failures.length === 0, failures.join('; ') || `${values.length} malformed values refused with ${code}`,
+        'these malformed declarations previously passed this parser or caused a TypeError instead of a named refusal');
+    }
+
+    const shadowCases = [
+      ['RF154_CONSTRAINT_TYPES_ONLY_USE_OWN_SCHEMA_KEYS', (type: string) => ({ constraints: [{ name: 'shadow', type }] })],
+      ['RF155_ATTACHMENT_TYPES_ONLY_USE_OWN_SCHEMA_KEYS', (type: string) => ({
+        slots: [{ name: 'art', bone: 'base' }], skins: { default: { art: { pin: { type } } } },
+      })],
+    ] as const;
+    for (const [id, edit] of shadowCases) {
+      const failures = ['unknown-type', 'constructor', '__proto__'].flatMap((type) => {
+        const raw = { ...rig, ...edit(type) };
+        try {
+          return Object.is(parseRigSpec(raw, 'probe'), raw) ? [] : [`changed ${type}`];
+        } catch (err) {
+          return [`${type}: ${String(err)}`];
+        }
+      });
+      bad += reportCase(id, failures.length === 0, failures.join('; ') || 'prototype names take the same path as any unknown type',
+        'the builder owns the unsupported-type diagnostic while the parser walks only shapes it declares');
+    }
+  }
+
   // --- the other side of RF142/RF143 (issue #1205) -----------------------------
   //
   // The two ik shapes the solver applies as drawn, on the chain those two broke:

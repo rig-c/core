@@ -1,6 +1,6 @@
 import { CompileError } from '../errors.ts';
 import { isObj } from './object.ts';
-import type { RigSpec } from '../rig.ts';
+import type { RigSpec } from './spec-types.ts';
 import { ikShapeFault } from '../assertions/bodies/a47.ts';
 
 /**

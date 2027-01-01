@@ -1,3 +1,5 @@
+import { MeshReductionError } from '../mesh/geometry.ts';
+
 /** Boundary distances for open chains and closed outlines. The caller supplies
  * the segment metric so this module never imports the mesh barrel. */
 type Pt = readonly [number, number];
@@ -56,9 +58,14 @@ function directedHausdorff(distanceToSegment: SegmentDistance, a: readonly Pt[],
       for (let j = 0; j < mEdges; j++) out[j] = distanceToSegment(p, b[j], b[(j + 1) % m]);
       return out;
     });
-  const minOf = (g: Float64Array): number => {
+  const minOf = (g: Float64Array, point: Pt): number => {
     let v = Infinity;
     for (let j = 0; j < mEdges; j++) v = Math.min(v, g[j]);
+    // A non-finite distance defeats both the maximum and the pruning test.
+    // The reference outline can overflow even when every source triangle is finite.
+    if (!Number.isFinite(v) && mEdges > 0) {
+      throw new MeshReductionError('REDUCE_INPUT_MISSING', `boundary distance at (${point[0]}, ${point[1]}) is ${v}; required a finite point-to-boundary distance`);
+    }
     return v;
   };
   let best = -1;
@@ -79,8 +86,8 @@ function directedHausdorff(distanceToSegment: SegmentDistance, a: readonly Pt[],
     };
     const g0 = toEach(p0);
     const g1 = toEach(p1);
-    consider(minOf(g0), 0);
-    consider(minOf(g1), 1);
+    consider(minOf(g0, p0), 0);
+    consider(minOf(g1, p1), 1);
     const stack: Array<{ t0: number; t1: number; g0: Float64Array; g1: Float64Array; depth: number }> = [{ t0: 0, t1: 1, g0, g1, depth: 0 }];
     while (stack.length > 0) {
       const piece = stack.pop()!;
@@ -88,8 +95,9 @@ function directedHausdorff(distanceToSegment: SegmentDistance, a: readonly Pt[],
       for (let j = 0; j < mEdges; j++) upper = Math.min(upper, Math.max(piece.g0[j], piece.g1[j]));
       if (upper <= best + HAUSDORFF_TOLERANCE || piece.depth >= 64) continue;
       const tm = (piece.t0 + piece.t1) / 2;
-      const gm = toEach(at(tm));
-      consider(minOf(gm), tm);
+      const middle = at(tm);
+      const gm = toEach(middle);
+      consider(minOf(gm, middle), tm);
       stack.push({ t0: piece.t0, t1: tm, g0: piece.g0, g1: gm, depth: piece.depth + 1 });
       stack.push({ t0: tm, t1: piece.t1, g0: gm, g1: piece.g1, depth: piece.depth + 1 });
     }

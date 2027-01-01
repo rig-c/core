@@ -23,6 +23,7 @@ export function positionsOfPath(
     if (c.positionMode === PATH_POSITION_PERCENT) position *= total;
     const spaceScale = c.spacingMode === PATH_SPACING_PERCENT ? total : c.spacingMode === PATH_SPACING_PROPORTIONAL ? total / spaceCount : 1;
     let curve = 0;
+    let previousWrappedPosition = 0;
     for (let i = 0, o = 0; i < spaceCount; i++, o += 3) {
       const space = spaces[i] * spaceScale;
       position += space;
@@ -30,7 +31,9 @@ export function positionsOfPath(
       if (closed) {
         p %= total;
         if (p < 0) p += total;
-        curve = 0;
+        // Every earlier curve end was below the previous wrapped position.
+        if (!(p >= previousWrappedPosition)) curve = 0;
+        previousWrappedPosition = p;
       } else if (p < 0) {
         onLineBefore(p, pts[2], pts[3], pts[4], pts[5], out, o);
         continue;
@@ -110,6 +113,7 @@ export function positionsOfPath(
   for (let s = 0; s < 10; s++) segmentEnds[s] = 0;
   let curveTotal = 0;
   let lastCurve = -1;
+  let previousWrappedPosition = 0;
   let x1 = 0, y1 = 0, cx1 = 0, cy1 = 0, cx2 = 0, cy2 = 0, x2 = 0, y2 = 0;
   for (let i = 0, o = 0, curve = 0, segment = 0; i < spaceCount; i++, o += 3) {
     const space = spaces[i] * spaceScale;
@@ -118,7 +122,9 @@ export function positionsOfPath(
     if (closed) {
       p %= pathTotal;
       if (p < 0) p += pathTotal;
-      curve = 0;
+      // Every earlier curve end was below the previous wrapped position.
+      if (!(p >= previousWrappedPosition)) curve = 0;
+      previousWrappedPosition = p;
       segment = 0;
     } else if (p < 0) {
       onLineBefore(p, chain[0], chain[1], chain[2], chain[3], out, o);

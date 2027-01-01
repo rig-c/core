@@ -15,7 +15,17 @@ function pieceWindow(frame: Frame, viewport: Viewport): ScanWindow | null {
   let maxY = -Infinity;
   for (const piece of frame.pieces) {
     for (let i = 0; i < piece.world.length; i += 2) {
-      const [px, py] = project(piece.world[i], piece.world[i + 1]);
+      let px: number;
+      let py: number;
+      try {
+        [px, py] = project(piece.world[i], piece.world[i + 1]);
+      } catch (err) {
+        const match = err instanceof Error ? /projects to (\([^)]+\)), expected finite pixel coordinates$/.exec(err.message) : null;
+        if (match !== null) {
+          throw new Error(`slot "${piece.slot}" projected vertex ${i / 2} is ${match[1]}, expected finite frame coordinates`);
+        }
+        throw err;
+      }
       if (!Number.isFinite(px) || !Number.isFinite(py)) {
         throw new Error(`slot "${piece.slot}" projected vertex ${i / 2} is (${px}, ${py}), expected finite frame coordinates`);
       }

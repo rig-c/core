@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ChainFitError, estimateChainFit, hingeLadder, type ChainFitOptions } from '../../../src/chainfit.ts';
 import { solveFromDescendants } from '../../../src/chainfit/similarity.ts';
 import { POSE_SPEC } from '../../../src/pose.ts';
+import type { SpineSkeletonJson } from '../../../src/types.ts';
 import { probeDetail } from '../../support/report.ts';
 import type { ChainFitFixture } from './fixture.ts';
 import { partOf } from './measurements.ts';
@@ -30,9 +31,10 @@ export function runBoundaries(
   const truth = fixture.setupTruth.get('trunk');
   if (!truth) throw new Error('missing setup truth for trunk');
   const placement = { x: truth.x, y: truth.y, rotationDeg: truth.rotationDeg, scale: truth.scale, residual: 0, unexplained: 0 };
+  const anchorRow = { part: 'trunk.png', placement, refusal: null, ambiguous: false };
   const anchor = (fields: Record<string, unknown>) => JSON.stringify({
     spec: POSE_SPEC,
-    parts: [{ part: 'trunk.png', placement: { ...placement, ...fields }, refusal: null, ambiguous: false }],
+    parts: [{ ...anchorRow, placement: { ...placement, ...fields } }],
   });
   writeFileSync(anchorPath, anchor({}));
 
@@ -120,6 +122,110 @@ export function runBoundaries(
       ok,
       JSON.stringify({ solved, sameLocal, sameFrame }),
       'a line has a direction even when the triangle area is zero, a single point has none',
+    );
+  }
+
+  const writeAnchorParts = (parts: unknown[]) => writeFileSync(anchorPath, JSON.stringify({ spec: POSE_SPEC, parts }));
+  const pinned = () => fit({ hinge: { minDeg: 0, maxDeg: 0 } });
+  {
+    const faults: string[] = [];
+    for (const [ambiguous, actual] of [[undefined, 'undefined'], [0, '0'], ['false', '"false"'], [null, 'null']] as const) {
+      writeAnchorParts([{ ...anchorRow, ambiguous }]);
+      expectRefusal(faults, pinned, `${anchorPath} parts[0].ambiguous is ${actual}; expected a boolean for placed part "trunk.png"`);
+    }
+    writeAnchorParts([{ ...anchorRow, ambiguous: undefined }, { ...anchorRow, placement: { ...placement, x: null } }]);
+    expectRefusal(faults, pinned, 'anchor "trunk.png".placement.x is null; expected a finite number');
+    writeAnchorParts([{ ...anchorRow, ambiguous: true }]);
+    if (partOf(pinned(), 'trunk').anchorVerdict?.eligible !== false) faults.push('ambiguous true became eligible');
+    const ok = faults.length === 0;
+    say(
+      'CF27_PLACED_ANCHORS_REQUIRE_A_BOOLEAN_AMBIGUITY_VERDICT',
+      ok,
+      probeDetail(ok, faults, 'four invalid verdicts refused, existing geometry refusal takes precedence, ambiguous true stays ineligible'),
+      'absent and falsy values must not be interpreted as evidence that a placement is unique',
+    );
+  }
+  {
+    const faults: string[] = [];
+    for (const name of ['trunk.png', 'alternate/trunk.png']) {
+      writeAnchorParts([anchorRow, { ...anchorRow, part: name, placement: { ...placement, x: placement.x + 5 } }]);
+      expectRefusal(faults, pinned,
+        `${anchorPath} parts[1].part is "${name}" with basename "trunk.png", already used by placed parts[0]; ` +
+          'expected a unique basename among placed parts');
+    }
+    writeAnchorParts([anchorRow, { part: 'alternate/trunk.png', placement: null }]);
+    if (partOf(pinned(), 'trunk').role !== 'anchor') faults.push('a row without a placement displaced the anchor');
+    const ok = faults.length === 0;
+    say(
+      'CF28_PLACED_ANCHOR_BASENAMES_MUST_BE_UNIQUE',
+      ok,
+      probeDetail(ok, faults, 'repeated name and different path refused, an unplaced row with the same basename allowed'),
+      'two placements for one lookup key would let file order move the bone',
+    );
+  }
+
+  const skeletonPath = join(fixture.dir, 'candidate-boundaries.json');
+  const skel = JSON.parse(readFileSync(join(fixture.candidate, 'skeleton.json'), 'utf8')) as SpineSkeletonJson;
+  const trunk = skel.skins[0].attachments.trunk.trunk;
+  const fitCandidate = () => fit({ candidatePath: skeletonPath, hinge: { minDeg: 0, maxDeg: 0 } });
+  writeAnchorParts([anchorRow]);
+  {
+    const faults: string[] = [];
+    for (const [slot, attachment] of [
+      ['trunk', 'constructor'], ['trunk', '__proto__'], ['constructor', 'prototype'], ['__proto__', 'constructor'],
+    ] as const) {
+      writeFileSync(skeletonPath, JSON.stringify({
+        ...skel,
+        slots: [{ name: slot, bone: 'trunk', attachment }],
+        skins: [
+          { name: 'first', attachments: slot === 'trunk' ? { trunk: {} } : {} },
+          { name: 'second', attachments: { [slot]: { [attachment]: { ...trunk, path: 'trunk' } } } },
+        ],
+      }));
+      try {
+        const report = fitCandidate();
+        const part = report.parts[0];
+        if (report.candidate.drawn !== 1 || part?.slot !== slot || part.attachment !== attachment || part.role !== 'anchor') {
+          faults.push(`${slot}/${attachment} resolved to ${JSON.stringify(part)}`);
+        }
+      } catch (err) {
+        faults.push(`${slot}/${attachment}: ${String(err)}`);
+      }
+    }
+    const ok = faults.length === 0;
+    say(
+      'CF29_SETUP_SLOT_AND_ATTACHMENT_LOOKUPS_USE_OWN_KEYS',
+      ok,
+      probeDetail(ok, faults, 'four later-skin placements found despite inherited names in the first skin'),
+      'an inherited slot or attachment must not hide a later skin that declares the actual region',
+    );
+  }
+  {
+    const faults: string[] = [];
+    writeFileSync(skeletonPath, JSON.stringify({ ...skel, bones: [null, ...skel.bones.slice(1)] }));
+    expectRefusal(faults, fitCandidate, `${skeletonPath} bones[0] is null; expected a bone object`);
+    const ok = faults.length === 0;
+    say(
+      'CF30_NULL_CANDIDATE_BONE_IS_REFUSED_BY_INDEX',
+      ok,
+      probeDetail(ok, faults, 'null bone refused with the candidate path and array index'),
+      'a missing bone record must be diagnosed before the hierarchy reads its name',
+    );
+  }
+  {
+    const faults: string[] = [];
+    writeFileSync(skeletonPath, JSON.stringify({ ...skel, slots: [{ name: 'trunk', bone: 'trunk', attachment: 'trunk' }] }));
+    writeFileSync(anchorPath, anchor({ scale: 1e39 }));
+    const wide = partOf(fitCandidate(), 'trunk');
+    if (wide.role !== 'anchor' || wide.placement?.scale !== 1e39) faults.push('finite scale outside the Float32 range was lost');
+    writeFileSync(anchorPath, anchor({ scale: 1e308 }));
+    expectRefusal(faults, fitCandidate, 'slot "trunk" placement.scale is Infinity; expected a finite number');
+    const ok = faults.length === 0;
+    say(
+      'CF31_NONFINITE_REPORT_PLACEMENT_IS_REFUSED_BY_SLOT_AND_FIELD',
+      ok,
+      probeDetail(ok, faults, 'finite double scale retained and measured placement overflow refused'),
+      'finite inputs can overflow report arithmetic, and JSON would silently replace the result with null',
     );
   }
 }

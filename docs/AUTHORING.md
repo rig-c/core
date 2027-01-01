@@ -3389,7 +3389,7 @@ hanging sleeve.
 | Field | Meaning |
 | --- | --- |
 | `bone` | **required.** The bone the region is carried by. It has to already exist — a bone a physics constraint targets is part of the skeleton, not a side effect of a mesh |
-| `mask` | **required.** A greyscale sheet in the part's own pixel grid: the level IS the weight, black still and white fully carried, sampled at each vertex. Alpha is not read — a transparent pixel is black. The grid is the drawing's, as for a depth map: on a `scale:` page the mask is still the art's size |
+| `mask` | **required.** A greyscale sheet in the part's own pixel grid. Black is still and white is fully carried. Before bilinear sampling, a pixel with zero alpha counts as black. Any positive alpha keeps the full greyscale level. The grid is the drawing's, as for a depth map: on a `scale:` page the mask is still the art's size |
 
 The remainder always stays on the slot bone, so every vertex closes at 1 by
 construction rather than by `A20` catching it later. `build` and `explain` report
@@ -6874,6 +6874,11 @@ the turn probe that is **8 reversed triangles at alpha 0.20**.
 
 ⇒ `A39` scans every interval between two consecutive deform keys as well, and
 refuses one with its own sentence.
+
+When Bézier sample times repeat or run backwards, the scan follows the runtime's
+first matching segment in storage order. If a key time or a stored sample
+time is non-finite, the survey names the animation, attachment and key pair.
+Reduce the times or curve handles until their Float32 times stay finite.
 
 **What it carries**, in the order it says it: `BETWEEN key <i> (t=…s) and key <j>
 (t=…s)` where a key refusal puts one index; the time the closed form solved for, and
@@ -12649,6 +12654,11 @@ give one angle. A `PoseError` naming the pose rotation or scale window reports
 both bounds. Use finite, ordered bounds spanning at most 360° for rotation and
 positive, ordered finite scales whose maximum divided by the minimum stays finite.
 
+For a custom `coarseGrid`, keep the stride positive and finite. Use non-negative
+safe integers for `suppressionCells` and `minimaPerScale`. The latter also accepts
+`Infinity` to keep all minima. A `PoseError` names the invalid grid field or the
+sample that produced a non-finite residual.
+
 ### 11.4 What it cannot see — read this before using the numbers
 
 - ⚠️ **Residuals degrade under occlusion, and there is no depth solver here.** A
@@ -12961,6 +12971,10 @@ when `pose` came back **unambiguous** with `residual ≤ 0.16` and
 field, and they are a measurement run's own *clean frame* criterion
 rather than a line invented here.
 
+In an `--anchor` file, each placed part needs a boolean `ambiguous` and a
+unique PNG basename. A `ChainFitError` identifies the offending row and, for
+a duplicate, the earlier row. Regenerate the report with one placement per file.
+
 An anchored part fixes its **whole bone** — four numbers read off the picture for
 the four a similarity has — and every descendant then follows from the rig. A bone
 **above** an anchor does not: recovering it would need to know what the link
@@ -13056,6 +13070,10 @@ prints a part nobody can see as READ. The floor
 is about what the picture can confirm, not about how the number was arrived at.
 
 ### 12.3 What the report adds to a `pose` report
+
+A `ChainFitError` names a null candidate bone by index or a non-finite placement
+by slot and field. Correct the candidate bone or reduce the anchor transform
+until the placement and its bounding box are finite.
 
 The coordinate contract is **identical** to §11.2 — frame pixels, y down, origin
 top-left, `(x, y)` where the part image's own centre lands, `rotationDeg` in screen
@@ -13377,6 +13395,10 @@ Every number is `JSON.stringify`'s, the double the pose produced, not a rounding
 it. The same build and flags write the same bytes (`IN10`).
 
 ### 13.5 What it refuses
+
+If a world point or its projection is non-finite, or a line needs more steps
+than a safe integer can count, `InspectError` names the frame, object and
+coordinates. Check the transform and viewport scale.
 
 Each of these exits 2, writes nothing, and names what exists: a bone or slot the
 build does not have (both rosters listed), an animation or skin it does not declare,

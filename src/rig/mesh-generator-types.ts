@@ -82,7 +82,8 @@ export interface RigSoftRegion {
    * edge — which a threshold gives you by default — puts the whole difference
    * between carried and still into one triangle.
    *
-   * Alpha is not read: a transparent pixel is black, which is weight 0.
+   * Before bilinear sampling, a pixel with zero alpha counts as black.
+   * Any positive alpha keeps the full greyscale level.
    */
   mask: string;
 }

@@ -1,3 +1,6 @@
+import { join } from 'node:path';
+import { compile, CompileError } from '../../../src/compile.ts';
+import { Plate } from '../../../tools/plate.ts';
 import { buildContourRig, CONTOUR_H, CONTOUR_W, contourRefusal, DEPTH_Z_SCALE } from '../../support/contour-probes.ts';
 import { validate, threadedModel } from '../../support/supplier-journal.ts';
 import { DEPTH_DEGREES, depthMotion } from './depth-sheet.ts';
@@ -206,6 +209,38 @@ export function checkSoftMask(say: Say): void {
       'the angle a raised surface turns through and the impact a soft one answers are the two things rigc states ' +
         'about a depth pass, and one depth pass now buys both on one part; the run being measured in INFLUENCES is ' +
         'what says the model was pushed through each bone rather than written once per vertex',
+    );
+  }
+  {
+    const { dir, opts } = buildContourRig(softRig({ bone: 'wobble', mask: 'blob_soft.png' }), SOFT_ART);
+    const paint = (hidden: number, rightAlpha: number): void => {
+      const mask = new Plate(CONTOUR_W, CONTOUR_H);
+      for (let y = 0; y < CONTOUR_H; y++) for (let x = 0; x < CONTOUR_W; x++) {
+        mask.set(x, y, x < CONTOUR_W / 2 ? [hidden, hidden, hidden, 0] : [255, 255, 255, rightAlpha]);
+      }
+      mask.writePng(join(dir, 'blob_soft.png'));
+    };
+    paint(0, 255);
+    const black = compile(opts);
+    paint(255, 128);
+    const hidden = compile(opts);
+    const expected = black.meshes[0].soft;
+    const actual = hidden.meshes[0].soft;
+    paint(255, 0);
+    let refusal: string | undefined;
+    try {
+      compile(opts);
+    } catch (error) {
+      if (!(error instanceof CompileError)) throw error;
+      refusal = error.code;
+    }
+    say(
+      'SF04_A_TRANSPARENT_MASK_PIXEL_SAMPLES_BLACK_EVEN_WITH_HIDDEN_WHITE_RGB',
+      expected !== undefined && expected.carried > 0 && expected.ramped > 0 && actual?.digest === expected.digest &&
+        actual.carried === expected.carried && actual.ramped === expected.ramped &&
+        black.skeletonText === hidden.skeletonText && refusal === 'CE_COMPILE_SOFT_MASK_INERT',
+      `transparent black / white: ${expected?.carried} / ${actual?.carried} carried, ${expected?.ramped} / ${actual?.ramped} ramped; fully transparent: ${refusal ?? 'compiled'}`,
+      'the mask zeroes transparent RGB before bilinear sampling. Partially transparent white still supplies its full level',
     );
   }
 }

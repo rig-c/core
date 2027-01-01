@@ -91,7 +91,7 @@ import type { SpineBone, SpineRegionAttachment, SpineSkeletonJson } from './type
 import { type Anchors, chooseAnchors, validateAnchorReport } from './chainfit/anchors.ts';
 import { reportCaveats } from './chainfit/caveats.ts';
 import {
-  AMBIGUITY_HINGE_DEG, CHAINFIT_SPEC, ChainFitError, type ChainFitOptions, type ChainFitReport,
+  AMBIGUITY_HINGE_DEG, CHAINFIT_SPEC, ChainFitError, type ChainFitOptions, type ChainFitPlacement, type ChainFitReport,
   DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN,
 } from './chainfit/contract.ts';
 import { finishPart } from './chainfit/finish.ts';
@@ -169,6 +169,15 @@ function requireFiniteFields<T extends object>(where: string, source: T, fields:
   }
 }
 
+function requireFinitePlacement(where: string, placement: ChainFitPlacement): void {
+  for (const [field, value] of Object.entries(placement)) {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new ChainFitError(`${where}.${field} is ${value}; expected a finite number`);
+    }
+  }
+  requireFiniteFields(`${where}.bbox`, placement.bbox, ['x', 'y', 'width', 'height']);
+}
+
 /** Read the skeleton file, or refuse by name. */
 function readSkeleton(path: string): SpineSkeletonJson {
   if (!existsSync(path)) throw new ChainFitError(`no skeleton at ${path}`);
@@ -183,6 +192,9 @@ function readSkeleton(path: string): SpineSkeletonJson {
     throw new ChainFitError(
       `${path} is not Spine skeleton data — a chain fit needs its bones, its slots in draw order and its skins`,
     );
+  }
+  for (const [i, bone] of skel.bones.entries()) {
+    if (bone === null) throw new ChainFitError(`${path} bones[${i}] is null; expected a bone object`);
   }
   return skel;
 }
@@ -230,8 +242,11 @@ function resolveAttachment(
   attachment: string,
 ): { geometry: AttachmentGeometry; image: string } | { unsupported: string } | null {
   for (const skin of skel.skins) {
-    const raw = skin.attachments?.[slot]?.[attachment];
-    if (raw === undefined) continue;
+    const slots = skin.attachments;
+    if (slots == null || !Object.hasOwn(slots, slot)) continue;
+    const attachments = slots[slot];
+    if (attachments == null || !Object.hasOwn(attachments, attachment)) continue;
+    const raw = attachments[attachment];
     // A region attachment is the one member of the union with no `type`, which is
     // also how the parser reads it, so this is the format's own discriminator
     // rather than a convention chosen here.
@@ -492,7 +507,15 @@ export function estimateChainFit(options: ChainFitOptions): ChainFitReport {
     hinge: report.search.hinge, walkPhrase: hingeWalkPhrase(hingeStep),
     stretchRatio, minVisible, maxResidual,
   };
-  for (const state of states) report.parts.push(finishPart(state, ctx));
+  for (const state of states) {
+    const part = finishPart(state, ctx);
+    const where = `slot "${part.slot}"`;
+    if (part.placement !== null) requireFinitePlacement(`${where} placement`, part.placement);
+    for (const [i, alternate] of part.alternates.entries()) {
+      requireFinitePlacement(`${where} alternates[${i}]`, alternate);
+    }
+    report.parts.push(part);
+  }
   return report;
 }
 

@@ -42,6 +42,27 @@ export function validateAnchorReport(path: string, parsed: unknown): PoseReport 
       }
     }
   }
+
+  // Retain the file reader's existing shape, geometry and evidence refusal order.
+  const placed = new Map<string, number>();
+  for (const [i, part] of report.parts.entries()) {
+    if (part.placement === null) continue;
+    const where = `${path} parts[${i}]`;
+    const ambiguous: unknown = part.ambiguous;
+    if (typeof ambiguous !== 'boolean') {
+      const actual = typeof ambiguous === 'number' ? String(ambiguous) : JSON.stringify(ambiguous);
+      throw new ChainFitError(`${where}.ambiguous is ${actual}; expected a boolean for placed part ${JSON.stringify(part.part)}`);
+    }
+    const key = basename(part.part);
+    const prior = placed.get(key);
+    if (prior !== undefined) {
+      throw new ChainFitError(
+        `${where}.part is ${JSON.stringify(part.part)} with basename ${JSON.stringify(key)}, already used by placed parts[${prior}]; ` +
+        'expected a unique basename among placed parts',
+      );
+    }
+    placed.set(key, i);
+  }
   return report;
 }
 

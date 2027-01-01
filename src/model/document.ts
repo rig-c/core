@@ -98,13 +98,12 @@ function skinOf(skin: ModelSkin, where: string): DocValue {
   return ordered(skin, ['name', 'bones', 'constraints', 'attachments'], where, (key, v) => {
     if (key === 'constraints') return ordered(skin.constraints, CONSTRAINT_KINDS, `${where}.constraints`);
     if (key !== 'attachments') return plain(v, `${where}.${key}`);
-    const bySlot: { [slot: string]: DocValue } = {};
-    for (const [slot, byPlaceholder] of Object.entries(skin.attachments)) {
-      const entries: { [placeholder: string]: DocValue } = {};
-      for (const [placeholder, entry] of Object.entries(byPlaceholder)) entries[placeholder] = attachmentOf(entry, `${where}.attachments["${slot}"]["${placeholder}"]`);
-      bySlot[slot] = entries;
-    }
-    return bySlot;
+    // Both name levels can contain an own __proto__ key.
+    return Object.fromEntries(Object.entries(skin.attachments).map(([slot, byPlaceholder]) => {
+      const entries = Object.entries(byPlaceholder).map(([placeholder, entry]) =>
+        [placeholder, attachmentOf(entry, `${where}.attachments["${slot}"]["${placeholder}"]`)] as const);
+      return [slot, Object.fromEntries(entries)] as const;
+    }));
   });
 }
 

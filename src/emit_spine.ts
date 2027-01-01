@@ -53,7 +53,10 @@
  * reference would come back out of the model that way.
  */
 import { CompileError } from './errors.ts';
-import { inEditorKeyOrder, PARSER_DEFAULTS, PHYSICS_PARAMS, UNSTATED_REFERENCE_SCALE, withoutParserDefaults } from './keyorder.ts';
+import { emitConstraintFields } from './emit_spine/constraint-fields.ts';
+import { emitDrawOrderKey, emitIkKey, emitKeys } from './emit_spine/timeline-keys.ts';
+import { boneIndexOf, emitVertices } from './emit_spine/vertex-runs.ts';
+import { inEditorKeyOrder, PHYSICS_PARAMS, UNSTATED_REFERENCE_SCALE, withoutParserDefaults } from './keyorder.ts';
 import type {
   CompiledAnimation,
   CompiledModel,
@@ -62,9 +65,7 @@ import type {
   ModelBoundingBoxAttachment,
   ModelClippingAttachment,
   ModelConstraint,
-  ModelConstraintKind,
   ModelEvent,
-  ModelKey,
   ModelLinkedMeshAttachment,
   ModelMeshAttachment,
   ModelPathAttachment,
@@ -74,7 +75,6 @@ import type {
   ModelSlot,
   ModelTimelines,
   ModelVertexAttachment,
-  ModelVertices,
   SkinTable,
   SkinTableEntry,
 } from './model.ts';
@@ -124,42 +124,6 @@ export function emitBones(bones: readonly ModelBone[]): SpineBone[] {
     if (model.editor?.icon !== undefined) bone.icon = model.editor.icon;
     return bone;
   });
-}
-
-/**
- * The bone index a weighted run writes for each name: its position in the model's
- * bone array, the array `emitBones` writes in the same order. A name that is not
- * a bone is refused by name — the builders resolve every binding before it
- * reaches the model, so this is the emitter declining to write an index for
- * something it cannot find rather than a check an author can reach.
- */
-export function boneIndexOf(bones: readonly ModelBone[]): (bone: string) => number {
-  const index = new Map(bones.map((bone, i) => [bone.name, i] as const));
-  return (bone) => {
-    const at = index.get(bone);
-    if (at === undefined) throw new CompileError(`internal: a weighted vertex binds bone "${bone}", which is not in the model's bone list`, 'CE_EMIT_INTERNAL_WEIGHT_BONE_UNKNOWN');
-    return at;
-  };
-}
-
-/**
- * A vertex attachment's `vertices` array in Spine 4.3's encoding.
- *
- * Unweighted: `xy` verbatim. Weighted: per vertex its binding count, then per
- * binding `indexOf(bone), x, y, weight` — every number but the index copied from
- * the model untouched, since the model already holds the float32 values the
- * file carries. The reader tells the two apart by length alone (`readVertices`),
- * which is why the model says `weighted` out loud and this is the one place it
- * becomes a length.
- */
-export function emitVertices(vertices: ModelVertices, indexOf: (bone: string) => number): number[] {
-  if (!vertices.weighted) return vertices.xy.slice();
-  const out: number[] = [];
-  for (const vertex of vertices.bindings) {
-    out.push(vertex.length);
-    for (const binding of vertex) out.push(indexOf(binding.bone), binding.x, binding.y, binding.weight);
-  }
-  return out;
 }
 
 /**
@@ -353,13 +317,13 @@ export function emitAttachment(att: SkinTableEntry, ownSlot: string, indexOf: (b
  * editor's slot-key order is applied by `emitSkins`.
  */
 export function emitSkinAttachments(table: SkinTable, indexOf: (bone: string) => number): Record<string, Record<string, SpineAttachment>> {
-  const out: Record<string, Record<string, SpineAttachment>> = {};
-  for (const [slot, perSlot] of Object.entries(table)) {
-    const emitted: Record<string, SpineAttachment> = {};
-    for (const [placeholder, entry] of Object.entries(perSlot)) emitted[placeholder] = emitAttachment(entry, slot, indexOf);
-    out[slot] = emitted;
-  }
-  return out;
+  // Slot and placeholder names are data, including __proto__.
+  return Object.fromEntries(Object.entries(table).map(([slot, perSlot]) => {
+    const emitted = Object.fromEntries(Object.entries(perSlot).map(
+      ([placeholder, entry]) => [placeholder, emitAttachment(entry, slot, indexOf)] as const,
+    ));
+    return [slot, emitted] as const;
+  }));
 }
 
 /**
@@ -426,53 +390,7 @@ export function emitSlots(slots: readonly ModelSlot[]): SpineSlot[] {
  * under the names they always had.
  */
 export { PHYSICS_PARAMS, UNSTATED_REFERENCE_SCALE };
-
-/** The five components a physics constraint drives; each reads 0 in its absence. */
-const PHYSICS_COMPONENT_FIELDS = ['x', 'y', 'rotate', 'scaleX', 'shearX'] as const;
-
-/**
- * Each constraint's fields after `name, type`, in the order its builder
- * inserted them before the model existed — read off `buildRigConstraint`'s
- * branch per kind (its `copy` lists and assignments, in call order) and, for a
- * physics constraint the motion spec's table declares, off that loop:
- *
- * - `ik`: `bones, target, scaleY, mix, softness, bendPositive, compress, stretch, skin`
- * - `transform`: `bones, source, properties, localSource, localTarget, additive, clamp,
- *   rotation, x, y, scaleX, scaleY, shearY, mixRotate, mixX, mixY, mixScaleX, mixScaleY,
- *   mixShearY, skin`
- * - `path`: `bones, slot, positionMode, spacingMode, rotateMode, rotation, position, spacing,
- *   mixRotate, mixX, mixY, skin`
- * - `slider`: `animation, additive, loop, mix, bone, property, from, to, scale, max, local,
- *   time, skin` — `bone` … `local` and `time` are exclusive (the bone-less form), so one
- *   list holds both branches
- * - `physics` (rig): `bone, scaleY, x, y, rotate, scaleX, shearX, limit, fps, inertia,
- *   strength, damping, mass, wind, gravity, mix, inertiaGlobal, strengthGlobal,
- *   dampingGlobal, massGlobal, windGlobal, gravityGlobal, mixGlobal, skin`
- * - `physics` (motion table): `bone, x, y, rotate, scaleX, shearX`, then `PHYSICS_PARAMS`'
- *   order — `inertia` … `mix, fps, limit`
- *
- * The rows of the key-order table list `type, name` and a few fields of ik,
- * transform and physics; path and slider have no row, so there every position
- * here is a byte.
- */
-const CONSTRAINT_FIELD_ORDER: Readonly<Record<ModelConstraintKind | 'physics table', readonly string[]>> = {
-  ik: ['bones', 'target', 'scaleY', 'mix', 'softness', 'bendPositive', 'compress', 'stretch', 'skin'],
-  transform: [
-    'bones', 'source', 'properties', 'localSource', 'localTarget', 'additive', 'clamp', 'rotation', 'x', 'y', 'scaleX',
-    'scaleY', 'shearY', 'mixRotate', 'mixX', 'mixY', 'mixScaleX', 'mixScaleY', 'mixShearY', 'skin',
-  ],
-  path: [
-    'bones', 'slot', 'positionMode', 'spacingMode', 'rotateMode', 'rotation', 'position', 'spacing', 'mixRotate', 'mixX',
-    'mixY', 'skin',
-  ],
-  slider: ['animation', 'additive', 'loop', 'mix', 'bone', 'property', 'from', 'to', 'scale', 'max', 'local', 'time', 'skin'],
-  physics: [
-    'bone', 'scaleY', 'x', 'y', 'rotate', 'scaleX', 'shearX', 'limit', 'fps', 'inertia', 'strength', 'damping', 'mass', 'wind',
-    'gravity', 'mix', 'inertiaGlobal', 'strengthGlobal', 'dampingGlobal', 'massGlobal', 'windGlobal', 'gravityGlobal',
-    'mixGlobal', 'skin',
-  ],
-  'physics table': ['bone', ...PHYSICS_COMPONENT_FIELDS, ...PHYSICS_PARAMS.map(([param]) => param)],
-};
+export { boneIndexOf, emitVertices };
 
 /**
  * One constraint as the `constraints[]` entry 4.3 reads: `name, type`, then
@@ -488,21 +406,8 @@ const CONSTRAINT_FIELD_ORDER: Readonly<Record<ModelConstraintKind | 'physics tab
  * holds the same values, and `f32` never leaves a `-0`), so no byte moves.
  */
 export function emitConstraint(model: ModelConstraint): SpineConstraint {
-  const order = CONSTRAINT_FIELD_ORDER[model.kind === 'physics' && model.declaredIn === 'motion' ? 'physics table' : model.kind];
   const out: SpineConstraint = { name: model.name, type: model.kind };
-  const stray = Object.keys(model).filter((key) => key !== 'kind' && key !== 'name' && key !== 'declaredIn' && !order.includes(key));
-  if (stray.length > 0) {
-    throw new CompileError(`internal: ${model.kind} constraint "${model.name}" carries ${stray.join(', ')}, which the emitter has no place for`, 'CE_EMIT_INTERNAL_CONSTRAINT_FIELDS');
-  }
-  for (const field of order) {
-    const value = model[field];
-    if (value === undefined) continue;
-    if (model.kind === 'physics') {
-      if ((PHYSICS_COMPONENT_FIELDS as readonly string[]).includes(field) && value === 0) continue;
-      if (PHYSICS_PARAMS.some(([param, dflt]) => param === field && value === dflt)) continue;
-    }
-    out[field] = value;
-  }
+  emitConstraintFields(model, out);
   return out;
 }
 
@@ -519,8 +424,7 @@ export function emitConstraints(constraints: readonly ModelConstraint[]): SpineC
  * it is non-empty.
  */
 export function emitEvents(events: ReadonlyMap<string, ModelEvent>): Record<string, SpineEvent> {
-  const out: Record<string, SpineEvent> = {};
-  for (const [name, def] of events) {
+  return Object.fromEntries(Array.from(events, ([name, def]) => {
     const entry: SpineEvent = {};
     if (def.int !== undefined) entry.int = def.int;
     if (def.float !== undefined) entry.float = def.float;
@@ -528,9 +432,8 @@ export function emitEvents(events: ReadonlyMap<string, ModelEvent>): Record<stri
     if (def.audio !== undefined) entry.audio = def.audio;
     if (def.volume !== undefined) entry.volume = def.volume;
     if (def.balance !== undefined) entry.balance = def.balance;
-    out[name] = entry;
-  }
-  return out;
+    return [name, entry] as const;
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -545,27 +448,9 @@ export function emitEvents(events: ReadonlyMap<string, ModelEvent>): Record<stri
  */
 export type AnimationOrder = (names: readonly string[]) => string[];
 
-/**
- * One key as the file carries it: a fresh object with the model key's fields,
- * in the model key's order — the order its compiler inserted them, which is a
- * byte wherever the key-order table has no row (the `scalex`, `inherit`, `rgb`,
- * `sequence`, path, slider and several physics keys) or lists only some of the
- * fields. Arrays inside (`curve`, `vertices`) are shared: neither pass reaches
- * into an array of numbers.
- */
-function emitKey(key: ModelKey): SpineTimelineKey {
-  return { ...key };
-}
-
-function emitKeys(keys: readonly ModelKey[]): SpineTimelineKey[] {
-  return keys.map(emitKey);
-}
-
 /** One target's timelines, in the model's order. */
 function emitTimelines(timelines: ModelTimelines): Record<string, SpineTimelineKey[]> {
-  const out: Record<string, SpineTimelineKey[]> = {};
-  for (const [name, keys] of timelines) out[name] = emitKeys(keys);
-  return out;
+  return Object.fromEntries(Array.from(timelines, ([name, keys]) => [name, emitKeys(keys)] as const));
 }
 
 /** target -> timelines, in the model's order; `rename` spells a target the format names otherwise. */
@@ -573,86 +458,7 @@ function emitTargets(
   targets: ReadonlyMap<string, ModelTimelines>,
   rename: (target: string) => string = (target) => target,
 ): Record<string, Record<string, SpineTimelineKey[]>> {
-  const out: Record<string, Record<string, SpineTimelineKey[]>> = {};
-  for (const [target, timelines] of targets) out[rename(target)] = emitTimelines(timelines);
-  return out;
-}
-
-/**
- * The three ik-key flags, and the value `SkeletonJson` reads for each on a key
- * that omits it (`PARSER_DEFAULTS['ik key']`, which the selftest holds to the
- * parser row by row).
- */
-const IK_KEY_FLAGS: ReadonlyArray<readonly [string, unknown]> = (['bendPositive', 'compress', 'stretch'] as const).map(
-  (flag) => [flag, PARSER_DEFAULTS['ik key'][flag]] as const,
-);
-
-/**
- * An ik key. The model holds the flags IN EFFECT on every key (`ModelKey`); the
- * file carries a flag only where it is not the parser's per-key default, which
- * is where the restatement of issue #273 used to stop — the constraint's flag
- * was carried onto a key only where it differed from that default. A key that
- * STATED a flag at its default was written and then left out by the
- * parser-default pass (its `ik key` row holds the same three values), so
- * leaving it out here moves no byte. Every other field is copied in the key's
- * own order.
- */
-function emitIkKey(key: ModelKey): SpineTimelineKey {
-  const out: SpineTimelineKey = {};
-  for (const [field, value] of Object.entries(key)) {
-    if (IK_KEY_FLAGS.some(([flag, dflt]) => flag === field && value === dflt)) continue;
-    out[field] = value;
-  }
-  return out;
-}
-
-/** One draw-order move as the model holds it. */
-interface DrawOrderMove {
-  slot: string;
-  offset: number;
-}
-
-function isDrawOrderMoves(value: unknown): value is DrawOrderMove[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (move: unknown) =>
-        typeof move === 'object' &&
-        move !== null &&
-        typeof (move as { slot?: unknown }).slot === 'string' &&
-        typeof (move as { offset?: unknown }).offset === 'number',
-    )
-  );
-}
-
-/**
- * A draw-order key. Its `offsets` are written in SETUP order — each move's
- * slot's index in the model's slot array, which is the emitted draw order:
- * `readDrawOrder` walks the offsets with a forward-only cursor over the setup
- * order, so an entry whose slot sits before the previous entry's never lets the
- * cursor meet it and the loader runs away (`compileDrawOrder`'s first refusal
- * note). The model holds the moves as stated; the sort is the format's
- * requirement and so the emitter's. Each move is a fresh `slot, offset` object.
- * A slot the model does not have is refused by name — the compiler resolved
- * every move against the same slots, so this is the emitter declining to guess
- * a position, not a check an author can reach.
- */
-function emitDrawOrderKey(key: ModelKey, slotIndex: ReadonlyMap<string, number>): SpineTimelineKey {
-  const out = emitKey(key);
-  if (key.offsets === undefined) return out;
-  if (!isDrawOrderMoves(key.offsets)) {
-    throw new CompileError(`internal: a draw-order key at t=${key.time} carries offsets that are not slot/offset moves`, 'CE_EMIT_INTERNAL_DRAW_ORDER_SHAPE');
-  }
-  const indexOf = (slot: string): number => {
-    const at = slotIndex.get(slot);
-    if (at === undefined) throw new CompileError(`internal: a draw-order key at t=${key.time} moves slot "${slot}", which is not in the model's slot list`, 'CE_EMIT_INTERNAL_DRAW_ORDER_SLOT_UNKNOWN');
-    return at;
-  };
-  out.offsets = key.offsets
-    .map((move) => ({ at: indexOf(move.slot), move: { slot: move.slot, offset: move.offset } }))
-    .sort((a, b) => a.at - b.at)
-    .map(({ move }) => move);
-  return out;
+  return Object.fromEntries(Array.from(targets, ([target, timelines]) => [rename(target), emitTimelines(timelines)] as const));
 }
 
 /** An attachment's timelines: `deform` then `sequence`, each only when the model holds it. */
@@ -687,31 +493,21 @@ export function emitAnimation(animation: CompiledAnimation, slotIndex: ReadonlyM
   if (animation.slots.size) out.slots = emitTargets(animation.slots);
   if (animation.bones.size) out.bones = emitTargets(animation.bones);
   const { ik, transform, path, physics, slider } = animation.constraints;
-  if (ik.size) {
-    const byConstraint: Record<string, SpineTimelineKey[]> = {};
-    for (const [name, keys] of ik) byConstraint[name] = keys.map(emitIkKey);
-    out.ik = byConstraint;
-  }
-  if (transform.size) {
-    const byConstraint: Record<string, SpineTimelineKey[]> = {};
-    for (const [name, keys] of transform) byConstraint[name] = emitKeys(keys);
-    out.transform = byConstraint;
-  }
+  if (ik.size) out.ik = Object.fromEntries(Array.from(ik, ([name, keys]) => [name, keys.map(emitIkKey)] as const));
+  if (transform.size) out.transform = Object.fromEntries(Array.from(transform, ([name, keys]) => [name, emitKeys(keys)] as const));
   if (path.size) out.path = emitTargets(path);
   if (physics.size) out.physics = emitTargets(physics, (target) => (target === EVERY_GLOBAL_PHYSICS ? '' : target));
   if (slider.size) out.slider = emitTargets(slider);
   if (animation.attachments.size) {
-    const bySkin: NonNullable<SpineAnimation['attachments']> = {};
-    for (const [skin, bySlot] of animation.attachments) {
-      const slots: Record<string, Record<string, Record<string, SpineTimelineKey[]>>> = {};
-      for (const [slot, byAttachment] of bySlot) {
-        const attachments: Record<string, Record<string, SpineTimelineKey[]>> = {};
-        for (const [attachment, timelines] of byAttachment) attachments[attachment] = emitAttachmentTimelines(timelines);
-        slots[slot] = attachments;
-      }
-      bySkin[skin] = slots;
-    }
-    out.attachments = bySkin;
+    out.attachments = Object.fromEntries(Array.from(animation.attachments, ([skin, bySlot]) => {
+      const slots = Object.fromEntries(Array.from(bySlot, ([slot, byAttachment]) => {
+        const attachments = Object.fromEntries(Array.from(byAttachment,
+          ([attachment, timelines]) => [attachment, emitAttachmentTimelines(timelines)] as const,
+        ));
+        return [slot, attachments] as const;
+      }));
+      return [skin, slots] as const;
+    }));
   }
   if (animation.drawOrder.length) out.drawOrder = animation.drawOrder.map((key) => emitDrawOrderKey(key, slotIndex));
   if (animation.events.length) out.events = emitKeys(animation.events);

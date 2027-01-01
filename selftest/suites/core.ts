@@ -42,6 +42,7 @@ import {
 import { ROOT } from '../support/root.ts';
 import type { CoreUnitChild, CoreUnitInput, CoreUnitList, CoreUnitName, CoreUnitResult } from '../support/core-unit.ts';
 import { dependencies, type GalleryContext, type CoreContext } from './core/context.ts';
+import { checkReaderBoundaries } from './core/reader-boundaries.ts';
 import { runCoRead } from './core/co-read.ts';
 import { runCoSetup } from './core/co-setup.ts';
 import { runCl, runClAfterCorpus } from './core/cl.ts';
@@ -447,6 +448,7 @@ export function runCoreSuite(child: CoreUnitChild | null = null): number {
 
   runCcAfterCorpus(context, cc);
 
+  if (parent) checkReaderBoundaries(say);
   const cq = runCq(coSetup, cc, context, clAfterCorpus);
 
   // --- CQ09: every row declaring a physics or slider constraint poses every block as spine-core does, or leaves one out by name --

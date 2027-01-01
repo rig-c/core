@@ -7,6 +7,7 @@ import { dialDiagnostics } from './deform-winding/dial-diagnostics.ts';
 import { reachSummary } from './deform-winding/reach-summary.ts';
 import { skinSwitches } from './deform-winding/skin-switches.ts';
 import { pathDeform } from './deform-winding/path-deform.ts';
+import { runBoundaryControls } from './deform-winding/boundary.ts';
 
 function runDeformWindingSuite(): number {
   let bad = 0;
@@ -23,6 +24,7 @@ function runDeformWindingSuite(): number {
   reachSummary(say, discovery, diagnostics);
   skinSwitches(say, sliderCases);
   pathDeform(say, foldCases);
+  runBoundaryControls(say);
 
   return bad;
 }

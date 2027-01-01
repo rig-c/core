@@ -2,7 +2,7 @@ import type { SurveyAnimation, SurveyDeformTimeline, SurveyMesh } from '../defor
 import { areaBand } from '../areaband.ts';
 import type { DeformSpanCurve, DeformSpan } from './types.ts';
 import type { PoseOfFrame } from './dials.ts';
-import { type PosedFrame, measurePosed } from './frame.ts';
+import { type PosedFrame, measurePosed, refuseNonfiniteBand } from './frame.ts';
 
 // ---------------------------------------------------------------------------
 // Between two keys — issue #403
@@ -343,6 +343,7 @@ export function scanDeformSpan(
     // triangles have a winding to keep.
     const plainAreas = anchor.plainAreas;
     const band = areaBand(plainAreas, anchor.plain, a, b);
+    if (!Number.isFinite(band)) refuseNonfiniteBand(attachment, anchor.time, band, anchor.plain, a, b);
     for (let t = 0; t < plainAreas.length; t++) {
       if (Math.abs(plainAreas[t]) <= band) continue; // no winding to keep
       const i0 = triangles[t * 3] * 2;

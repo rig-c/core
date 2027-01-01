@@ -12,7 +12,7 @@ function text(path: string, value: string): void {
 function figures<T extends object>(path: string, row: T, ...fields: (keyof T & string)[]): void {
   record(path, row);
   for (const field of fields) {
-    const value = row[field];
+    const value = Object.hasOwn(row, field) ? row[field] : undefined;
     if (!Number.isFinite(value)) refuse(`${path}.${field}`, value, 'a finite number');
   }
 }
@@ -37,6 +37,12 @@ function unique(path: string, name: string, seen: Set<string>): void {
 // Only -1 means exact. A different negative index must not certify identity.
 function worstIndex(path: string, index: number): void {
   if (!Number.isSafeInteger(index) || index < -1) refuse(path, index, '-1 or a nonnegative safe integer');
+}
+
+function framingHow(path: string, how: CheckReport['framing']): void {
+  if (how !== 'candidate-pixels' && how !== 'frames-viewport' && how !== 'viewport-flag') {
+    refuse(path, how, 'candidate-pixels, frames-viewport or viewport-flag');
+  }
 }
 
 function viewport(path: string, v: Framing): void {
@@ -92,23 +98,44 @@ function frameReadings(path: string, frame: FrameCheck): void {
 function animationReadings(path: string, anim: AnimationCheck): void {
   figures(path, anim, 'fps', 'referenceFrames', 'candidateFrames', 'compared');
   text(`${path}.dir`, anim.dir);
+  framingHow(`${path}.framing`, anim.framing);
   each(`${path}.notes`, anim.notes, text);
   viewport(`${path}.viewport`, anim.viewport);
   framing(`${path}.framingFit`, anim.framingFit);
   if (anim.declaredBox !== null) figures(`${path}.declaredBox`, anim.declaredBox, 'distance', 'reach', 'rms', 'frames');
-  each(`${path}.frames`, anim.frames, frameReadings);
+  // A sparse set can have nonconsecutive indices. Membership, not the
+  // array length, tells us whether the reported worst frame exists.
+  const indices = new Set<number>();
+  each(`${path}.frames`, anim.frames, (at, frame) => {
+    frameReadings(at, frame);
+    if (!Number.isSafeInteger(frame.index) || frame.index < 0) {
+      refuse(`${at}.index`, frame.index, 'a nonnegative safe integer');
+    }
+    if (indices.has(frame.index)) refuse(`${at}.index`, frame.index, 'a unique frame index in this set');
+    indices.add(frame.index);
+  });
   if (anim.compared !== anim.frames.length) refuse(`${path}.compared`, anim.compared, `${anim.frames.length} frame(s)`);
   if (anim.compared === 0) return;
   figures(path, anim, 'meanMae', 'meanMaeReference', 'meanMaeFrame', 'worstMae', 'worstMaeFrame', 'drawnRatio',
     'worstDrift', 'worstDriftFrame', 'framesWithoutDrift', 'changePairs', 'changeDisagreements', 'worstChangeFrame',
     'chainDenominator', 'unattributedError');
   worstIndex(`${path}.worstMaeFrame`, anim.worstMaeFrame);
+  if (anim.worstMaeFrame === -1) {
+    if (anim.worstMae !== 0 || anim.frames.some(frame => frame.mae !== 0)) {
+      refuse(`${path}.worstMaeFrame`, -1, 'a compared frame index for nonzero worstMae');
+    }
+  } else if (!indices.has(anim.worstMaeFrame)) {
+    refuse(`${path}.worstMaeFrame`, anim.worstMaeFrame, 'a compared frame index');
+  }
   const { sheet, textureFloor } = anim;
   if (sheet !== null) {
     figures(`${path}.sheet`, sheet, 'compared', 'tiles', 'tileWidth', 'tileHeight', 'columns', 'meanMae',
       'worstMae', 'worstTile', 'meanMaeReference');
     text(`${path}.sheet.file`, sheet.file);
     worstIndex(`${path}.sheet.worstTile`, sheet.worstTile);
+    if (sheet.worstTile === -1 && sheet.worstMae !== 0) {
+      refuse(`${path}.sheet.worstTile`, -1, 'a compared tile index for nonzero worstMae');
+    }
     each(`${path}.sheet.worst`, sheet.worst, (at, tile) => figures(at, tile, 'index', 'mae'));
   }
   if (textureFloor !== null) {
@@ -134,6 +161,10 @@ export function checkReport(report: CheckReport): void {
   record('poser', report.poser);
   text('poser.note', report.poser.note);
   text('framesDir', report.framesDir);
+  if (report.framingScope !== 'per-shot' && report.framingScope !== 'shared') {
+    refuse('framingScope', report.framingScope, 'per-shot or shared');
+  }
+  if (report.framing !== null || report.viewport !== null) framingHow('framing', report.framing);
   each('notes', report.notes, text);
   if (report.viewport !== null) viewport('viewport', report.viewport);
   if (report.referenceViewport !== null) viewport('referenceViewport', report.referenceViewport);

@@ -1,5 +1,6 @@
 import type { SurveyMesh } from '../deformstructure.ts';
 import { areaBand, stretchSingularValues, triangleAreas } from '../areaband.ts';
+import { CoreInputError } from '../core/index.ts';
 import { hypot2 } from '../numeric.ts';
 import type { DeformExtreme, DeformReversal, DeformKeyDraw, DeformReach, DeformDial, DeformFrameMeasure, SurveyPose } from './types.ts';
 
@@ -14,6 +15,22 @@ export interface PosedFrame {
   /** `triangleAreas(plain)`, kept so the span scan does not take it a second time. */
   plainAreas: number[];
   measure: DeformFrameMeasure;
+}
+
+// A finite key can overflow when the poser stores world coordinates in
+// Float32. An infinite band would count every triangle as degenerate.
+// areaBand already visits every coordinate, so locate the bad one only on failure.
+export function refuseNonfiniteBand(
+  mesh: SurveyMesh, time: number, band: number, plain: Float32Array,
+  deformed: Float32Array, other?: Float32Array,
+): never {
+  const where = `mesh "${mesh.name}" at ${time}s`;
+  for (const [kind, world] of [['plain', plain], ['deformed', deformed], ['span end', other]] as const) {
+    if (!world) continue;
+    const i = world.findIndex(value => !Number.isFinite(value));
+    if (i >= 0) throw new CoreInputError(`${where} has non-finite ${kind} coordinate ${i}: ${world[i]}`);
+  }
+  throw new CoreInputError(`${where} has non-finite area band ${band}`);
 }
 
 /**
@@ -47,6 +64,11 @@ export function measurePosed(
   const before = triangleAreas(plain, triangles);
   const after = triangleAreas(deformed, triangles);
   const band = areaBand(before, plain, deformed);
+  // DM02 deliberately records the runtime's NaNs when the slot shows
+  // a different, smaller mesh. Only reachable, drawn keys enter A39.
+  if (!Number.isFinite(band) && draw.blank === null && !dial?.unreachable) {
+    refuseNonfiniteBand(attachment, time, band, plain, deformed);
+  }
 
   let moved = 0;
   let maxDisplacement = 0;

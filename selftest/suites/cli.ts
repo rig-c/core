@@ -2,6 +2,7 @@ import { reportCase } from '../support/report.ts';
 import { runStampControls } from './cli/run-stamp.ts';
 import { renderRunControls } from './cli/render-run.ts';
 import { linkedOutControls } from './cli/linked-out.ts';
+import { argumentBoundaryControls } from './cli/argument-boundaries.ts';
 import { cliFlagControls } from './cli/flag-reads.ts';
 import { buildControls } from './cli/build.ts';
 import { helpContractControls } from './cli/help-contracts.ts';
@@ -29,6 +30,7 @@ function runCliSuite(): number {
   renderRunControls(say);
   linkedOutControls(say);
   cliFlagControls(say);
+  argumentBoundaryControls(say);
   buildControls(say);
   helpContractControls(say, reportCorpusHole);
   explainArtControls(say);

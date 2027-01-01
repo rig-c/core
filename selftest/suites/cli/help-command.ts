@@ -116,7 +116,7 @@ function helpCommandControls(say: (name: string, ok: boolean, detail: string, wh
       'a spelling the usage does not list is found only by guessing, which is what the command exists to make unnecessary',
     );
 
-    // Bar 4: two plants in a copy of the tree, run through cli_core.ts (the dispatch is one, in src/cli/shared.ts) —
+    // Bar 4: two plants in a copy of the tree, run through cli_core.ts (both entries use the same help rewrite) —
     // a `help` that drops the command's flag table, and one that prints the top-level usage instead. CLI114's own
     // judge has to name each on every command that entry runs.
     const faults117: string[] = [];
@@ -133,11 +133,11 @@ function helpCommandControls(say: (name: string, ok: boolean, detail: string, wh
     const fired: string[] = [];
     for (const plant of plants) {
       const root = absentTree(join(work, `plant-${plant.label.replace(/ /g, '-')}`));
-      const file = join(root, 'src', 'cli', 'shared.ts');
+      const file = join(root, 'src', 'cli', 'shared', 'dispatch.ts');
       const text = readFileSync(file, 'utf8');
       const n = text.split(genuine).length - 1;
       if (n !== 1) {
-        faults117.push(`the "${plant.label}" plant found its text ${n} time(s) in src/cli/shared.ts, not once`);
+        faults117.push(`the "${plant.label}" plant found its text ${n} time(s) in src/cli/shared/dispatch.ts, not once`);
         continue;
       }
       writeFileSync(file, text.split(genuine).join(plant.to));

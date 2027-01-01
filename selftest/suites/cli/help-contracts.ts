@@ -33,8 +33,8 @@ function helpContractControls(
   // the strings in the source, so a wording that stops reaching the page fails
   // here even while the table still carries it.
   {
-    // The command table and its interface are `src/cli/shared.ts`'s since issue #1052, where every entry reads them.
-    const source = readFileSync(join(ROOT, 'src', 'cli', 'shared.ts'), 'utf8');
+    // Read the source of the command table shared by both entries.
+    const source = readFileSync(join(ROOT, 'src', 'cli', 'shared', 'commands.ts'), 'utf8');
 
     /** The text between one bracket and the one that closes it, brackets excluded. */
     const balanced = (text: string, from: number, open: string, close: string): string => {

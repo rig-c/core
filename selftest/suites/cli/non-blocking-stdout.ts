@@ -202,7 +202,7 @@ function nonBlockingStdoutControls(say: (name: string, ok: boolean, detail: stri
   }
   {
     const root = absentTree(join(work, 'plant'));
-    const file = join(root, 'src', 'cli', 'shared.ts');
+    const file = join(root, 'src', 'cli', 'shared', 'dispatch.ts');
     const genuine = '  routeConsoleLogThroughWriteWhole();\n';
     const text = readFileSync(file, 'utf8');
     const n = text.split(genuine).length - 1;
@@ -211,7 +211,7 @@ function nonBlockingStdoutControls(say: (name: string, ok: boolean, detail: stri
       const [r] = read(root, 'cli_core.ts', [explainLook]);
       return r;
     };
-    if (n !== 1) say('CLI121_THE_UNROUTED_CONSOLE_LOG_OF_THIS_BUN_IS_CUT_SHORT_BY_THE_SAME_READER', false, `the plant found its text ${n} time(s) in src/cli/shared.ts, not once`, 'issue #1493 was filed on this cut');
+    if (n !== 1) say('CLI121_THE_UNROUTED_CONSOLE_LOG_OF_THIS_BUN_IS_CUT_SHORT_BY_THE_SAME_READER', false, `the plant found its text ${n} time(s) in src/cli/shared/dispatch.ts, not once`, 'issue #1493 was filed on this cut');
     if (n === 1) {
       const r = planted('');
       const why = apart(r);

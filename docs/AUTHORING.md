@@ -9120,6 +9120,10 @@ A triangle is named by its index `i` in `rest`'s `triangles`: vertices
 `triangles[3i]`, `triangles[3i+1]`, `triangles[3i+2]`. A mesh that never folds is in
 the file and on no printed line.
 
+`FOLDS_GEOMETRY_INVALID` names the slot, mesh and faulty value. Supply finite
+coordinate pairs and complete triangles whose indices address those vertices.
+If an area overflows, check the scale of the source geometry.
+
 **Nothing else moves.** The PNGs, `contact.png`, `frames.json` and, with
 `--geometry` beside it, `geometry.json` are byte for byte what the render writes
 without the flag. The reading is its own file rather than a field of `geometry.json`

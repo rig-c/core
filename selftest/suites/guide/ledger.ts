@@ -109,17 +109,19 @@ export function guideAnchorFaults(rows: readonly GuideRow[]): string[] {
   return faults;
 }
 
+export const GUIDE_POINTER_WRITER = 'src/guide/contract.ts';
+
 /**
  * Every place a module prints a coded failure line by hand rather than through
  * the one writer — a template that opens `  FAIL  ${…`, or an ingest gutter
- * padded into a line — outside `src/guide.ts` and `findingLine`. Named by file
+ * padded into a line — outside the guide pointer writer and `findingLine`. Named by file
  * and line. A reader of the lines (`startsWith('  FAIL  ')`) writes nothing and
  * is not one.
  */
 export function pointerBypasses(files: ReadonlyArray<{ path: string; text: string }>): string[] {
   const faults: string[] = [];
   for (const { path, text } of files) {
-    if (path === 'src/guide.ts') continue;
+    if (path === GUIDE_POINTER_WRITER) continue;
     const lines = text.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];

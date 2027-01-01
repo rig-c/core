@@ -31,12 +31,14 @@ import {
   guideTextsAt,
   guideRowFaults,
   guideAnchorFaults,
+  GUIDE_POINTER_WRITER,
   pointerBypasses,
   tsFilesUnder,
   caught,
 } from './guide/ledger.ts';
 import { runCompileControls } from './guide/compile-controls.ts';
 import { runOutputControls } from './guide/output-controls.ts';
+import { runBoundaryControls } from './guide/boundaries.ts';
 
 // ---------------------------------------------------------------------------
 // guide — the row a failure line names, one ledger, one pointer (issue #1397)
@@ -108,7 +110,7 @@ function runGuideSuite(): number {
     const sources = [...tsFilesUnder(root, 'src'), 'cli.ts', 'cli_core.ts'].map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }));
     const live = pointerBypasses(sources);
     const callers = (name: string): number =>
-      sources.reduce((n, { path, text }) => n + (path === 'src/guide.ts' ? 0 : [...text.matchAll(new RegExp(`(?<!function )\\b${name}\\(`, 'g'))].length), 0);
+      sources.reduce((n, { path, text }) => n + (path === GUIDE_POINTER_WRITER ? 0 : [...text.matchAll(new RegExp(`(?<!function )\\b${name}\\(`, 'g'))].length), 0);
     const probes = [
       ...live,
       ...floorProbes(
@@ -128,6 +130,7 @@ function runGuideSuite(): number {
       caught(mark, raisedBy(pointerBypasses(planted), { was: live }), at, cases, probes);
     };
     plantOn('src/cli/spine_commands.ts', "console.error(`  FAIL  ${'V00'}: planted`);", 'a FAIL line written by hand');
+    plantOn('src/guide/answer.ts', "console.error(`  FAIL  ${'V00'}: planted`);", 'a FAIL line in a sibling of the writer');
     plantOn('src/cli/core_commands.ts', 'console.error(`rigc compile error: ${String(1)}`);', 'a compile error line written by hand');
     plantOn('src/cli/repack/rebuild.ts', "lines.push(`  ${INGEST_GUTTERS.blocker.padEnd(5)} X`); const y = INGEST_GUTTERS['blocker'].padEnd(5);", 'a finding line written by hand');
     const held = probes.length === 0;
@@ -387,6 +390,7 @@ function runGuideSuite(): number {
 
   runCompileControls(say, texts, rows, rules, compileSources, compileCensus);
   runOutputControls(say);
+  runBoundaryControls(say);
   return bad;
 }
 

@@ -125,6 +125,15 @@ export function pieces(
   return out;
 }
 
+// Clipped rows contain dense numeric arrays. As with join(), either sign of zero compares equal.
+function sameClipNumbers(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i] && !Object.is(a[i], b[i])) return false;
+  }
+  return true;
+}
+
 /**
  * `piece` cut by the clip over it, over the page UVs (see `poser.ts`, *The clip*),
  * or `piece` itself when the clipper cut nothing — `clippedPiece` in
@@ -134,7 +143,7 @@ export function pieces(
 function clippedPiece(piece: Piece, d: RawDrawn, shape: ClipShape, uvs: number[], row: RawPose['clipped'][number] | undefined, through: ShapeClipper): Piece {
   const cut = through(shape, d.vertices, d.triangles, uvs);
   if (cut === null) throw new Error(`slot "${d.slot}": the clip over it is one the core does not draw, and the raw pose carried it — a defect in src/render_core.ts`);
-  if (row === undefined || (row[2] === 1) !== cut.clipped || row[3].join() !== cut.vertices.join() || row[5].join() !== cut.triangles.join()) {
+  if (row === undefined || (row[2] === 1) !== cut.clipped || !sameClipNumbers(row[3], cut.vertices) || !sameClipNumbers(row[5], cut.triangles)) {
     throw new Error(`slot "${d.slot}": the clip over the page UVs cut other geometry than the core's clipped row — a defect in src/render_core.ts`);
   }
   if (!cut.clipped) return piece;

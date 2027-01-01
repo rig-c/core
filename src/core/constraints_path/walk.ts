@@ -45,7 +45,6 @@ function onCurve(p: number, x1: number, y1: number, cx1: number, cy1: number, cx
 export function positionsOf(c: CorePathRecord, g: CorePathGeometry, pts: number[], spaces: number[], wantsTangent: boolean): number[] {
   const spaceCount = spaces.length;
   const n = pts.length / 2;
-  const P = (k: number): [number, number] => [pts[2 * k], pts[2 * k + 1]];
   const out: number[] = new Array(spaceCount * 3 + 2).fill(0);
   const closed = g.closed;
   let position = c.position;
@@ -65,14 +64,11 @@ export function positionsOf(c: CorePathRecord, g: CorePathGeometry, pts: number[
         if (p < 0) p += total;
         curve = 0;
       } else if (p < 0) {
-        const [x1, y1] = P(1);
-        const [x2, y2] = P(2);
-        onLineBefore(p, x1, y1, x2, y2, out, o);
+        onLineBefore(p, pts[2], pts[3], pts[4], pts[5], out, o);
         continue;
       } else if (p > total) {
-        const [x0, y0] = P(n - 3);
-        const [x1, y1] = P(n - 2);
-        onLinePast(p - total, x0, y0, x1, y1, out, o);
+        const end = pts.length;
+        onLinePast(p - total, pts[end - 6], pts[end - 5], pts[end - 4], pts[end - 3], out, o);
         continue;
       }
       for (;; curve++) {
@@ -86,21 +82,26 @@ export function positionsOf(c: CorePathRecord, g: CorePathGeometry, pts: number[
         break;
       }
       const k = 3 * curve + 1;
-      const q = (m: number): [number, number] => P((k + m) % n);
-      const [x1, y1] = q(0);
-      const [cx1, cy1] = q(1);
-      const [cx2, cy2] = q(2);
-      const [x2, y2] = q(3);
-      onCurve(p, x1, y1, cx1, cy1, cx2, cy2, x2, y2, out, o, wantsTangent || (i > 0 && space === 0));
+      const tangent = wantsTangent || (i > 0 && space === 0);
+      if (k + 3 < n) {
+        const a = 2 * k;
+        onCurve(p, pts[a], pts[a + 1], pts[a + 2], pts[a + 3], pts[a + 4], pts[a + 5], pts[a + 6], pts[a + 7], out, o, tangent);
+      } else {
+        // The closing cubic's second handle and end knot wrap to the start.
+        const a = 2 * (k % n);
+        const b = 2 * ((k + 1) % n);
+        const d = 2 * ((k + 2) % n);
+        const e = 2 * ((k + 3) % n);
+        onCurve(p, pts[a], pts[a + 1], pts[b], pts[b + 1], pts[d], pts[d + 1], pts[e], pts[e + 1], out, o, tangent);
+      }
     }
     return out;
   }
   // constant speed: the chain, knot handle handle knot …
   const chain: number[] = [];
-  if (closed) {
-    for (let k = 1; k < n; k++) chain.push(...P(k));
-    chain.push(...P(0), ...P(1));
-  } else for (let k = 1; k < n - 1; k++) chain.push(...P(k));
+  const chainEnd = closed ? pts.length : pts.length - 2;
+  for (let k = 2; k < chainEnd; k += 2) chain.push(pts[k], pts[k + 1]);
+  if (closed) chain.push(pts[0], pts[1], pts[2], pts[3]);
   const curveCount = closed ? n / 3 : n / 3 - 1;
   const curveEnds = curveLengthTable(chain, curveCount);
   const total = curveEnds.length > 0 ? curveEnds[curveEnds.length - 1] : 0;

@@ -45,6 +45,11 @@ interface SlotInputs {
   buildRigAttachment: (att: RigAttachment, placeholder: string, where: string, ctx: AttachmentContext) => SkinTableEntry;
 }
 
+/** Slot and placeholder names are data, even when they name the __proto__ setter. */
+function putNamed<T>(table: Record<string, T>, name: string, value: T): void {
+  Object.defineProperty(table, name, { value, enumerable: true, writable: true, configurable: true });
+}
+
 export function buildSlots(input: SlotInputs) {
   const { rig, motion, manifest, imagesDir, droppedStates, stageWidth, stageHeight, partBySlot,
     bones, transforms, exactFrames, withMotionSource, buildRigAttachment } = input;
@@ -166,7 +171,7 @@ export function buildSlots(input: SlotInputs) {
     // `spineboy-pro` export omit the key.
     const empty = names.length === 0;
 
-    const setup = motion.setup?.[rigSlot.name];
+    const setup = motion.setup && Object.hasOwn(motion.setup, rigSlot.name) ? motion.setup[rigSlot.name] : undefined;
     // ⚠️ The entry's SHAPE is `parseMotionSpec`'s now (issue #307), and it had to
     // move: this loop used to `continue` past a slot with no attachments before
     // reaching here, so the #293 shapes — `"lid_l": null` and, far worse,
@@ -254,7 +259,9 @@ export function buildSlots(input: SlotInputs) {
     slots.push(slot);
     // The stage box is the slot's one attachment, in the `default` skin (issue #1168).
     if (boxHere) {
-      tableFor(DEFAULT_SKIN)[rigSlot.name] = { [stageBox.attachment]: stageBox.record };
+      const perSlot: Record<string, SkinTableEntry> = {};
+      putNamed(perSlot, stageBox.attachment, stageBox.record);
+      putNamed(tableFor(DEFAULT_SKIN), rigSlot.name, perSlot);
       continue;
     }
     // ...and nothing below this line has anything to build. An empty entry in a
@@ -273,10 +280,10 @@ export function buildSlots(input: SlotInputs) {
           // Every state of a mesh slot gets the SAME geometry. That is what makes
           // an attachment swap mid-deform safe: the control bone's pose means the
           // same thing under all of them, so the swap and the deform do not fight.
-          perSlot[name] = { ...mesh.attachment };
+          putNamed(perSlot, name, { ...mesh.attachment });
           continue;
         }
-        perSlot[name] = placeRegion(part, manifest!, transforms.get(rigSlot.bone)!, img);
+        putNamed(perSlot, name, placeRegion(part, manifest!, transforms.get(rigSlot.bone)!, img));
       }
       if (mesh) {
         const controls = meshControlBones(part);
@@ -291,13 +298,14 @@ export function buildSlots(input: SlotInputs) {
           bones: [rigSlot.bone, ...controls],
         });
       }
-      tableFor('default')[rigSlot.name] = perSlot;
+      putNamed(tableFor('default'), rigSlot.name, perSlot);
       continue;
     }
 
     for (const skinName of skinNames) {
-      const placeholders = skinParts.get(skinName)!.attachments[rigSlot.name];
-      if (!placeholders) continue;
+      const attachments = skinParts.get(skinName)!.attachments;
+      if (!Object.hasOwn(attachments, rigSlot.name)) continue;
+      const placeholders = attachments[rigSlot.name];
       const perSlot: Record<string, SkinTableEntry> = {};
       for (const [placeholder, att] of Object.entries(placeholders)) {
         const where = `skin "${skinName}" slot "${rigSlot.name}" attachment "${placeholder}"`;
@@ -324,9 +332,9 @@ export function buildSlots(input: SlotInputs) {
         // builders write six shapes, the rule is one rule, and a rule that has
         // to be remembered in six places is a rule that will be kept in five.
         // It is the spec's own `name`, or nothing (issue #796).
-        perSlot[placeholder] = withStatedName(built, att);
+        putNamed(perSlot, placeholder, withStatedName(built, att));
       }
-      tableFor(skinName)[rigSlot.name] = perSlot;
+      putNamed(tableFor(skinName), rigSlot.name, perSlot);
     }
   }
   // Every skin is built, so every `source` can now be looked up — and until this

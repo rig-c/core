@@ -129,7 +129,7 @@ function runGuideSuite(): number {
     };
     plantOn('src/cli/spine_commands.ts', "console.error(`  FAIL  ${'V00'}: planted`);", 'a FAIL line written by hand');
     plantOn('src/cli/core_commands.ts', 'console.error(`rigc compile error: ${String(1)}`);', 'a compile error line written by hand');
-    plantOn('src/cli/repack.ts', "lines.push(`  ${INGEST_GUTTERS.blocker.padEnd(5)} X`); const y = INGEST_GUTTERS['blocker'].padEnd(5);", 'a finding line written by hand');
+    plantOn('src/cli/repack/rebuild.ts', "lines.push(`  ${INGEST_GUTTERS.blocker.padEnd(5)} X`); const y = INGEST_GUTTERS['blocker'].padEnd(5);", 'a finding line written by hand');
     const held = probes.length === 0;
     say(
       'GD02_EVERY_LINE_THAT_NAMES_A_RULE_IS_WRITTEN_BY_THE_ONE_POINTER_WRITER',

@@ -19,10 +19,11 @@ import { dirname, join, relative, resolve } from 'node:path';
  */
 export function modulesSrcReachesOutsideItself(root: string): string[] {
   const out = new Set<string>();
-  for (const file of trackedFiles(root).filter((path) => path.startsWith('src/') && path.endsWith('.ts'))) {
+  for (const file of trackedFiles(root)) {
+    if (!file.startsWith('src/') || !file.endsWith('.ts')) continue;
     const text = readFileSync(join(root, file), 'utf8');
     for (const m of text.matchAll(/(?:from|import)\s*'(\.\.?\/[^']+)'/g)) {
-      const resolved = relative(root, resolve(root, dirname(file), m[1])).split('\\').join('/');
+      const resolved = relative(root, resolve(join(root, dirname(file)), m[1])).split('\\').join('/');
       if (!resolved.startsWith('src/')) out.add(resolved);
     }
   }

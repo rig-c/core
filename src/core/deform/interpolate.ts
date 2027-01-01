@@ -39,5 +39,11 @@ export function deformAt(vertices: ModelVertices, keys: readonly CoreDeformKey[]
   if (b === undefined || a.curve === 'stepped') return held;
   const next = heldArray(vertices, b);
   const p = deformPercent(a, b, t);
-  return held.map((v, k) => v + (next[k] - v) * p);
+  // Each held array belongs to this sample, so it can also hold the interpolation.
+  for (let k = 0; k < held.length; k++) {
+    if (!(k in held)) continue;
+    const v = held[k];
+    held[k] = v + (next[k] - v) * p;
+  }
+  return held;
 }

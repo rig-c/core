@@ -259,7 +259,9 @@ export function buildSlots(input: SlotInputs) {
     slots.push(slot);
     // The stage box is the slot's one attachment, in the `default` skin (issue #1168).
     if (boxHere) {
-      putNamed(tableFor(DEFAULT_SKIN), rigSlot.name, { [stageBox.attachment]: stageBox.record });
+      const perSlot: Record<string, SkinTableEntry> = {};
+      putNamed(perSlot, stageBox.attachment, stageBox.record);
+      putNamed(tableFor(DEFAULT_SKIN), rigSlot.name, perSlot);
       continue;
     }
     // ...and nothing below this line has anything to build. An empty entry in a

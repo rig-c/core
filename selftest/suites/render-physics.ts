@@ -7,10 +7,15 @@ import { physicsLine, PHYSICS_NONE_LINE, physicsSteppedOf } from '../../src/cli/
 import { isRenderRunRecord } from '../../src/cli/run_stamp.ts';
 import { a05CurveArrayLength } from '../../src/assertions/bodies/a05.ts';
 import { checkKeyTime, keyTime } from '../../src/compile/keys-colour.ts';
+import type { AttachmentContext } from '../../src/compile/attachment-context.ts';
+import { bindNamedWeights, resolveAlphaClips, resolveStageBox, statedPathLengths } from '../../src/compile/vertex-attachments.ts';
+import { CompileError } from '../../src/errors.ts';
+import type { RigMeshBinding, RigSpec } from '../../src/rig.ts';
+import type { MotionSpec } from '../../src/types.ts';
 import { float32Step, physicsKeyRefusal, physicsRuleFor, SLOT_COLOR_CHANNELS, walkTimelines } from '../../src/timelines.ts';
 import { checkCurveKeys } from '../../src/validate/timeline-checks.ts';
 import { environmentResponse } from '../../src/environment.ts';
-import { MODEL_DOCUMENT_FILE } from '../../src/model.ts';
+import { MODEL_DOCUMENT_FILE, type ModelClippingAttachment, type SkinTable, type SkinTableEntry } from '../../src/model.ts';
 import { type CorePoserPlants, corePoser } from '../../src/render_core.ts';
 import {
   PROTOCOL_FPS,
@@ -36,6 +41,93 @@ import {
   rmSync,
 } from 'node:fs';
 import { join } from 'node:path';
+
+function checkVertexAttachmentBoundaries(say: (name: string, ok: boolean, detail: string, why: string) => void): void {
+  const ctx: AttachmentContext = {
+    pendingAlphaClips: [], images: [], bones: [{ name: 'root' }, { name: 'constructor' }, { name: '__proto__' }],
+    transforms: new Map(), exactFrames: new Map(), meshBones: new Set(), meshes: [],
+    slotName: 'clip', anchorBone: 'root', skinName: 'default', imagesDir: '', depths: new Map(),
+    softMasks: new Map(), slotNames: new Set(['clip', 'art']), atlasRegions: null, links: [],
+  };
+  const rig: RigSpec = {
+    spec: 'rigc-rig/1', name: 'vertex_boundary', bones: ctx.bones,
+    slots: [{ name: 'clip', bone: 'root' }, { name: 'art', bone: 'root' }],
+  };
+  const motion: MotionSpec = {
+    spec: 'rigc-motion/1', archetype: rig.name, cut: rig.name, easings: {}, animations: {},
+  };
+  const refused = (faults: string[], run: () => unknown, code: string, message: string): void => {
+    try {
+      run();
+      faults.push(`accepted ${message}`);
+    } catch (error) {
+      if (!(error instanceof CompileError) || error.code !== code || error.message !== message) faults.push(String(error));
+    }
+  };
+  const check = (name: string, faults: string[], detail: string): void => {
+    say(name, faults.length === 0, probeDetail(faults.length === 0, faults, detail), 'issue #1982: vertex attachment compiler boundaries');
+  };
+  {
+    const where = 'mesh "default/art/card"';
+    const binding = { bone: 'root', x: 1, y: 2, weight: 1 };
+    const faults: string[] = [];
+    for (const value of [NaN, Infinity, -Infinity, Number.MAX_VALUE]) {
+      for (const field of ['x', 'y', 'weight'] as const) {
+        refused(faults, () => bindNamedWeights([[{ ...binding, [field]: value }]], where, ctx), 'CE_COMPILE_VERTEX_BIND_VALUE_NONFINITE',
+          `${where}: vertex 0 binding 0 for bone "root" has ${field}=${value}; required a finite float32 number`);
+      }
+    }
+    refused(faults, () => bindNamedWeights(new Array<RigMeshBinding[]>(1), where, ctx), 'CE_COMPILE_VERTEX_BINDINGS_EMPTY',
+      `${where}: vertex 0 has no bone bindings; a weighted vertex names at least one bone`);
+    refused(faults, () => bindNamedWeights([new Array<RigMeshBinding>(1)], where, ctx), 'CE_COMPILE_VERTEX_BINDING_INVALID',
+      `${where}: vertex 0 binding 0 is missing; required an object with bone, x, y and weight`);
+    const legal = [{ ...binding, bone: 'constructor' }, { ...binding, bone: '__proto__', weight: 0 }];
+    if (JSON.stringify(bindNamedWeights([legal], where, ctx)) !== JSON.stringify([legal])) faults.push('declared bones or zero weight changed');
+    check('PH08_NAMED_VERTEX_BINDINGS_REQUIRE_DENSE_FINITE_RUNS', faults, '12 nonfinite values and two missing array positions refused; declared prototype-like bone names and zero weight survive');
+  }
+  {
+    const where = 'path "default/art/path"';
+    const faults: string[] = [];
+    for (const value of [NaN, Infinity, -Infinity, Number.MAX_VALUE]) {
+      refused(faults, () => statedPathLengths([value], 1, true, where), 'CE_COMPILE_PATH_LENGTH_NONFINITE',
+        `${where}: "lengths"[0] is ${value}; every entry is a cumulative length finite at float32 precision`);
+    }
+    const legal = [0, 1, 1];
+    if (statedPathLengths(legal, 3, false, where) !== legal) faults.push('equal neighbours were not carried as stated');
+    check('PH09_STATED_PATH_LENGTHS_SURVIVE_FLOAT32_STORAGE', faults, 'four nonfinite float32 values refused; equal neighbours still reach the pose-aware gate');
+  }
+  {
+    const faults: string[] = [];
+    const run = (x: number, width: number) => resolveStageBox({ ...rig, skeleton: { x, stageBox: { slot: 'art', attachment: 'box' } } }, {
+      stageWidth: width, stageHeight: 3, bones: ctx.bones, partBySlot: new Map(), slotAttachments: new Map(), rigAttachmentNames: new Map(),
+    });
+    for (const [origin, extent, first, last] of [[2 ** 25, 1, 2 ** 25, 2 ** 25], [3e38, 3e38, Math.fround(3e38), Infinity]]) {
+      refused(faults, () => run(origin, extent), 'CE_COMPILE_STAGE_BOX_CORNERS_INVALID',
+        `skeleton.stageBox (slot "art", attachment "box"): x origin ${origin} and extent ${extent} store as endpoints ${first} and ${last}; required finite float32 endpoints that stay distinct for a nonzero extent`);
+    }
+    const legal = run(2 ** 25, 4)?.record.vertices;
+    if (legal?.weighted !== false || Math.fround(legal.xy[2]) !== 2 ** 25 + 4) faults.push('one float32 step of width changed');
+    check('PH10_STAGE_BOX_CORNERS_KEEP_THE_STATED_SPAN', faults, 'a collapsed width and overflowing corner are refused; the adjacent representable float32 endpoints survive');
+  }
+  {
+    const faults: string[] = [];
+    for (const attachment of ['constructor', '__proto__']) {
+      const record: SkinTableEntry = { kind: 'boundingbox', vertexCount: 3, vertices: { weighted: false, xy: [0, 0, 1, 0, 0, 1] } };
+      const entries = { [attachment]: record };
+      const run = (art: SkinTable[string]) => {
+        const out: ModelClippingAttachment = { kind: 'clipping', vertexCount: 0, vertices: { weighted: false, xy: [] } };
+        const spec = { skin: 'default', slot: 'art', attachment, alpha: 128, tolerance: 0.5, maxVertices: 32 };
+        return resolveAlphaClips([{ spec, out, where: 'clip', ctx }], new Map([['default', { clip: { clip: out }, art }]]), rig, motion);
+      };
+      const prefix = `clip alphaClip from "default/art/${attachment}"`;
+      refused(faults, () => run(Object.create(entries)), 'CE_COMPILE_ALPHA_CLIP_SOURCE',
+        `${prefix}: source attachment is absent; required a declared slot/skin/attachment.`);
+      refused(faults, () => run(entries), 'CE_COMPILE_ALPHA_CLIP_SOURCE',
+        `${prefix}: source kind is boundingbox; required a region or resolved mesh with pixels.`);
+    }
+    check('PH11_ALPHA_CLIP_RESOLVES_OWN_ATTACHMENT_NAMES', faults, 'inherited names are absent; both own names reach the source kind check');
+  }
+}
 
 /**
  * `render` says whether the physics ran (issue #1467): one `physics:` line per
@@ -127,6 +219,7 @@ function runRenderPhysicsSuite(): number {
       probeDetail(probes.length === 0, probes, `the key at ${end} survives storage, and a key stored at ${2 * step} is refused`),
       'the spacing of subnormal frame times stays fixed down to the smallest positive float32');
   }
+  checkVertexAttachmentBoundaries(say);
   const names = [
     'PH01_A_PHYSICS_RIG_PRINTS_ONE_STEPPED_LINE_PER_SET_AND_WRITES_THE_SAME_FILES_ON_BOTH_POSERS_AND_BOTH_ENTRIES',
     'PH02_A_RIG_WITH_NO_PHYSICS_SAYS_SO_ONCE_AND_FRAMES_JSON_CARRIES_NO_FIELD',

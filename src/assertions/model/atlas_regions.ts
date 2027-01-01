@@ -42,6 +42,10 @@ export function modelAtlasRegions(read: ReadDocument, given: ModelGiven | undefi
   const regions: AtlasRegionEntry[] = [];
   const byRecord = new Map<ModelPageRegion, AtlasRegionEntry>();
   pages.forEach((page, i) => {
+    // Array.some skips holes. A missing flag would otherwise become straight alpha.
+    if (!Object.hasOwn(pma, i)) {
+      throw new Error(`the caller omitted pma[${i}] for page ${i} of ${read.doc.spec}; give one boolean per page`);
+    }
     const at: AtlasRegionPage = { name: page.name, width: page.width, height: page.height, pma: pma[i] === true };
     outPages.push(at);
     for (const region of page.regions) {

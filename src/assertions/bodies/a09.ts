@@ -39,6 +39,10 @@ export function a09AnimationDurationMatchesSpec({ fail, skip }: Verdicts, facts:
       fail('A09_ANIMATION_DURATION_MATCHES_SPEC', `spec declares animation "${name}" but the skeleton has none`);
       continue;
     }
+    if (!Number.isFinite(declared) || !Number.isFinite(anim.duration)) {
+      fail('A09_ANIMATION_DURATION_MATCHES_SPEC', `animation "${name}" loaded duration ${anim.duration}s, spec declares ${declared}s; both durations must be finite`);
+      continue;
+    }
     // Two arms, and the asymmetry is the point.
     //
     // UNDERSHOOT is R7's question — is the declared duration wrong? An
@@ -75,7 +79,7 @@ export function a09AnimationDurationMatchesSpec({ fail, skip }: Verdicts, facts:
     }
   }
   for (const anim of facts.animations) {
-    if (!(anim.name in declaredDurations)) {
+    if (!Object.hasOwn(declaredDurations, anim.name)) {
       fail('A09_ANIMATION_DURATION_MATCHES_SPEC', `skeleton has animation "${anim.name}" with no spec entry`);
     }
   }

@@ -9,13 +9,14 @@ import type { Say } from './shared.ts';
 
 /**
  * Copy every module `entry` reaches by a value import, transitively, from the
- * tree at `root` into `dest` at the same relative paths — `entry` itself
- * excepted, because the caller writes a planted copy of it there. A type-only
+ * tree at `root` into `dest` at the same relative paths. A type-only
  * import compiles to nothing and is not followed. Used where a control loads a
  * planted copy of one module in a child (`CT14`): the copy has to resolve its
  * relative imports the way the original does.
  */
 function copyValueImportClosure(root: string, entry: string, dest: string): void {
+  mkdirSync(join(dest, dirname(entry)), { recursive: true });
+  copyFileSync(join(root, entry), join(dest, entry));
   const seen = new Set<string>([entry]);
   const queue = [entry];
   while (queue.length > 0) {
@@ -41,7 +42,7 @@ export function checkSilhouettePinch(say: Say): void {
   // a 3x3 ring with the centre and (2,2) clear: the centre touches the outside at
   // corner (2,2), so it is not a hole, and the outline would have to pass through
   // that corner twice — refused by name. C is the plain ring, the positive
-  // control that did not move. Two plants on a copy of src/mesh.ts, each run in a
+  // control that did not move. Two plants in the silhouette module, each run in a
   // child: the scan and the walk reading the island before the fill (the code
   // before #1209, which refuses A), and the fill flooding background through
   // edges only (which reads B's centre as a hole, fills the pinch and traces B).
@@ -83,16 +84,14 @@ export function checkSilhouettePinch(say: Say): void {
       probes.push(`buildContourMesh on A refused: ${(err as Error).message}`);
     }
     const work = mkdtempSync(join(harnessTemp(), 'rigc-ct14-'));
-    /** The three readings through a copy of src/mesh.ts with `from` replaced by `to`, in a child; a string says why there are none. */
+    /** Read through the public entry with only its silhouette dependency changed. */
     const planted = (label: string, from: string, to: string): Record<'A' | 'B' | 'C', string> | string => {
-      const text = readFileSync(join(ROOT, 'src', 'mesh.ts'), 'utf8');
-      if (text.split(from).length !== 2) return `the ${label} plant's text is not in src/mesh.ts exactly once`;
       const dir = join(work, label);
-      mkdirSync(join(dir, 'src'), { recursive: true });
-      writeFileSync(join(dir, 'src', 'mesh.ts'), text.replace(from, to));
-      // src/mesh.ts reaches other modules by value since issue #1224 (it re-exports src/meshquality.ts), so
-      // the copy carries them beside it at their own relative paths, or the planted module would not load.
       copyValueImportClosure(ROOT, 'src/mesh.ts', dir);
+      const target = join(dir, 'src', 'mesh', 'silhouette.ts');
+      const text = readFileSync(target, 'utf8');
+      if (text.split(from).length !== 2) return `the ${label} plant's text is not in src/mesh/silhouette.ts exactly once`;
+      writeFileSync(target, text.replace(from, to));
       const script =
         `const { traceAlphaOutline } = await import(${JSON.stringify(join(dir, 'src', 'mesh.ts'))});` +
         `const masks = ${JSON.stringify(masks)};` +

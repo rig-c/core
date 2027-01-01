@@ -1,5 +1,5 @@
 import { MeshError } from './geometry.ts';
-import { artOf, labelIslands, type AlphaMask } from './mask.ts';
+import { artOf, fillEnclosed, labelIslands, type AlphaMask } from './mask.ts';
 
 export function requireMaskSize(mask: AlphaMask): void {
   const { width: w, height: h } = mask;
@@ -110,4 +110,69 @@ export function walkSilhouette(w: number, h: number, filled: Uint8Array, at: (x:
     dir = next;
   }
   return outline;
+}
+
+/**
+ * Trace the outer boundary of the largest island of art, on the pixel-CORNER
+ * lattice.
+ *
+ * ## Why the corner lattice and not the pixel centres
+ *
+ * A contour through pixel centres runs half a pixel inside the art all the way
+ * round, so the outermost row of every edge falls outside the mesh — a mesh that
+ * clips the art by half a pixel everywhere, which is exactly the defect this
+ * whole builder has to not have. On the corner lattice the traced polygon
+ * encloses every art pixel's full square, so the raw trace clips nothing at all
+ * and everything after it is a controlled retreat from that.
+ *
+ * ## The walk
+ *
+ * Each art pixel whose neighbour is background contributes one directed "crack"
+ * along the shared edge, wound so that the art stays on the walker's right: top
+ * edge to +x, right edge to +y, bottom to -x, left to -y. Those cracks form
+ * closed loops. Starting at the first art pixel in row order — whose top
+ * neighbour is background by construction — and always taking the sharpest
+ * clockwise turn available walks the island's outer loop.
+ *
+ * ⚠️ The clockwise rule is not a preference. At a corner where two art pixels
+ * meet diagonally, two cracks leave the same point and the choice decides whether
+ * the walk treats the diagonal as connected. Clockwise keeps it disconnected,
+ * which is the same 4-connectivity `labelIslands` used — the alternative would
+ * trace a boundary for an island the labelling says is two.
+ */
+export function traceAlphaOutline(
+  mask: AlphaMask,
+  threshold: number,
+): {
+  outline: Array<[number, number]>;
+  artPixels: number;
+  islandPixels: number;
+  islands: number;
+  holePixels: number;
+  /** The filled silhouette: the island plus every transparent pixel it encloses. */
+  filled: Uint8Array;
+} {
+  const { width: w, height: h } = mask;
+  const { inside, artPixels, islandPixels, islands } = largestIsland(mask, threshold);
+
+  // The silhouette the walk traces is the island WITH ITS HOLES FILLED, and it is
+  // built before the pinch scan because the scan has to read the same pixels the
+  // walk does. A corner where two holes meet diagonally is inside the filled
+  // silhouette, and the outer outline never visits it; scanning the island
+  // before the fill refused such a part for a pinch no outline passes through
+  // (issue #1209).
+  //
+  // ⚠️ A hole is background that no 8-connected path of background reaches from
+  // the border, not merely no 4-connected one. The island is 4-connected, so two
+  // background pixels that touch only at a corner are connected through it — the
+  // same duality the walk's clockwise rule keeps. With a 4-connected flood a
+  // transparent pixel that touches the outside only diagonally would read as a
+  // hole, the fill would close the pinch at that corner, and the part would trace
+  // a region the art does not enclose: that is filling a pinch, not a hole. On
+  // every part this function accepts the two floods fill the same pixels — they
+  // can only differ across a corner the scan below refuses.
+  const { filled, holePixels } = fillEnclosed(inside, w, h, 8);
+  const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= w || y >= h ? 0 : filled[y * w + x]);
+  const outline = walkSilhouette(w, h, filled, at);
+  return { outline, artPixels, islandPixels, islands, holePixels, filled };
 }

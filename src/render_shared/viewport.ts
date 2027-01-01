@@ -57,5 +57,12 @@ export function viewportOfSize(
 /** World (y up) to frame pixels (y down). The only place that conversion lives. */
 export function projector(v: Viewport): (wx: number, wy: number) => [number, number] {
   checked(v);
-  return (wx, wy) => [(wx - v.minX) * v.scale, (v.maxY - wy) * v.scale];
+  return (wx, wy) => {
+    const x = (wx - v.minX) * v.scale;
+    const y = (v.maxY - wy) * v.scale;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error(`world point (${wx}, ${wy}) projects to (${x}, ${y}), expected finite pixel coordinates`);
+    }
+    return [x, y];
+  };
 }

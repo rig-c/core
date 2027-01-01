@@ -120,9 +120,7 @@ export function modelRigInfo(read: ReadDocument): RigInfo {
  * the motion spec's, the order `CompileResult.declaredDurations` is filled in.
  */
 export function modelDeclaredDurations(read: ReadDocument): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const anim of read.doc.animations) out[anim.name] = anim.timelines.declared;
-  return out;
+  return Object.fromEntries(read.doc.animations.map((anim) => [anim.name, anim.timelines.declared]));
 }
 
 /** What a caller may not give beside a document, because every document states it. */

@@ -1,3 +1,4 @@
+import { geometryBoundaries } from './boundaries.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { buildRootIn } from '../../support/omission-builds.ts';
 import { writeProbeRig } from '../../support/probe-rig.ts';
@@ -43,6 +44,7 @@ export function runTurnControls(say: (name: string, ok: boolean, detail: string,
   const YAW = 12;
   const turn = buildTurnRig([], { time: KEY_TIME, transform: { kind: 'yaw', radius: TURN_R, degrees: YAW } });
   const turnData = skeletonDataFromText(turn.result.skeletonText, turn.result.atlasText);
+  geometryBoundaries(turnData, 'turn', say);
   const turnFile = geometryOf(turnData, 'turn', fps);
   const keyFrame = turnFile.frames.find((frame) => Math.abs(frame.time - KEY_TIME) < 1e-12);
   const headAt = (entries: AttachmentPose[] | undefined): AttachmentPose | undefined =>

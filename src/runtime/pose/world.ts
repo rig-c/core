@@ -24,6 +24,83 @@ import {
   type RuntimeModel,
 } from '../model.ts';
 
+// Per bone: x angle, cos, sin, then y angle, cos, sin. An all-NaN
+// entry already has the right answer for a NaN angle.
+const TRIG_STRIDE = 6;
+
+export function createHierarchyTrig(bones: number): Float64Array {
+  return new Float64Array(bones * TRIG_STRIDE).fill(NaN);
+}
+
+/**
+ * Reuse only the sines and cosines of unchanged local angles. The sign of
+ * zero matters to sine. Always reapply scales and the current parent frame.
+ * Constraint reposes take the uncached path, leaving the next frame's hints
+ * independent of how many times a constraint moved a bone.
+ */
+export function poseHierarchy(
+  m: RuntimeModel, W: Float64Array, L: Float64Array, trig: Float64Array,
+): void {
+  const active = m.active;
+  const parents = m.parents;
+  const modes = m.modes;
+  const nb = m.boneNames.length;
+  for (let i = 0; i < nb; i++) {
+    const parent = parents[i];
+    if (active[i] === 0 || (parent >= 0 && modes[i] !== MODE_NORMAL)) {
+      poseBone(m, W, L, i, true);
+      continue;
+    }
+
+    const l = i * LOCALS;
+    const o = i * WORLDS;
+    const t = i * TRIG_STRIDE;
+    const rotation = L[l + L_ROTATION];
+    const xAngle = (rotation + L[l + L_SHEAR_X]) * RAD;
+    const yAngle = (rotation + 90 + L[l + L_SHEAR_Y]) * RAD;
+    if (!Object.is(trig[t], xAngle)) {
+      trig[t] = xAngle;
+      trig[t + 1] = Math.cos(xAngle);
+      trig[t + 2] = Math.sin(xAngle);
+    }
+    if (!Object.is(trig[t + 3], yAngle)) {
+      trig[t + 3] = yAngle;
+      trig[t + 4] = Math.cos(yAngle);
+      trig[t + 5] = Math.sin(yAngle);
+    }
+    const scaleX = L[l + L_SCALE_X];
+    const scaleY = L[l + L_SCALE_Y];
+    const la = trig[t + 1] * scaleX;
+    const lb = trig[t + 4] * scaleY;
+    const lc = trig[t + 2] * scaleX;
+    const ld = trig[t + 5] * scaleY;
+    const x = L[l + L_X];
+    const y = L[l + L_Y];
+    if (parent < 0) {
+      W[o + W_A] = la;
+      W[o + W_B] = lb;
+      W[o + W_C] = lc;
+      W[o + W_D] = ld;
+      W[o + W_X] = x;
+      W[o + W_Y] = y;
+      continue;
+    }
+    const q = parent * WORLDS;
+    const pa = W[q + W_A];
+    const pb = W[q + W_B];
+    const pc = W[q + W_C];
+    const pd = W[q + W_D];
+    const px = W[q + W_X];
+    const py = W[q + W_Y];
+    W[o + W_A] = pa * la + pb * lc;
+    W[o + W_B] = pa * lb + pb * ld;
+    W[o + W_C] = pc * la + pd * lc;
+    W[o + W_D] = pc * lb + pd * ld;
+    W[o + W_X] = pa * x + pb * y + px;
+    W[o + W_Y] = pc * x + pd * y + py;
+  }
+}
+
 /**
  * One bone's world transform from its locals under its parent's current
  * world (`worldTransforms` and the update order's `poseBone`). An inactive

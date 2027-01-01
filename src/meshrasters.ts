@@ -33,8 +33,12 @@
  *
  * Not re-exported by `src/mesh.ts`: nothing here is on `rig-c/mesh`.
  */
-import { artOf, fillEnclosed, labelIslands, MeshError, prunePolygon, squaredDistanceToSet, traceAlphaOutline } from './mesh.ts';
-import type { ArtInput } from './meshquality.ts';
+import { MeshError } from './mesh/geometry.ts';
+import { artOf, fillEnclosed, labelIslands } from './mesh/mask.ts';
+import { prunePolygon } from './mesh/polygon.ts';
+import { squaredDistanceToSet } from './mesh/raster.ts';
+import { traceAlphaOutline } from './mesh/silhouette.ts';
+import type { ArtInput } from './meshquality/contract.ts';
 import { checkGrid } from './meshrasters/bounds.ts';
 import { coverageReader } from './meshrasters/coverage.ts';
 import { fillReader } from './meshrasters/fill.ts';

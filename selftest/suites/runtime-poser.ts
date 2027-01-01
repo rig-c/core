@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
 import { physicsClockStep } from '../../src/core/raw.ts';
 import { openTrack } from '../../src/core/track.ts';
-import { compileRuntime, RuntimeInputError, RuntimePose, type RuntimeAnimation } from '../../src/runtime/index.ts';
+import { compileRuntime, RuntimeInputError, RuntimePose, W_C, type RuntimeAnimation } from '../../src/runtime/index.ts';
 import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
 import { runtimeStage2Cases } from '../../tools/runtime_stage2_cases.ts';
@@ -450,6 +450,26 @@ function runRuntimePoserSuite(): number {
   const say = (name: string, probes: string[], detail: string): void => {
     bad += reportCase(name, probes.length === 0, probeDetail(probes.length === 0, probes, detail), why);
   };
+  // JSON.stringify normalizes -0. Spell both negative operands in the
+  // document so the setup x angle is -0 and the keyed addition makes it +0.
+  const signed = probeModel({
+    bones: [{ name: 'root', rotation: 0, shearX: 0 }],
+    animations: [{ name: 'turn', bones: [{ name: 'root', timelines: [
+      { name: 'rotate', keys: [{ time: 0, value: 0 }] },
+    ] }] }],
+  }).replace('"rotation":0', '"rotation":-0').replace('"shearX":0', '"shearX":-0');
+  const turn = new RuntimePose(compileRuntime(underNoSkin(readModel(signed))));
+  const angleFaults: string[] = [];
+  turn.setupPose();
+  if (!Object.is(turn.world[W_C], -0)) angleFaults.push('setup lost negative zero');
+  turn.setAnimation('turn');
+  turn.apply(0);
+  if (!Object.is(turn.world[W_C], 0)) angleFaults.push('keyed rotation retained negative zero');
+  turn.setupPose();
+  if (!Object.is(turn.world[W_C], -0)) angleFaults.push('restoring setup retained positive zero');
+  say('RP72_HIERARCHY_PRESERVES_SIGNED_ZERO_ACROSS_POSES', angleFaults,
+    'issue #1985: the root sine follows the signed angle from setup through a zero key and back');
+
   const degenerate = new RuntimePose(compileRuntime(underSkin(readModel(probeModel({
     bones: [{ name: 'root' }, { name: 'arm', parent: 'root', length: 0 }],
     constraints: [{ kind: 'ik', name: 'aim', bones: ['arm'], target: 'root', mix: 1 }],

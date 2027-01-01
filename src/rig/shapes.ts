@@ -1,6 +1,7 @@
 import { CompileError } from '../errors.ts';
 import { isObj } from './object.ts';
-import type { RIG_KEYS, RigSkin } from '../rig.ts';
+import type { RigSkin } from './attachment-types.ts';
+import type { RIG_KEYS } from './schema.ts';
 import { dottedPath, refuseUnknownKeys } from '../keys.ts';
 import { splitRigSkin, type RigSkinConstraintKey } from './skin.ts';
 
@@ -155,12 +156,12 @@ export function visitRigShapes(
   for (const [i, constraint] of (Array.isArray(raw.constraints) ? raw.constraints : []).entries()) {
     if (!isObj(constraint)) continue;
     const named = typeof constraint.name === 'string' ? `constraint "${constraint.name}"` : `constraints[${i}]`;
-    const shape = CONSTRAINT_SHAPE[String(constraint.type)];
+    const type = String(constraint.type);
     // An unknown `type` is `buildRigConstraint`'s refusal and names the five
     // that exist; there is no key set to check it against and no honest one to
     // guess, so it goes past here to the message that can say something.
-    if (shape === undefined) continue;
-    at(constraint, shape, `${named} (${String(constraint.type)})`, ['constraints', i]);
+    if (!Object.hasOwn(CONSTRAINT_SHAPE, type)) continue;
+    at(constraint, CONSTRAINT_SHAPE[type], `${named} (${type})`, ['constraints', i]);
     for (const [from, entry] of Object.entries(isObj(constraint.properties) ? constraint.properties : {})) {
       at(entry, 'RigTransformProperty', `${named} properties."${from}"`, ['constraints', i, 'properties', from]);
       if (!isObj(entry)) continue;
@@ -210,8 +211,12 @@ export function visitRigShapes(
     for (const [slot, placeholders] of Object.entries(parts.attachments)) {
       if (!isObj(placeholders)) continue;
       for (const [placeholder, att] of Object.entries(placeholders)) {
-        if (!isObj(att)) continue;
-        const who = `skin "${skinName}" slot "${slot}" attachment "${placeholder}"`;
+        const attachmentLabel = `skin "${skinName}" slot "${slot}" attachment "${placeholder}"`;
+        if (!isObj(att)) {
+          throw new CompileError(
+            `${where}: ${attachmentLabel} is ${JSON.stringify(att) ?? String(att)}; an attachment must be an object`, 'CE_RIG_ATTACHMENT_OBJECT',
+          );
+        }
         // `type` absent means `region` — the parser's own default (`:539`).
         // A mesh carrying `source` is a LINKED mesh — `type: "mesh"` and
         // `type: "linkedmesh"` share one parser branch and the `source` key is
@@ -224,14 +229,13 @@ export function visitRigShapes(
         // key set of its own to check against.
         const stated = att.type === undefined ? 'region' : String(att.type);
         const type = stated === 'mesh' && att.source !== undefined ? 'linkedmesh' : stated;
-        const shape = ATTACHMENT_SHAPE[type];
-        if (shape === undefined) continue;
+        if (!Object.hasOwn(ATTACHMENT_SHAPE, type)) continue;
         // Before the key check, so a `sequence` on a kind that has no texture is
         // named as that — "a key this compiler does not read … fix the spelling"
         // would send the author hunting for a typo in a word spelled right.
         if (att.sequence !== undefined && !(SEQUENCE_ATTACHMENT_TYPES as readonly string[]).includes(type)) {
           throw new CompileError(
-            `${where}: ${who} is a ${type} and states a "sequence". A sequence is a numbered series of atlas ` +
+            `${where}: ${attachmentLabel} is a ${type} and states a "sequence". A sequence is a numbered series of atlas ` +
               `regions, and only the ${SEQUENCE_ATTACHMENT_TYPES.length} kinds that draw a region carry one — ` +
               `${SEQUENCE_ATTACHMENT_TYPES.join(', ')} (\`readAttachment\` calls \`readSequence\` in exactly those ` +
               `branches, \`SkeletonJson.js:530\` and \`:561\`); on a ${type} the parser never reads the key, so the ` +
@@ -239,29 +243,29 @@ export function visitRigShapes(
           );
         }
         const here = [...base, slot, placeholder];
-        at(att, shape, `${who} (${type})`, here);
-        if (type === 'clipping') at(att.alphaClip, 'RigAlphaClip', `${who} alphaClip`, [...here, 'alphaClip']);
+        at(att, ATTACHMENT_SHAPE[type], `${attachmentLabel} (${type})`, here);
+        if (type === 'clipping') at(att.alphaClip, 'RigAlphaClip', `${attachmentLabel} alphaClip`, [...here, 'alphaClip']);
         if (att.sequence !== undefined) {
-          at(att.sequence, 'RigSequence', `${who} "sequence"`, [...here, 'sequence']);
-          checkRigSequence(att, who, where);
+          at(att.sequence, 'RigSequence', `${attachmentLabel} "sequence"`, [...here, 'sequence']);
+          checkRigSequence(att, attachmentLabel, where);
         }
         for (const [i, vertex] of (Array.isArray(att.weights) ? att.weights : []).entries()) {
           for (const [j, binding] of (Array.isArray(vertex) ? vertex : []).entries()) {
-            at(binding, 'RigMeshBinding', `${who} weights[${i}][${j}]`, [...here, 'weights', i, j]);
+            at(binding, 'RigMeshBinding', `${attachmentLabel} weights[${i}][${j}]`, [...here, 'weights', i, j]);
           }
         }
-        at(att.depth, 'RigDepthMap', `${who} depth`, [...here, 'depth']);
+        at(att.depth, 'RigDepthMap', `${attachmentLabel} depth`, [...here, 'depth']);
         if (!isObj(att.generator)) continue;
         const gen = att.generator;
-        const genShape = generatorShape(gen, who);
-        at(gen, genShape, `${who} generator (${String(gen.kind)})`, [...here, 'generator']);
-        at(gen.bias, 'RigMeshBias', `${who} generator.bias`, [...here, 'generator', 'bias']);
-        at(gen.depth, 'RigDepthMap', `${who} generator.depth`, [...here, 'generator', 'depth']);
-        at(gen.soft, 'RigSoftRegion', `${who} generator.soft`, [...here, 'generator', 'soft']);
-        at(gen.falloff, 'RigSegmentsFalloff', `${who} generator.falloff`, [...here, 'generator', 'falloff']);
-        at(gen.influence, 'RigSegmentsInfluence', `${who} generator.influence`, [...here, 'generator', 'influence']);
+        const genShape = generatorShape(gen, attachmentLabel);
+        at(gen, genShape, `${attachmentLabel} generator (${String(gen.kind)})`, [...here, 'generator']);
+        at(gen.bias, 'RigMeshBias', `${attachmentLabel} generator.bias`, [...here, 'generator', 'bias']);
+        at(gen.depth, 'RigDepthMap', `${attachmentLabel} generator.depth`, [...here, 'generator', 'depth']);
+        at(gen.soft, 'RigSoftRegion', `${attachmentLabel} generator.soft`, [...here, 'generator', 'soft']);
+        at(gen.falloff, 'RigSegmentsFalloff', `${attachmentLabel} generator.falloff`, [...here, 'generator', 'falloff']);
+        at(gen.influence, 'RigSegmentsInfluence', `${attachmentLabel} generator.influence`, [...here, 'generator', 'influence']);
         for (const [i, entry] of (Array.isArray(gen.bones) ? gen.bones : []).entries()) {
-          at(entry, 'RigSegmentSpan', `${who} generator.bones[${i}]`, [...here, 'generator', 'bones', i]);
+          at(entry, 'RigSegmentSpan', `${attachmentLabel} generator.bones[${i}]`, [...here, 'generator', 'bones', i]);
         }
       }
     }

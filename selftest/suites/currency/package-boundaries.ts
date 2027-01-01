@@ -3,7 +3,7 @@ import { RIG_KEYS } from '../../../src/rig.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
 import { probeDetail } from '../../support/report.ts';
-import { trackedFiles, trackedIn, typeSources } from '../../support/tracked-paths.ts';
+import { rigSources, trackedFiles, trackedIn, typeSources } from '../../support/tracked-paths.ts';
 import { type CurrencyContext } from './context.ts';
 import { NUMBER_WORDS } from './gallery.ts';
 import { cutBracedBlocks, interfaceFieldsIn } from './spec-fields.ts';
@@ -353,6 +353,10 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
     );
   }
 
+  // CUR17 reads the interfaces wherever the rig defines them. CUR18 must
+  // strip declarations from those same files before looking for real reads.
+  const specSources = [...rigSources(root), ...typeSources(root), 'src/trackgen.ts', 'src/deformgen.ts'];
+
   // --- CUR17: the key sets against the interfaces that declare them ---------
   //
   // `RIG_KEYS` and `MOTION_KEYS` are what `parseRigSpec` and `parseMotionSpec`
@@ -368,7 +372,7 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
   // silent half: it is accepted by the parser and read by nothing, which is
   // exactly what `scaleYMode` was (CUR18 is the other half of that one).
   {
-    const sources = ['src/rig.ts', ...typeSources(root), 'src/trackgen.ts', 'src/deformgen.ts'].map((rel) => ({
+    const sources = specSources.map((rel) => ({
       rel,
       text: readFileSync(join(root, rel), 'utf8'),
     }));
@@ -435,7 +439,7 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
   // name at all.
   {
     /** The modules the interfaces and the key tables live in — where the declaration itself does not count. */
-    const DECLARING = new Set(['src/rig.ts', 'src/motion.ts', ...typeSources(root), 'src/trackgen.ts', 'src/deformgen.ts']);
+    const DECLARING = new Set([...specSources, 'src/motion.ts']);
     const modules = ['cli.ts']
       .concat(trackedFiles(root).filter((f) => f.startsWith('src/') && f.endsWith('.ts')).sort())
       .concat(trackedFiles(root).filter((f) => f.startsWith('tools/') && (f.endsWith('.ts') || f.endsWith('.mjs'))).sort());

@@ -98,7 +98,7 @@ export function rawEventKeys(raw: Json | null): EventKeyFacts {
         kept.push(`${at}: an event key needs a string "name"`);
         return stop('');
       }
-      const definition = declared[key.name];
+      const definition = Object.hasOwn(declared, key.name) ? declared[key.name] : undefined;
       if (definition === undefined) {
         kept.push(
           `${at}: fires "${key.name}", which the skeleton's events block does not declare` +

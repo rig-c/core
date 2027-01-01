@@ -13,7 +13,7 @@
  *
  * Pure: no clock, no randomness, no runtime.
  */
-import { MeshReductionError } from './mesh.ts';
+import { MeshReductionError } from './mesh/geometry.ts';
 import { areaBand, triangleAreas } from './areaband.ts';
 import { hypot2 } from './numeric.ts';
 

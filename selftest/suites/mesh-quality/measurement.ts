@@ -11,6 +11,7 @@ import {
 } from '../../../src/mesh.ts';
 import { cropToSpineY } from '../../../src/transform.ts';
 import { mqMesh, mqFan, mqInput, mqRows, mqRow, mqSay, mqSegmentRect, mqSquare, mqSayEnd } from './geometry.ts';
+import { runAdmission } from './admission.ts';
 import type { qualityFixtures } from './fixtures.ts';
 
 export function runMeasurement(fixtures: ReturnType<typeof qualityFixtures>) {
@@ -604,6 +605,8 @@ export function runMeasurement(fixtures: ReturnType<typeof qualityFixtures>) {
       'region lists require actual entries, and an approximation error in the report must be a finite number',
     );
   }
+
+  runAdmission(fixtures);
 
   // --- MQ25: two runs on one input write byte-identical reports -------------
   {

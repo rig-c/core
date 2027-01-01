@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { artRastersOf, stepRastersOf } from '../../../src/meshrasters.ts';
 import { compareMeshesInMotion } from '../../../src/meshcompare.ts';
 import { mvBuild } from './rigs.ts';
+import { checkReductionAdmission } from './reduction-admission.ts';
 import { meshCompareMemoKey, reductionBytes } from './memo.ts';
 import type { compareContext } from './strip.ts';
 
@@ -85,6 +86,7 @@ export function runRamp(context: ReturnType<typeof compareContext>) {
     plant === null && observe === null ? memo.run(meshCompareMemoKey('reduceMeshWith', mvReduceInput(mvSrc, over)), reductionBytes, () => mvFresh(over)) : mvFresh(over, plant, observe);
 
   unit('MQ79-MQ80', () => {
+    mcGuard('MQ210', () => checkReductionAdmission(mvReduceInput(mvSrc), say));
     mcGuard('MQ79', () => {
       const probes: string[] = [];
       const source = mvBuild(dir, 'mv-source', mvSrc);

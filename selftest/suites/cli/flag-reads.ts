@@ -337,7 +337,7 @@ function cliFlagControls(say: (name: string, ok: boolean, detail: string, why: s
   ];
   const live = cliFlagReads();
   const liveFaults = audit(live);
-  const path = join(ROOT, 'src', 'cli', 'shared.ts');
+  const path = join(ROOT, 'src', 'cli', 'shared', 'input-readers.ts');
   const source = readFileSync(path, 'utf8');
   const head = "): Pick<CheckOptions, 'fps' | 'viewport' | 'as' | 'framing' | 'textureFrom' | 'skin'> {";
   const chainfitBinding = 'const { candidate, images, frame } = flags;';
@@ -354,7 +354,7 @@ function cliFlagControls(say: (name: string, ok: boolean, detail: string, why: s
     ...entries.flatMap(({ entry }) =>
       [aliasKey, shorthandKey].map((key) => `${entry} chainfit: reads undeclared --${key}`),
     ),
-    'chainfit: cannot resolve flag binding ...plantedRest in shared.ts',
+    'chainfit: cannot resolve flag binding ...plantedRest in input-readers.ts',
   ];
   const plantHeld = isDeepStrictEqual(added.sort(), wanted.sort());
   say(

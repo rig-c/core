@@ -420,7 +420,7 @@ export function runRuntimeIsolation({ work, say, galleryBuilds }: Gallery): void
       const plants14: Array<{ label: string; file: string; from: string; to: string; steps: AtlaslessStep[]; expect: string }> = [
         {
           label: 'reopen',
-          file: join('src', 'cli', 'shared.ts'),
+          file: join('src', 'cli', 'shared', 'build-files.ts'),
           from: '      return { skeletonPath, atlasPath, atlasText: null };',
           to: "      return { skeletonPath, atlasPath, atlasText: readFileSync(atlasPath, 'utf8') };",
           steps: ['render'],
@@ -461,7 +461,7 @@ export function runRuntimeIsolation({ work, say, galleryBuilds }: Gallery): void
         probeDetail(
           held14,
           plantProbes14,
-          'in copies of the tree: src/cli/shared.ts reading the build\'s atlas file again where it is not there, the poser line\'s rigc-compiled/1 clause dropped in src/render_shared.ts, ' +
+          'in copies of the tree: src/cli/shared/build-files.ts reading the build\'s atlas file again where it is not there, the poser line\'s rigc-compiled/1 clause dropped in src/render_shared.ts, ' +
             `and src/check.ts handing --texture-from to spine-core's reader on a build the core poses — RC13's probes red on each: ${reds14.join('; ')}`,
         ),
         'RC13 reads green on a command that never looks for the atlas and on one that quietly reads it alike when the file is there; the plants are what show ' +
@@ -730,7 +730,7 @@ export function runRuntimeIsolation({ work, say, galleryBuilds }: Gallery): void
           },
           {
             label: 'no-exit',
-            file: join('src', 'cli', 'shared.ts'),
+            file: join('src', 'cli', 'shared', 'refusals.ts'),
             from: '  if (err instanceof CandidatePairError) {\n',
             to: '  if (err instanceof CandidatePairError && command === "planted") {\n',
             steps: ['skeleton'],
@@ -771,7 +771,7 @@ export function runRuntimeIsolation({ work, say, galleryBuilds }: Gallery): void
           probeDetail(
             held19,
             plantProbes19,
-            "in copies of the tree: src/render.ts rethrowing the runtime's error where the pair does not load, src/cli/shared.ts no longer mapping the refusal to exit 2, src/render_shared.ts no longer looking for a page before reading it, " +
+            "in copies of the tree: src/render.ts rethrowing the runtime's error where the pair does not load, src/cli/shared/refusals.ts no longer mapping the refusal to exit 2, src/render_shared.ts no longer looking for a page before reading it, " +
               `and --poser core's clause dropped so the pair refusal speaks for the flag — RC18's probes red on each: ${reds19.join('; ')}`,
           ),
           'RC18 reads a refusal off the command; the plants are what show it is the catch that makes it one, the mapping that makes it exit 2 with no stack, the page check that names the page, ' +
@@ -987,7 +987,7 @@ export function runRuntimeIsolation({ work, say, galleryBuilds }: Gallery): void
             },
             {
               label: 'json',
-              file: join('src', 'cli', 'shared.ts'),
+              file: join('src', 'cli', 'shared', 'build-files.ts'),
               from: '  parseJsonNamed(text, path);\n  return text;\n',
               to: '  return text;\n',
               steps: ['json'],

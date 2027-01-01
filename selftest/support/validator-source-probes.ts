@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * `validate()`'s source as the two roster scans below read it: `src/validate.ts`
+ * `validate()`'s source as the two roster scans below read it: `src/validate/checks.ts`
  * with every body that moved to `src/assertions/bodies/` (issue #1025) put back
  * in place of the one-line `check` that calls it.
  *
@@ -35,7 +35,7 @@ function validateSourceWithBodies(root: string): string {
     });
   }
   const out: string[] = [];
-  for (const line of readFileSync(join(root, 'src', 'validate.ts'), 'utf8').split('\n')) {
+  for (const line of readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8').split('\n')) {
     const delegating = /^( +)check\('(A\d\d_[A-Z0-9_]+)', \(\) => (\w+)\(.*\)\);$/.exec(line);
     if (delegating === null) {
       out.push(line);
@@ -43,7 +43,7 @@ function validateSourceWithBodies(root: string): string {
     }
     const [, indent, code, fn] = delegating;
     const body = bodies.get(fn);
-    if (body === undefined) throw new Error(`src/validate.ts: check('${code}') calls ${fn}, which no file under src/assertions/bodies/ exports`);
+    if (body === undefined) throw new Error(`src/validate/checks.ts: check('${code}') calls ${fn}, which no file under src/assertions/bodies/ exports`);
     out.push(`${indent}check('${code}', () => {`);
     for (const b of body) out.push(b === '' ? '' : `${indent}${b}`);
     out.push(`${indent}});`);
@@ -53,7 +53,7 @@ function validateSourceWithBodies(root: string): string {
 
 /**
  * The assertions whose bodies sit behind the round trip, read off
- * `src/validate.ts` itself.
+ * `src/validate/checks.ts` itself.
  *
  * ⭐ **Derived, because a roster kept here would be the defect again.** #568 is
  * an inventory nobody was keeping: twenty rules moved behind a guard and the
@@ -98,7 +98,7 @@ function assertionsBehindTheRoundTrip(source: string): string[] {
 }
 
 /**
- * Every assertion that QUANTIFIES OVER A SUBJECT, read off `src/validate.ts` and
+ * Every assertion that QUANTIFIES OVER A SUBJECT, read off `src/validate/checks.ts` and
  * its own name — the population that must not report PASS when the artifact
  * carries no member of that subject (issue #580).
  *

@@ -1,5 +1,5 @@
 import type { Plate, RGBA } from '../../tools/plate.ts';
-import type { ClipSource, Mesh, Piece, Quad, UvWindow } from '../render_shared.ts';
+import type { ClipSource, Mesh, Piece, Quad, UvWindow } from './pose.ts';
 
 // ---------------------------------------------------------------------------
 // rasterising

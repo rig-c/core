@@ -144,6 +144,10 @@ export function a35DeformKeysFitTheAttachment({ fail, skip }: Verdicts, raw: Jso
                 fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: the run holds a non-finite value ${JSON.stringify(n)}`);
                 break;
               }
+              if (!Number.isFinite(Math.fround(n))) {
+                fail('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', `${at} key ${k}: deform value ${n} overflows float32; expected a finite stored coordinate`);
+                break;
+              }
             }
           });
         }

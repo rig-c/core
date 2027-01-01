@@ -55,31 +55,16 @@ import {
   ToY,
   TransformConstraintData,
 } from '@esotericsoftware/spine-core';
-// ⚠️ `src/` reaches outside itself for exactly two modules and this is one of
-// them, so it is already on `package.json`'s `files` allowlist — see CLAUDE.md.
-// A19 needs the DECODED page, not its header, to measure one region's own
-// rectangle on a shared page.
-import { BEZIER_POINTS, curveStorage, surveyDeformKeys, surveySpineDeformCombinations } from './deformmeasure.ts';
-import { LEGACY_BONE_INHERIT_KEY, spineGeneration, TOPLEVEL_CONSTRAINT_ARRAYS, type SpineGeneration } from './generation.ts';
-import { posedNumbersOf } from './render.ts';
+import { surveyDeformKeys } from './deformmeasure.ts';
 import { documentStage, documentStageBox } from './validate/document-stage.ts';
-import { poseParts, poseReading } from './validate/pose-reading.ts';
-import { polygonRunFindings, linkGeometryFinding } from './validate/geometry-findings.ts';
-import { notAValue, pushValue } from './validate/value-walk.ts';
-import { physicsRuleFor, walkTimelines } from './timelines.ts';
-import type { RigInfo } from './types.ts';
-import { ASSERTION_KIND, kindRunsUnder, resolveProfile, type AssertionProfile } from './assertions/kinds.ts';
-import { verdictHarness, type Failure } from './assertions/harness.ts';
+import { polygonRunFindings } from './validate/geometry-findings.ts';
+import { physicsRuleFor } from './timelines.ts';
+import { ASSERTION_KIND, type AssertionProfile } from './assertions/kinds.ts';
 import { isObj, type Json } from './assertions/values.ts';
-import { deformArrayLength, rawLinkedMeshes } from './validate/attachments.ts';
 import { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones } from './validate/raw-facts.ts';
 import type { SkinEntryFacts } from './assertions/facts/skin_entries.ts';
 import type { AtlasPageFacts } from './assertions/facts/atlas_pages.ts';
-import type { SlotColourFacts, SlotTimelines } from './assertions/facts/slot_colour.ts';
-import { a03RegionWidthHeightFinite } from './assertions/bodies/a03.ts';
-import { a17AtlasPageFilesExist } from './assertions/bodies/a17.ts';
-import { a18DeterministicEmit } from './assertions/bodies/a18.ts';
-import { a45SeparableColorTimelinesOwnTheirChannelsAndPoseAsWritten } from './assertions/bodies/a45.ts';
+import type { SlotColourFacts } from './assertions/facts/slot_colour.ts';
 import { attachmentRegionLookups, type AttachmentRegionJoin } from './assertions/region_lookups.ts';
 import { attachmentRegionJoins } from './region_joins.ts';
 import type { AnimatedBoneFacts } from './assertions/facts/animated_bones.ts';
@@ -87,73 +72,34 @@ import type { RegionJoinFacts } from './assertions/facts/region_joins.ts';
 import type { StageFacts } from './assertions/facts/stage.ts';
 import type { AtlasRegionFacts } from './assertions/facts/atlas_regions.ts';
 import type { SkinMemberFacts } from './assertions/facts/skin_members.ts';
-import { a08RegionNamesMatchAttachments } from './assertions/bodies/a08.ts';
-import { a13MeshBudget } from './assertions/bodies/a13.ts';
-import { a14NoFullFrameMesh } from './assertions/bodies/a14.ts';
-import { a15IdleNoMeshBoneKeys } from './assertions/bodies/a15.ts';
-import { a22MeshUvsInUnitRange } from './assertions/bodies/a22.ts';
-import { a38SkinMembersAreSkinRequired } from './assertions/bodies/a38.ts';
-import { a06AtlasPageSizeMatchesPng } from './assertions/bodies/a06.ts';
-import { a19OverlayPngsHaveAlpha } from './assertions/bodies/a19.ts';
-import { a49PackedFootprintsDoNotOverlap } from './assertions/bodies/a49.ts';
-import { a50StageBoxIsTheStage } from './assertions/bodies/a50.ts';
-import { a51BonesLieAlongTheirDeclaredAxis } from './assertions/bodies/a51.ts';
 import { inactiveAtSetup, type SetupWorldFacts } from './assertions/facts/setup_world.ts';
 import type { StageBoxFacts } from './assertions/facts/stage_box.ts';
-import type { MeshEntry as MeshAttachmentEntry, MeshFacts } from './assertions/facts/mesh_attachments.ts';
+import type { MeshFacts } from './assertions/facts/mesh_attachments.ts';
 import type { ClipEnd, PolygonEntry, PolygonFacts } from './assertions/facts/vertex_polygons.ts';
-import type { LinkEntry, LinkFacts } from './assertions/facts/linked_meshes.ts';
+import type { LinkFacts } from './assertions/facts/linked_meshes.ts';
 import type { ConstraintEntry, ConstraintFacts, ConstraintTimeline as ConstraintTimelineFact } from './assertions/facts/constraints.ts';
-import { a04MeshTrianglesAndEncoding } from './assertions/bodies/a04.ts';
-import { a20MeshWeightsCoherent } from './assertions/bodies/a20.ts';
-import { a21MeshRimPinned } from './assertions/bodies/a21.ts';
-import { a23PhysicsConstraintEffective } from './assertions/bodies/a23.ts';
-import { a28RibbonRowsShareWeights } from './assertions/bodies/a28.ts';
-import { a33VertexAttachmentGeometry } from './assertions/bodies/a33.ts';
-import { a36PathConstraintEffective } from './assertions/bodies/a36.ts';
-import { a37SliderConstraintEffective } from './assertions/bodies/a37.ts';
-import { a42DrivenConstraintsUpdateAfterTheirDriver } from './assertions/bodies/a42.ts';
-import { a44LinkedMeshStatesNoGeometryOfItsOwn } from './assertions/bodies/a44.ts';
-import { a47IkConstraintNotMutedThroughout } from './assertions/bodies/a47.ts';
-import { a48TransformConstraintNotMutedThroughout } from './assertions/bodies/a48.ts';
 import type { SkeletonRosterFacts } from './assertions/facts/skeleton_roster.ts';
 import type { BoneTimelineFacts } from './assertions/facts/bone_timelines.ts';
 import type { EventKeyFacts } from './assertions/facts/event_keys.ts';
-import { a12NoDarkColor } from './assertions/bodies/a12.ts';
-import { a24AxisSpaceStroke } from './assertions/bodies/a24.ts';
-import { a25DetachedBoneParentage } from './assertions/bodies/a25.ts';
-import { a26SlotDrawOrder } from './assertions/bodies/a26.ts';
-import { a29StrokeWithinContactDepth } from './assertions/bodies/a29.ts';
-import { a30StrokeWithinCapContainment } from './assertions/bodies/a30.ts';
-import { a32EventKeysResolve } from './assertions/bodies/a32.ts';
-import { SKIP_NO_ATLAS_PAGE, SKIP_NO_SKELETON, SKIP_NO_TIMELINE } from './assertions/reasons.ts';
 import type { DeformSurveyFacts } from './assertions/facts/deform_survey.ts';
 import type { AnimationDurationFacts } from './assertions/facts/animation_durations.ts';
 import type { TwoColourFacts } from './assertions/facts/two_colour.ts';
-import {
-  entryAddress,
-  type EntryAddress,
-  type SequenceFacts,
-  type SequenceSkinEntry,
-  type SequenceTimeline,
-} from './assertions/facts/sequences.ts';
-import { a39DeformKeepsTriangleWinding } from './assertions/bodies/a39.ts';
-import { a53DeclaredSliderCombinationsKeepWinding } from './assertions/bodies/a53.ts';
-import { a09AnimationDurationMatchesSpec } from './assertions/bodies/a09.ts';
-import { a43TwoColorTintLoadsAndPosesAsWritten } from './assertions/bodies/a43.ts';
-import { a46SequenceAttachmentsShowTheFrameTheFileStates } from './assertions/bodies/a46.ts';
+import type { SequenceFacts } from './assertions/facts/sequences.ts';
 import type { SliderCompositionFacts, SliderFact, SliderTimelineFact } from './assertions/facts/slider_composition.ts';
 import type { ConstraintTargetFacts } from './assertions/facts/constraint_targets.ts';
-import { a34ConstraintTimelineTargets } from './assertions/bodies/a34.ts';
-import { a40SlidersComposeOnASharedTarget } from './assertions/bodies/a40.ts';
-import { a10NoNanAfterStepping } from './assertions/bodies/a10.ts';
-import { a52WeightedVerticesShareOneBoneOrder } from './assertions/bodies/a52.ts';
-import type { SteppedFrame, SteppedPoseFacts } from './assertions/facts/stepped_poses.ts';
+import type { SteppedPoseFacts } from './assertions/facts/stepped_poses.ts';
 
-import { atlasShapeFindings } from './validate/atlas-shape.ts';
-import { checkDrawOrder, checkDeformKeys, checkCurveKeys } from './validate/timeline-checks.ts';
 import { constraintTargets } from './validate/constraint-targets.ts';
+import type { LoadedData } from './validate/loaded-types.ts';
+import { curveChannelValues } from './validate/curve-values.ts';
+import { timelineAddBehaviour as readAddBehaviour, timelineAddCells as readAddCells, type TimelineAddBehaviour, type TimelineAddCell } from './validate/additive.ts';
+import * as posed from './validate/posed-facts.ts';
+import { spineMeshFacts as readMeshes, spineLinkFacts as readLinks } from './validate/loaded-meshes.ts';
+import { loadedValues } from './validate/skeleton-values.ts';
+import type { SkeletonValue } from './validate/value-walk.ts';
+import { runChecks, type ValidateInput, type ValidateReport } from './validate/checks.ts';
 
+export type { SkeletonValue };
 export type { Failure } from './assertions/harness.ts';
 export { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones };
 
@@ -227,106 +173,6 @@ export {
   SKIP_NO_TIMELINE,
   SKIP_NO_TWO_COLOR_TINT,
 } from './assertions/reasons.ts';
-
-export interface ValidateInput {
-  skeletonText: string;
-  atlasText: string;
-  /** Directory the atlas lives in; page names resolve against it. */
-  atlasDir: string;
-  /** Declared durations from the motion spec. */
-  declaredDurations?: Record<string, number>;
-  /**
-   * The compiled model's document (`modelDocument`, `rigc-compiled/1`) — the
-   * third file `build` writes. Required whenever `reEmit` is given, since `A18`
-   * compares it with the second compile's (issue #922).
-   */
-  modelText?: string;
-  /** Re-emitted artifacts, for the determinism check: a second, independent compile's three texts. */
-  reEmit?: { skeletonText: string; atlasText: string; modelText: string };
-  /**
-   * Structural expectations the artifact cannot state about itself: which mesh is
-   * a ribbon, which bone carries the axis, which parentage is forbidden, what the
-   * canonical draw order is. Absent when `validate <dir>` is pointed at a bare
-   * directory, and the assertions that need it then SKIP rather than guess — the
-   * stats line says `rig=absent` so a green run cannot be mistaken for a full one.
-   */
-  rig?: RigInfo;
-  /**
-   * Which body of rules to apply. Required, and deliberately so — there is no
-   * default to fall into. See ValidateProfile.
-   */
-  profile: ValidateProfile;
-}
-
-export interface ValidateReport {
-  failures: Failure[];
-  /** Assertions that ran and passed, in order. */
-  passed: string[];
-  /**
-   * Assertions that had no data to run against, with the reason.
-   *
-   * ⚠️ Not cosmetic. An assertion whose subject is a per-cut MEASUREMENT (a
-   * contact depth, a containment ceiling) is vacuous on a cut that never measured
-   * one, and reporting that as PASS is this project's favourite false green: a
-   * gate that says it checked something it never looked at. So the report says
-   * SKIP and why, and `passed` does not count it.
-   */
-  skipped: Array<{ assertion: string; reason: string }>;
-  /** Which body of rules ran. */
-  profile: ValidateProfile;
-  /**
-   * Assertions this profile does not apply, with their kind.
-   *
-   * Kept separate from `skipped` on purpose: a SKIP means "there was nothing to
-   * look at", a profile skip means "this rule was deliberately out of scope".
-   * Reading a `--profile spine` green as though the renderer policy had passed
-   * is exactly the misreading the two lists exist to prevent.
-   */
-  profileSkipped: Array<{ assertion: string; kind: 'renderer' | 'archetype' }>;
-  stats: Record<string, number | string>;
-}
-
-
-// The physics components, the muted-at-rest sentences and `SETUP_POSE_SAYS`
-// that stood here are `./assertions/constraint_words.ts`'s and
-// `./assertions/bodies/a23.ts`'s since issue #1025 (cut 4c-2): every rule
-// that read them moved there.
-
-/**
- * Every value one channel of a curve timeline can pose while it plays: each
- * key's own value, and every sample of each Bezier segment the parser built
- * between two keys (issue #752).
- *
- * ⚠️ The samples are the half a reading of the keys alone misses. The runtime
- * interpolates a Bezier segment between the points `setBezier` stored
- * (`Animation.js:257-298`), not between the two keys, so two keys of 0 joined
- * by a curve whose handles lie above 0 pose values above 0 in between.
- * [measured] on generated fixtures, a `mix` pair of 0 → 0 with its handles at
- * 0.8 poses a path constraint's bone up to 32.69 away from the flat pair, a
- * slider's by 0.54 and a physics constraint's by 3.81. Between two stored
- * points the runtime is linear, so nothing it poses lies outside this list's
- * range — which is what makes "is any of these above 0" the whole question.
- *
- * Channel `c` of frame `f` is `frames[f * entries + 1 + c]`. `curves[f]` is 0
- * for linear, 1 for stepped and `2 + i` for a Bezier whose points start at `i`
- * (`Animation.js:259-261`); `readCurve` stores one segment per channel in
- * order, so channel `c`'s points start `2 * BEZIER_POINTS * c` further on, as
- * `(time, value)` pairs. The storage is read through `curveStorage`, the one
- * reach into that protected array, which `deformmeasure.ts` owns.
- */
-function curveChannelValues(timeline: CurveTimeline, channel: number): number[] {
-  const entries = timeline.getFrameEntries();
-  const curves = curveStorage(timeline);
-  const values: number[] = [];
-  for (let i = 0, frame = 0; i < timeline.frames.length; i += entries, frame++) {
-    values.push(timeline.frames[i + 1 + channel]);
-    const code = curves[frame];
-    if (!(code >= 2)) continue;
-    const start = code - 2 + 2 * BEZIER_POINTS * channel;
-    for (let point = 0; point < BEZIER_POINTS; point++) values.push(curves[start + 2 * point + 1]);
-  }
-  return values;
-}
 
 /** `physicsTimelineNames`' table, once it has been built. */
 let physicsTimelineNamesTable: Record<number, string> | null = null;
@@ -409,22 +255,6 @@ export function unnamedPhysicsTimeline(name: string): Timeline | null {
   return probe.animations[0]?.timelines[0] ?? null;
 }
 
-/**
- * The generation `A16` demands, which is the whole of what that assertion is
- * about: the MAJOR.MINOR pair.
- *
- * ⭐ **The reading itself moved to [`generation.ts`](generation.ts)** with issue
- * #706 — one reader of `skeleton.spine` for the whole repository, because
- * `ingest` has to ask the same question of a file somebody else wrote and two
- * regexes would answer it two ways. What did NOT move is the accepted set:
- * `4.3`, `4.3.<patch>` and `4.3.<patch>-<suffix>`, the last of which is what the
- * editor writes for a pre-release (`"4.3.75-beta"` in all twelve official
- * example exports, and the string the original `/^4\.3(\.\d+)?$/` rejected —
- * blocker B2). `GN05` holds that set against the old regex, which survives in
- * `selftest.ts` and nowhere else, for exactly that comparison.
- */
-const SPINE_4_3: SpineGeneration = '4.3';
-
 // `Json`, `isObj` and `atStoredKey` are `./assertions/values.ts`'s since issue
 // #1025: the bodies that moved out of this file read values the same way.
 
@@ -437,212 +267,24 @@ export { attachmentRegionLookups, type AttachmentRegionJoin };
 // nothing of the runtime has to be able to load what `explain` reads. Re-exported here.
 export { attachmentRegionJoins };
 
-/**
- * What one timeline's own `apply` does with the `add` argument.
- *
- * - `accumulates` — a second application adds to the first, so two sliders both
- *   `additive` compose on it.
- * - `overwrites` — it writes its value whatever `add` says, so the later slider
- *   owns the property and `"additive": true` is not the repair.
- * - `inert` — applied with the arguments a slider passes it changes nothing a
- *   pose holds, so there is nothing for a second slider to erase.
- */
-export type TimelineAddBehaviour = 'accumulates' | 'overwrites' | 'inert';
+export type { TimelineAddBehaviour, TimelineAddCell };
 
-/**
- * The displacement the second start state carries, chosen to be exact in binary
- * floating point so the probe adds no rounding of its own.
- */
-const PROBE_DISPLACEMENT = 0.375;
-
-/** The whole of what a timeline could have changed, in one comparable string. */
-function skeletonReading(skeleton: Skeleton): string {
-  const parts: string[] = [];
-  for (const bone of skeleton.bones) parts.push(poseReading(bone.appliedPose));
-  for (const slot of skeleton.slots) parts.push(poseReading(slot.appliedPose));
-  for (const constraint of skeleton.constraints) parts.push(poseReading(constraint.appliedPose as object));
-  parts.push(skeleton.drawOrder.appliedPose.map((slot) => slot.data.name).join('>'));
-  return parts.join('|');
+function createSkeleton(data: LoadedData): Skeleton {
+  return new Skeleton(data);
 }
 
-/**
- * The two start states a probe is taken from, in order: the setup pose, and the
- * setup pose displaced.
- *
- * ⚠️ Both are needed and neither is redundant. From the **setup** pose a
- * `DeformTimeline` is live, because its `apply` is gated on the slot still
- * holding the attachment the timeline names. From the **displaced** pose a
- * timeline whose every key states its target's own setup value is still seen to
- * write, which from the setup pose alone would read as `inert` — a later slider
- * keying a slot's colour to exactly the colour it already has erases an earlier
- * one just the same.
- */
-function probeStartStates(skeleton: Skeleton): Array<() => void> {
-  return [
-    () => undefined,
-    () => {
-      for (const bone of skeleton.bones) displacePose(bone.appliedPose);
-      for (const slot of skeleton.slots) {
-        displacePose(slot.appliedPose);
-        slot.appliedPose.setAttachment(null);
-      }
-      for (const constraint of skeleton.constraints) displacePose(constraint.appliedPose as object);
-      skeleton.drawOrder.appliedPose.push(...skeleton.drawOrder.appliedPose.splice(0, 1));
-    },
-  ];
-}
-
-/** Move every number a pose holds, so "it wrote nothing" cannot mean "it wrote what was there". */
-function displacePose(pose: object): void {
-  for (const key of Object.keys(pose)) {
-    const value = (pose as Record<string, unknown>)[key];
-    if (typeof value === 'number') {
-      (pose as Record<string, number>)[key] = value + PROBE_DISPLACEMENT;
-      continue;
-    }
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record);
-    if (keys.length > 0 && keys.every((one) => typeof record[one] === 'number')) {
-      for (const one of keys) (record as Record<string, number>)[one] += PROBE_DISPLACEMENT;
-    }
-  }
-}
-
-/** Every time the timeline's own frames name, the midpoints between them, and one past the end. */
-function probeTimes(timeline: Timeline): number[] {
-  const stride = timeline.getFrameEntries();
-  const frames = timeline.frames;
-  const at: number[] = [];
-  for (let i = 0; i < frames.length; i += stride) at.push(frames[i]);
-  const between: number[] = [];
-  for (let i = 1; i < at.length; i++) between.push((at[i - 1] + at[i]) / 2);
-  return [...at, ...between, (at.length ? at[at.length - 1] : 0) + 1];
-}
-
-/**
- * 🚨 **What `apply` does with `add`, posed rather than read off a flag.**
- *
- * `Timeline.additive` is the runtime's own declaration that a class "supports
- * being applied additively", and for two classes it is not what the class does:
- * `PathConstraintMixTimeline` and `SliderTimeline` declare `false` and pass the
- * `add` argument straight through anyway. A40 read the flag, so it refused two
- * correct rigs with a sentence about the runtime the runtime does not perform
- * (issue #655, measured by `PS143` over all thirty spellings of the motion
- * vocabulary).
- *
- * So the answer is taken from the object instead. The timeline is applied with
- * exactly the arguments `Slider.update` passes — `firedEvents` null, `alpha` 1,
- * `MixFrom.current`, `appliedPose` true — **twice**, at every time its own
- * frames name. A second application that moves the pose again is a class that
- * honours `add`; one that lands on the same value is a class that writes
- * outright; one that never moves the pose at all writes nothing a second slider
- * could erase, which is what an events timeline under a slider *is*.
- *
- * ⛔ Rejected: reading the source of `apply` (not a measurement of anything, and
- * a class whose body changes under a runtime bump would still read the old
- * answer), and a table of the two disagreeing classes written here (the same
- * hand-kept list this repository has a judgment about — it would have been
- * written after the census found two and been wrong at the third).
- *
- * ⚠️ **The skeleton wears every skin in turn, and that is not thoroughness.**
- * `Skeleton.updateCache` leaves a `skinRequired` constraint inactive under the
- * skins that do not list it, and an inactive target makes ANY timeline read
- * `inert` — a fact about that skin, not about the class. Reading one skin would
- * put a whole class in the third state and quietly stop refusing pairs that
- * share it, which is this repository's worst failure shape: a gate that looks
- * kept while checking nothing. The strongest verdict any skin produces wins.
- */
-export function timelineAddBehaviour(data: ReturnType<SkeletonJson['readSkeletonData']>, timeline: Timeline): TimelineAddBehaviour {
-  let wrote = false;
-  for (const skin of [null, ...data.skins]) {
-    const skeleton = new Skeleton(data);
-    if (skin !== null) skeleton.setSkin(skin);
-    for (const displace of probeStartStates(skeleton)) {
-      for (const time of probeTimes(timeline)) {
-        skeleton.setupPose();
-        for (const bone of skeleton.bones) bone.resetConstrained();
-        for (const slot of skeleton.slots) slot.resetConstrained();
-        for (const constraint of skeleton.constraints) constraint.resetConstrained();
-        skeleton.drawOrder.resetConstrained();
-        displace();
-        const before = skeletonReading(skeleton);
-        timeline.apply(skeleton, time, time, null, 1, MixFrom.current, true, false, true);
-        const once = skeletonReading(skeleton);
-        timeline.apply(skeleton, time, time, null, 1, MixFrom.current, true, false, true);
-        if (skeletonReading(skeleton) !== once) return 'accumulates';
-        if (once !== before) wrote = true;
-      }
-    }
-  }
-  return wrote ? 'overwrites' : 'inert';
-}
-
-/** One skin under one start state of `timelineAddBehaviour`'s probe: what the cell reads, and every pose field the applications moved. */
-export interface TimelineAddCell {
-  /** The skin worn, `(none)` for no skin set. */
-  view: string;
-  state: 'setup' | 'displaced';
-  /** `A` a second application moved the pose at some time, `W` only the first did, `-` neither ever did. */
-  letter: 'A' | 'W' | '-';
-  /** Each field the first or the second application moved, at each time: `bone:<name>.<key>`, `slot:<name>.<key>` or `constraint:<name>.<key>`, with its three readings. */
-  changed: Array<{ field: string; t: number; before: string; once: string; twice: string }>;
-}
-
-/**
- * `timelineAddBehaviour`'s probe, every cell kept: the same skins, start states,
- * times and arguments, read per field rather than as one string — what the
- * core suite's `CO27` holds the core's additive probe (`src/core/additive.ts`)
- * to, cell by cell and value by value (issue #1025, cut 4c-5). The class the
- * cells read is held to `timelineAddBehaviour`'s own answer on every timeline
- * there, so the two cannot drift.
- */
-export function timelineAddCells(data: ReturnType<SkeletonJson['readSkeletonData']>, timeline: Timeline): TimelineAddCell[] {
-  const fields = (skeleton: Skeleton): Map<string, string> => {
-    const out = new Map<string, string>();
-    const take = (kind: string, name: string, pose: object): void => {
-      for (const [key, text] of poseParts(pose)) out.set(`${kind}:${name}.${key}`, text);
-    };
-    for (const bone of skeleton.bones) take('bone', bone.data.name, bone.appliedPose);
-    for (const slot of skeleton.slots) take('slot', slot.data.name, slot.appliedPose);
-    for (const constraint of skeleton.constraints) take('constraint', constraint.data.name, constraint.appliedPose as object);
-    out.set('drawOrder', skeleton.drawOrder.appliedPose.map((slot) => slot.data.name).join('>'));
-    return out;
+function additiveApplication(timeline: Timeline) {
+  return (skeleton: Skeleton, time: number) => {
+    timeline.apply(skeleton, time, time, null, 1, MixFrom.current, true, false, true);
   };
-  const cells: TimelineAddCell[] = [];
-  for (const skin of [null, ...data.skins]) {
-    const skeleton = new Skeleton(data);
-    if (skin !== null) skeleton.setSkin(skin);
-    probeStartStates(skeleton).forEach((displace, at) => {
-      const cell: TimelineAddCell = { view: skin?.name ?? '(none)', state: at === 0 ? 'setup' : 'displaced', letter: '-', changed: [] };
-      for (const time of probeTimes(timeline)) {
-        skeleton.setupPose();
-        for (const bone of skeleton.bones) bone.resetConstrained();
-        for (const slot of skeleton.slots) slot.resetConstrained();
-        for (const constraint of skeleton.constraints) constraint.resetConstrained();
-        skeleton.drawOrder.resetConstrained();
-        displace();
-        const before = fields(skeleton);
-        timeline.apply(skeleton, time, time, null, 1, MixFrom.current, true, false, true);
-        const once = fields(skeleton);
-        timeline.apply(skeleton, time, time, null, 1, MixFrom.current, true, false, true);
-        const twice = fields(skeleton);
-        let wrote = false;
-        let again = false;
-        for (const [field, b] of before) {
-          const o = once.get(field) ?? '';
-          const w = twice.get(field) ?? '';
-          if (o !== b) wrote = true;
-          if (w !== o) again = true;
-          if (o !== b || w !== o) cell.changed.push({ field, t: time, before: b, once: o, twice: w });
-        }
-        if (again) cell.letter = 'A';
-        else if (wrote && cell.letter === '-') cell.letter = 'W';
-      }
-      cells.push(cell);
-    });
-  }
-  return cells;
+}
+
+export function timelineAddBehaviour(data: ReturnType<SkeletonJson['readSkeletonData']>, timeline: Timeline): TimelineAddBehaviour {
+  return readAddBehaviour(data, timeline, createSkeleton, additiveApplication(timeline));
+}
+
+export function timelineAddCells(data: ReturnType<SkeletonJson['readSkeletonData']>, timeline: Timeline): TimelineAddCell[] {
+  return readAddCells(data, timeline, createSkeleton, additiveApplication(timeline));
 }
 
 /**
@@ -707,42 +349,53 @@ export function runtimeFacts(skeletonText: string, atlasText: string, modelText?
   };
 }
 
-/**
- * The runtime's supply of A45's facts (issue #1025): the slot timelines read
- * off the skeleton JSON in the file's order — every animation the file keys,
- * every slot an animation keys, skipping what is not an object, as A45's walk
- * always read them — whether the loaded skeleton holds an animation, and a
- * slot's colour posed on a fresh, non-looping track by spine-core: setup pose,
- * `update(0)`, `updateWorldTransform(Physics.reset)`, then the track stepped to
- * the time and applied. The model side's supply is
- * `./assertions/model/slot_colour.ts`; the selftest holds the two to the same
- * lines.
- */
-function spineSlotColourFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SlotColourFacts {
-  const slotTimelines: SlotTimelines[] = [];
-  const rawAnimations = isObj(raw) && isObj(raw.animations) ? raw.animations : {};
-  for (const [animation, anim] of Object.entries(rawAnimations)) {
-    if (!isObj(anim) || !isObj(anim.slots)) continue;
-    for (const [slot, timelines] of Object.entries(anim.slots)) {
-      if (!isObj(timelines)) continue;
-      slotTimelines.push({ animation, slot, timelines });
-    }
-  }
-  return {
-    slotTimelines,
-    hasAnimation: (name) => Boolean(data.findAnimation(name)),
-    posedSlot: (animName, slotName, time) => {
-      const skeleton = new Skeleton(data);
-      const state = new AnimationState(new AnimationStateData(data));
-      state.setAnimation(0, animName, false);
-      skeleton.setupPose();
-      skeleton.update(0);
-      skeleton.updateWorldTransform(Physics.reset);
-      state.update(time);
+function resetWorld(skeleton: Skeleton): Skeleton {
+  skeleton.setupPose();
+  skeleton.update(0);
+  skeleton.updateWorldTransform(Physics.reset);
+  return skeleton;
+}
+
+// Only the facade constructs runtime objects and reads runtime enums. Keep those reads lazy.
+const poseReader: posed.PoseReader = {
+  setup: (data) => resetWorld(new Skeleton(data)),
+  track(data, name, loop) {
+    const skeleton = new Skeleton(data);
+    const state = new AnimationState(new AnimationStateData(data));
+    state.setAnimation(0, name, loop);
+    resetWorld(skeleton);
+    return (step, updateWorld) => {
+      state.update(step);
       state.apply(skeleton);
-      return skeleton.slots.find((s) => s.data.name === slotName)?.appliedPose;
-    },
-  };
+      if (updateWorld) {
+        skeleton.update(step);
+        skeleton.updateWorldTransform(Physics.update);
+      }
+      return skeleton;
+    };
+  },
+  region(pose) {
+    const shown = pose.attachment;
+    const sequence = shown instanceof RegionAttachment || shown instanceof MeshAttachment ? shown.sequence : null;
+    return sequence === null ? null : ((sequence.regions[sequence.resolveIndex(pose)] as TextureAtlasRegion | null | undefined)?.name ?? null);
+  },
+  isMode: (inherit) => typeof inherit === 'number' && Inherit[inherit] !== undefined,
+};
+
+function spineSlotColourFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SlotColourFacts {
+  return posed.spineSlotColourFacts(raw, data, poseReader);
+}
+
+export function spineTwoColourFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): TwoColourFacts {
+  return posed.spineTwoColourFacts(raw, data, poseReader);
+}
+
+export function spineSequenceFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SequenceFacts {
+  return posed.spineSequenceFacts(raw, data, poseReader);
+}
+
+export function spineSteppedPoses(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SteppedPoseFacts {
+  return posed.spineSteppedPoses(raw, data, poseReader);
 }
 
 /**
@@ -763,136 +416,6 @@ export function spineDeformSurvey(data: ReturnType<SkeletonJson['readSkeletonDat
  */
 export function spineAnimationDurations(data: ReturnType<SkeletonJson['readSkeletonData']>): AnimationDurationFacts {
   return { animations: data.animations.map((anim) => ({ name: anim.name, duration: anim.duration, timelineDurations: anim.timelines.map((t) => t.getDuration()) })) };
-}
-
-/**
- * The runtime's supply of A43's facts (issue #1025, cut 4c-3): the stated dark
- * colours read off the skeleton JSON in the file's slot order, each slot named
- * as A43's walk always named it; the setup dark colour the loaded slot holds;
- * A45's walk of the file's slot timelines; whether an animation loaded; and a
- * slot's two colours posed on a fresh, non-looping track by spine-core — setup
- * pose, `update(0)`, `updateWorldTransform(Physics.reset)`, the track stepped
- * to the time and applied, then `update` and `updateWorldTransform
- * (Physics.update)` by the same time, A43's recipe unchanged. The model side's
- * supply is `./assertions/model/two_colour.ts`.
- */
-export function spineTwoColourFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): TwoColourFacts {
-  const slotDarks: Array<{ slot: string; dark: string }> = [];
-  for (const slot of Array.isArray(raw?.slots) ? (raw.slots as unknown[]) : []) {
-    if (isObj(slot) && typeof slot.dark === 'string') slotDarks.push({ slot: String(slot.name), dark: slot.dark });
-  }
-  return {
-    slotDarks,
-    loadedDark: (name) => data.findSlot(name)?.setupPose.darkColor ?? null,
-    slotTimelines: spineSlotColourFacts(raw, data).slotTimelines,
-    hasAnimation: (name) => Boolean(data.findAnimation(name)),
-    posedTint: (animName, slotName, time) => {
-      const skeleton = new Skeleton(data);
-      const state = new AnimationState(new AnimationStateData(data));
-      state.setAnimation(0, animName, false);
-      skeleton.setupPose();
-      skeleton.update(0);
-      skeleton.updateWorldTransform(Physics.reset);
-      state.update(time);
-      state.apply(skeleton);
-      skeleton.update(time);
-      skeleton.updateWorldTransform(Physics.update);
-      const posed = skeleton.slots.find((s) => s.data.name === slotName)?.appliedPose;
-      if (posed === undefined) return undefined;
-      return { light: posed.color, dark: posed.darkColor ?? null };
-    },
-  };
-}
-
-/**
- * The runtime's supply of A46's facts (issue #1025, cut 4c-3): the skin
- * entries and sequence timelines read off the skeleton JSON as A46's walks
- * always read them — the skins, a skin's slot keys and a slot's placeholders in
- * the file's order, an entry with no `type` a region, an entry of another kind
- * left out, a timeline whose `sequence` is not a list left out — each entry
- * marked loaded where the slot exists and the loaded skin of that name holds an
- * attachment at it; and what a slot shows on a fresh, non-looping track posed
- * by spine-core — setup pose, `update(0)`, `updateWorldTransform
- * (Physics.reset)`, the track stepped to the time and applied, A46's recipe
- * unchanged. The loaded attachment is answered by its address: every loaded
- * skin's `getAttachments()` gives each attachment object the skin, slot and
- * placeholder it is filed under, and the object a linked mesh plays its
- * timelines as (`timelineAttachment`) is answered the same way. The model
- * side's supply is `./assertions/model/sequences.ts`.
- */
-export function spineSequenceFacts(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SequenceFacts {
-  const entries: SequenceSkinEntry[] = [];
-  for (const skin of isObj(raw) && Array.isArray(raw.skins) ? (raw.skins as unknown[]) : []) {
-    if (!isObj(skin) || !isObj(skin.attachments)) continue;
-    const skinName = typeof skin.name === 'string' ? skin.name : '(unnamed)';
-    const loadedSkin = data.findSkin(skinName);
-    for (const [slotName, perSlot] of Object.entries(skin.attachments)) {
-      if (!isObj(perSlot)) continue;
-      const slotIndex = data.findSlot(slotName)?.index;
-      for (const [placeholder, entry] of Object.entries(perSlot)) {
-        if (!isObj(entry)) continue;
-        const type = entry.type === undefined ? 'region' : entry.type;
-        if (type !== 'region' && type !== 'mesh' && type !== 'linkedmesh') continue;
-        const loaded = slotIndex === undefined ? null : loadedSkin?.getAttachment(slotIndex, placeholder) ?? null;
-        entries.push({ skin: skinName, slot: slotName, placeholder, name: entry.name, path: entry.path, sequence: entry.sequence, loaded: loaded !== null });
-      }
-    }
-  }
-  const timelines: SequenceTimeline[] = [];
-  const rawAnimations = isObj(raw) && isObj(raw.animations) ? raw.animations : {};
-  for (const [animation, anim] of Object.entries(rawAnimations)) {
-    if (!isObj(anim) || !isObj(anim.attachments)) continue;
-    for (const [skin, perSkin] of Object.entries(anim.attachments)) {
-      if (!isObj(perSkin)) continue;
-      for (const [slot, perSlot] of Object.entries(perSkin)) {
-        if (!isObj(perSlot)) continue;
-        for (const [placeholder, perAttachment] of Object.entries(perSlot)) {
-          if (!isObj(perAttachment) || !Array.isArray(perAttachment.sequence)) continue;
-          timelines.push({ animation, skin, slot, placeholder, keys: perAttachment.sequence as unknown[] });
-        }
-      }
-    }
-  }
-  /** Every loaded attachment object -> the address it is filed under, first filing kept. */
-  let addressOf: Map<object, EntryAddress> | null = null;
-  const address = (attachment: object): EntryAddress => {
-    if (addressOf === null) {
-      addressOf = new Map();
-      for (const skin of data.skins) {
-        for (const entry of skin.getAttachments()) {
-          if (!addressOf.has(entry.attachment)) addressOf.set(entry.attachment, entryAddress(skin.name, data.slots[entry.slotIndex].name, entry.placeholder));
-        }
-      }
-    }
-    // An attachment no skin files has no address: it can match no timeline's.
-    return addressOf.get(attachment) ?? '';
-  };
-  return {
-    entries,
-    timelines,
-    hasSlot: (slot) => data.findSlot(slot) !== null,
-    duration: (animation) => data.findAnimation(animation)?.duration ?? null,
-    posedFrame: (animName, slotName, time) => {
-      const slotIndex = data.findSlot(slotName)?.index;
-      if (slotIndex === undefined) return null;
-      const skeleton = new Skeleton(data);
-      const state = new AnimationState(new AnimationStateData(data));
-      state.setAnimation(0, animName, false);
-      skeleton.setupPose();
-      skeleton.update(0);
-      skeleton.updateWorldTransform(Physics.reset);
-      state.update(time);
-      state.apply(skeleton);
-      const pose = skeleton.slots[slotIndex].appliedPose;
-      const shown = pose.attachment;
-      if (shown === null) return null;
-      // The object it plays timelines as — `applyToSlot`'s second test — where the attachment carries one.
-      const playsAs = shown.timelineAttachment ?? shown;
-      const sequence = shown instanceof RegionAttachment || shown instanceof MeshAttachment ? shown.sequence : null;
-      const region = sequence === null ? null : ((sequence.regions[sequence.resolveIndex(pose)] as TextureAtlasRegion | null | undefined)?.name ?? null);
-      return { shown: address(shown), playsAs: address(playsAs), region };
-    },
-  };
 }
 
 /**
@@ -997,68 +520,16 @@ export function spineRegionJoins(atlasText: string, raw: Json | null): RegionJoi
   return { regionNames, joins: raw ? attachmentRegionJoins(raw) : null };
 }
 
-/**
- * The runtime's supply of `MeshFacts` (issue #1025, cut 4c-2): every mesh
- * attachment of every loaded skin, in `getAttachments()`'s walk — the walk
- * the prelude makes for its own lists — with the geometry and the weights
- * spine-core holds (`meshWeightsOf` decodes the run), each mesh's link as the
- * FILE spells it (`rawLinkedMeshes`, joined by skin, slot and placeholder, the
- * parser's own key), and the findings of the clauses that stayed here
- * because their subject is the encoding:
- *
- * - `A04`: a weighted run whose length is not a multiple of three, and an
- *   unweighted array of another length than the `uvs` — the flat run's own
- *   coherence, which a document stating the weighted form outright cannot
- *   spell. [measured] neither is reachable through spine-core's parser (it
- *   reads three numbers per binding, and decides weighted by that very length
- *   comparison), so neither has a mutant; they are kept as the round trip's
- *   statement of what it read, not moved to a side with no run to read.
- * - `A20`: a binding's index past the bone array. The document names a
- *   binding's bone; the index is the emitter's (`emitVertices`).
- */
+function meshOf(attachment: object): MeshAttachment | null {
+  return attachment instanceof MeshAttachment ? attachment : null;
+}
+
 export function spineMeshFacts(data: ReturnType<SkeletonJson['readSkeletonData']>, raw: Json | null): MeshFacts {
-  const rawLinks = rawLinkedMeshes(raw);
-  const meshes: MeshAttachmentEntry[] = [];
-  for (const skin of data.skins) {
-    for (const entry of skin.getAttachments()) {
-      const att = entry.attachment;
-      if (!(att instanceof MeshAttachment)) continue;
-      const slot = data.slots[entry.slotIndex];
-      const link = rawLinks.get(`${skin.name}\u0000${slot.name}\u0000${entry.placeholder}`);
-      const weights = att.bones
-        ? meshWeightsOf(att).map((vertex, i) =>
-            vertex.map(({ bone, weight }) => ({
-              bone,
-              weight,
-              ...(bone >= 0 && bone < data.bones.length ? {} : { encoding: `mesh "${att.name}" vertex ${i} references bone index ${bone}` }),
-            })),
-          )
-        : null;
-      const encoding: string[] = [];
-      // Weighted vs unweighted is decided by a length comparison alone — a
-      // coincidental match reads weight data as coordinates.
-      const weighted = !!att.bones;
-      if (weighted && att.vertices.length % 3 !== 0) encoding.push(`mesh "${att.name}" weighted vertex run is not a multiple of 3`);
-      if (!weighted && att.vertices.length !== att.worldVerticesLength) encoding.push(`mesh "${att.name}" unweighted vertices disagree with uvs`);
-      meshes.push({
-        name: att.name,
-        skin: skin.name,
-        slot: slot.name,
-        slotBone: slot.boneData.name,
-        placeholder: entry.placeholder,
-        link: link === undefined ? null : { source: link.source },
-        triangles: att.triangles ?? [],
-        worldVerticesLength: att.worldVerticesLength,
-        regionUVs: Array.from(att.regionUVs ?? []),
-        hullLength: att.hullLength,
-        width: att.width,
-        height: att.height,
-        weights,
-        encoding,
-      });
-    }
-  }
-  return { bones: data.bones.map((b) => b.name), meshes };
+  return readMeshes(data, raw, meshOf);
+}
+
+export function spineLinkFacts(data: ReturnType<SkeletonJson['readSkeletonData']>, raw: Json | null): LinkFacts {
+  return readLinks(data, raw, meshOf);
 }
 
 /**
@@ -1108,38 +579,6 @@ export function spinePolygonFacts(data: ReturnType<SkeletonJson['readSkeletonDat
     }
   }
   return { polygons, clipEnds, slots: data.slots.map((s) => s.name) };
-}
-
-/**
- * The runtime's supply of `LinkFacts` (issue #1025, cut 4c-2): every link the
- * FILE declares (`rawLinkedMeshes`), and — the clause that stayed here,
- * because a link record holds no geometry field and so the subject exists
- * only in the Spine text — the finding about each link that states geometry
- * of its own, with what the runtime made of it (the loaded attachment joined
- * by skin, slot and placeholder, the parser's own key).
- */
-export function spineLinkFacts(data: ReturnType<SkeletonJson['readSkeletonData']>, raw: Json | null): LinkFacts {
-  const rawLinks = rawLinkedMeshes(raw);
-  /**
-   * The pairing the other way round — join key -> the attachment the loader
-   * produced for it. A link whose region is missing loads as `null` and is in
-   * no skin at all (`A08` names that), so its join key is absent here while
-   * the file still declares it.
-   */
-  const loadedLinks = new Map<string, MeshAttachment>();
-  for (const skin of data.skins) {
-    for (const entry of skin.getAttachments()) {
-      if (!(entry.attachment instanceof MeshAttachment)) continue;
-      const join = `${skin.name}\u0000${data.slots[entry.slotIndex].name}\u0000${entry.placeholder}`;
-      if (rawLinks.has(join)) loadedLinks.set(join, entry.attachment);
-    }
-  }
-  const links: LinkEntry[] = [];
-  for (const [join, link] of rawLinks) {
-    const [skinName, slotName, placeholder] = join.split('\u0000');
-    links.push({ skin: skinName, slot: slotName, placeholder, source: link.source, encoding: link.geometry.length === 0 ? [] : [linkGeometryFinding(join, link, loadedLinks.get(join))] });
-  }
-  return { links };
 }
 
 /** A transform timeline's six channels, in frame order, and the `to` kind each one is the mix of. */
@@ -1313,18 +752,7 @@ export function rawConstraintTargets(raw: Json): ConstraintTargetFacts {
  * `./assertions/model/slider_composition.ts`.
  */
 export function spineSliderComposition(data: ReturnType<SkeletonJson['readSkeletonData']>): SliderCompositionFacts {
-  let addressOf: Map<object, string> | null = null;
-  const address = (attachment: object): string => {
-    if (addressOf === null) {
-      addressOf = new Map();
-      for (const skin of data.skins) {
-        for (const entry of skin.getAttachments()) {
-          if (!addressOf.has(entry.attachment)) addressOf.set(entry.attachment, entryAddress(skin.name, data.slots[entry.slotIndex].name, entry.placeholder));
-        }
-      }
-    }
-    return addressOf.get(attachment) ?? '';
-  };
+  const address = posed.attachmentAddress(data);
   /** What a property id points at, in the words the rig spec uses — A40's `describe`. */
   const describe = (timeline: Timeline, id: string): string => {
     const property = Property[Number(id.split('|')[0])] ?? id;
@@ -1398,97 +826,6 @@ export function runtimeRigFacts(skeletonText: string, atlasText: string): { mesh
  * `tools/verdict_gate.ts`, which hand them to the bodies and ask the model
  * side's suppliers the same questions, value by value.
  */
-/**
- * The runtime's supply of A10's facts (issue #1025, cut 4c-5a): every pose A10
- * reads, posed by spine-core exactly as A10 always posed it.
- *
- * - The setup pose: `setupPose()`, `update(0)`,
- *   `updateWorldTransform(Physics.reset)`, no animation set.
- * - Each animation's walk: `setAnimation(0, name, true)` — a LOOPING track —
- *   over a fresh skeleton posed as above, then per step `AnimationState.update
- *   (step)`, `apply`, `Skeleton.update(step)`, `updateWorldTransform
- *   (Physics.update)`, one pose read after each.
- * - A bone's mode at a key: a fresh, non-looping track, the setup pose reset,
- *   the track stepped to the key's time and applied, then `update` and
- *   `updateWorldTransform(Physics.update)` by the same time.
- *
- * A pose is read as `posedNumbersOf` reads it for `render` (every bone's world
- * transform, every shown region's and mesh's world vertices), with each bone's
- * `appliedPose.inherit` — `null` where it is a value `updateWorldTransform`'s
- * switch has a case for, read off the runtime's own enum — and every slot's
- * light and dark colour. The model side's supply is
- * `./assertions/model/stepped_poses.ts`.
- */
-export function spineSteppedPoses(raw: Json | null, data: ReturnType<SkeletonJson['readSkeletonData']>): SteppedPoseFacts {
-  /** Is this a mode `updateWorldTransform`'s switch has a case for? Read off the runtime's own enum. */
-  const isMode = (inherit: unknown): boolean => typeof inherit === 'number' && Inherit[inherit] !== undefined;
-  const frameOf = (skeleton: Skeleton): SteppedFrame => {
-    const { bones, drawn } = posedNumbersOf(skeleton);
-    return {
-      bones: bones.map((b, i) => {
-        const inherit = skeleton.bones[i].appliedPose.inherit;
-        return { ...b, inherit: isMode(inherit) ? null : String(inherit) };
-      }),
-      drawn,
-      slots: skeleton.slots.map((slot) => {
-        const c = slot.appliedPose.color;
-        const d = slot.appliedPose.darkColor;
-        return { name: slot.data.name, colour: [c.r, c.g, c.b, c.a] as const, dark: d === null ? null : ([d.r, d.g, d.b] as const) };
-      }),
-    };
-  };
-  return {
-    boneCount: data.bones.length,
-    steppedAnimations: data.animations.map((anim) => ({ name: anim.name, duration: anim.duration })),
-    hasAnimation: (name) => Boolean(data.findAnimation(name)),
-    hasBone: (name) => Boolean(data.findBone(name)),
-    posedInherit: (animName, boneName, time) => {
-      const skeleton = new Skeleton(data);
-      const state = new AnimationState(new AnimationStateData(data));
-      state.setAnimation(0, animName, false);
-      skeleton.setupPose();
-      skeleton.update(0);
-      skeleton.updateWorldTransform(Physics.reset);
-      state.update(time);
-      state.apply(skeleton);
-      skeleton.update(time);
-      skeleton.updateWorldTransform(Physics.update);
-      const bone = skeleton.findBone(boneName);
-      if (bone === null) return undefined;
-      const posed = bone.appliedPose.inherit;
-      return isMode(posed) ? null : String(posed);
-    },
-    statedInherit: (name) => {
-      const rawBone = Array.isArray(raw?.bones) ? (raw.bones as unknown[]).find((b) => isObj(b) && b.name === name) : undefined;
-      return `${JSON.stringify(isObj(rawBone) ? rawBone.inherit : undefined)}`;
-    },
-    setup: () => {
-      const atRest = new Skeleton(data);
-      atRest.setupPose();
-      atRest.update(0);
-      atRest.updateWorldTransform(Physics.reset);
-      return frameOf(atRest);
-    },
-    walk: (animName, step, frames) => {
-      const skeleton = new Skeleton(data);
-      const state = new AnimationState(new AnimationStateData(data));
-      state.setAnimation(0, animName, true);
-      skeleton.setupPose();
-      skeleton.update(0);
-      skeleton.updateWorldTransform(Physics.reset);
-      const out: SteppedFrame[] = [];
-      for (let i = 0; i < frames; i++) {
-        state.update(step);
-        state.apply(skeleton);
-        skeleton.update(step);
-        skeleton.updateWorldTransform(Physics.update);
-        out.push(frameOf(skeleton));
-      }
-      return out;
-    },
-  };
-}
-
 export function runtimePosedFacts(skeletonText: string, atlasText: string): { deformSurvey: DeformSurveyFacts; animationDurations: AnimationDurationFacts; twoColour: TwoColourFacts; sequences: SequenceFacts; steppedPoses: SteppedPoseFacts; boneTimelines: BoneTimelineFacts } | null {
   let data: ReturnType<SkeletonJson['readSkeletonData']>;
   let raw: Json;
@@ -1520,473 +857,46 @@ export function runtimeCut4c5Facts(skeletonText: string, atlasText: string): { s
   return { sliderComposition: spineSliderComposition(data), constraintTargets: rawConstraintTargets(raw), constraints: spineConstraintFacts(data) };
 }
 
-/** A fact supply computed on first use and kept: a supplier that throws throws inside the `check` that asked, as the body it feeds always did. */
-function once<T>(supply: () => T): () => T {
-  let held: { value: T } | null = null;
-  return () => {
-    held ??= { value: supply() };
-    return held.value;
-  };
-}
+export type { ValidateInput, ValidateReport };
+
+const suppliers = {
+  parse(input: ValidateInput) {
+    const atlas = new TextureAtlas(input.atlasText);
+    const json = new SkeletonJson(new AtlasAttachmentLoader(atlas));
+    return { atlas, data: json.readSkeletonData(JSON.parse(input.skeletonText)) };
+  },
+  meshCount(data: LoadedData): number {
+    let count = 0;
+    for (const skin of data.skins) {
+      for (const entry of skin.getAttachments()) if (entry.attachment instanceof MeshAttachment) count++;
+    }
+    return count;
+  },
+  spineSkinEntries,
+  spineSlotColourFacts,
+  spineTwoColourFacts,
+  spineSequenceFacts,
+  spineSteppedPoses,
+  spineDeformSurvey,
+  spineAnimationDurations,
+  spineStage,
+  spineStageBox,
+  spineSetupWorld,
+  spineRegionJoins,
+  spineMeshFacts,
+  spineLinkFacts,
+  spinePolygonFacts,
+  spineConstraintFacts,
+  rawConstraintTargets,
+  spineSliderComposition,
+};
 
 export function validate(input: ValidateInput): ValidateReport {
-  // Refuse unknown and removed profiles before choosing policy or writing a report (issue #1668).
-  const profile = resolveProfile(input.profile, 'validate');
-  /** True when this profile's rulebook includes the policy layer. */
-  const policy = profile === 'rig-play';
-  // The harness — `check`, `fail`, `skip` and the lists they fill — is
-  // `./assertions/harness.ts`'s since issue #1025, and the rule is the one it
-  // always was: the model side runs the bodies that moved there in the same
-  // harness, so a verdict cannot be decided two ways.
-  const { failures, passed, skipped, profileSkipped, stats, fail, skip, check, verdicts } = verdictHarness(profile, ASSERTION_KIND, 'validate');
-
-  // -------------------------------------------------------------------------
-  // Raw text / raw JSON assertions (they must run even if the parser is happy)
-  // -------------------------------------------------------------------------
-
-  let raw: Json | null = null;
-  try {
-    raw = JSON.parse(input.skeletonText) as Json;
-  } catch (err) {
-    fail('A00_ROUNDTRIP_PARSE', `skeleton JSON is not parseable: ${(err as Error).message}`);
-  }
-
-  // --- A07: atlas text shape ------------------------------------------------
-  const atlasLines = input.atlasText.replace(/\n$/, '').split('\n');
-  const atlasPageLines = atlasLines.filter((line) => line.trim().length > 0).length;
-  check('A07_ATLAS_TEXT_SHAPE', () => {
-    if (atlasPageLines === 0) {
-      // One of the exported reason constants, not a sentence of its own: the
-      // static-rig suite's arithmetic (S50, #580) counts a rule as skipped
-      // for want of a SUBJECT only when its reason is one of those constants.
-      return skip('A07_ATLAS_TEXT_SHAPE', SKIP_NO_ATLAS_PAGE);
-    }
-    for (const detail of atlasShapeFindings(atlasLines)) fail('A07_ATLAS_TEXT_SHAPE', detail);
-  });
-
-  // --- A08: every attachment path resolves to a region the atlas has -------
-  /**
-   * Every attachment path A08 refused because the atlas holds no region of that
-   * name — which is exactly the set `AtlasAttachmentLoader.findRegion` throws
-   * on. A00 reads it so that its own row can point at A08 rather than restate
-   * the miss in the loader's poorer words.
-   */
-  const pathsWithNoRegion = new Set<string>();
-  check('A08_REGION_NAMES_MATCH_ATTACHMENTS', () => a08RegionNamesMatchAttachments(verdicts, spineRegionJoins(input.atlasText, raw), pathsWithNoRegion));
-
-  // --- A31: every draw-order offset lands on a real place -------------------
-  let drawOrderIsUnparseable: string | null = null;
-  check('A31_DRAW_ORDER_OFFSETS_RESOLVE', () => {
-    if (!raw) return skip('A31_DRAW_ORDER_OFFSETS_RESOLVE', 'the skeleton JSON did not parse (A00 owns that failure)');
-    if (!Array.isArray(raw.slots) || !isObj(raw.animations)) {
-      return skip('A31_DRAW_ORDER_OFFSETS_RESOLVE', 'the skeleton declares no slots or no animations');
-    }
-    const slotIndex = new Map<string, number>();
-    (raw.slots as unknown[]).forEach((slot, i) => {
-      if (isObj(slot) && typeof slot.name === 'string') slotIndex.set(slot.name, i);
-    });
-    const slotCount = (raw.slots as unknown[]).length;
-    let sawATimeline = false;
-    for (const [animName, anim] of Object.entries(raw.animations as Json)) {
-      if (!isObj(anim) || !Array.isArray(anim.drawOrder)) continue;
-      sawATimeline = true;
-      const unsafe = checkDrawOrder(fail, animName, anim.drawOrder, slotIndex, slotCount);
-      drawOrderIsUnparseable ??= unsafe;
-    }
-    if (!sawATimeline) return skip('A31_DRAW_ORDER_OFFSETS_RESOLVE', 'no animation carries a drawOrder timeline');
-  });
-
-  // --- A32: every event key fires a declared event, in order ----------------
-  check('A32_EVENT_KEYS_RESOLVE', () => a32EventKeysResolve(verdicts, rawEventKeys(raw)));
-
-  // --- A34: a constraint timeline aims at a constraint of that type ---------
-  check('A34_CONSTRAINT_TIMELINE_TARGETS', () =>
-    raw ? a34ConstraintTimelineTargets(verdicts, rawConstraintTargets(raw)) : skip('A34_CONSTRAINT_TIMELINE_TARGETS', 'the skeleton JSON did not parse (A00 owns that failure)'),
-  );
-
-  // --- A35: a deform key's run lands inside the attachment it edits ---------
-  check('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', () => {
-    if (!raw) return skip('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', 'the skeleton JSON did not parse (A00 owns that failure)');
-    if (!isObj(raw.animations)) return skip('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', 'the skeleton declares no animations');
-    /** skin name -> slot -> attachment, straight off the raw JSON. */
-    const skins = new Map<string, Json>();
-    for (const skin of Array.isArray(raw.skins) ? (raw.skins as unknown[]) : []) {
-      if (isObj(skin) && typeof skin.name === 'string' && isObj(skin.attachments)) {
-        skins.set(skin.name, skin.attachments as Json);
-      }
-    }
-    let sawATimeline = false;
-    let measured = 0;
-    for (const [animName, anim] of Object.entries(raw.animations as Json)) {
-      if (!isObj(anim) || !isObj(anim.attachments)) continue;
-      for (const [skinName, slotMap] of Object.entries(anim.attachments as Json)) {
-        if (!isObj(slotMap)) continue;
-        for (const [slotName, attMap] of Object.entries(slotMap)) {
-          if (!isObj(attMap)) continue;
-          for (const [attName, timelines] of Object.entries(attMap)) {
-            if (!isObj(timelines) || !Array.isArray(timelines.deform)) continue;
-            sawATimeline = true;
-            const at = `animation "${animName}" deform ${skinName}/${slotName}/${attName}`;
-            const attachment = isObj(skins.get(skinName)?.[slotName])
-              ? ((skins.get(skinName)![slotName] as Json)[attName] as unknown)
-              : undefined;
-            if (!isObj(attachment)) {
-              fail(
-                'A35_DEFORM_KEYS_FIT_THE_ATTACHMENT',
-                `${at}: skin "${skinName}" has no attachment "${attName}" on slot "${slotName}"; the parser throws ` +
-                  '`Timeline attachment not found`',
-              );
-              continue;
-            }
-            const length = deformArrayLength(attachment);
-            if (length === null) {
-              // A linked mesh takes its geometry from another attachment, so the
-              // raw file cannot state this one's length. Saying nothing beats
-              // inventing a bound: an assertion with a default is how "nothing to
-              // measure" becomes a measurement of the wrong thing.
-              continue;
-            }
-            measured++;
-            checkDeformKeys(fail, at, timelines.deform, length);
-          }
-        }
-      }
-    }
-    if (!sawATimeline) return skip('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', 'no animation carries a deform timeline');
-    if (measured === 0) {
-      return skip(
-        'A35_DEFORM_KEYS_FIT_THE_ATTACHMENT',
-        'every deform timeline here keys an attachment whose vertex count the raw file does not state (a linked mesh)',
-      );
-    }
-  });
-
-  // A52 (issue #1407) reads the raw text as A31 and A35 do: the order a weighted
-  // run lists its bones in is a fact of the file the Spine editor refuses and
-  // spine-core loads, so it runs whether or not the round trip does.
-  check('A52_WEIGHTED_VERTICES_SHARE_ONE_BONE_ORDER', () => a52WeightedVerticesShareOneBoneOrder(verdicts, raw));
-
-  // --- A: the round trip ----------------------------------------------------
-  const roundTrip = check('A00_ROUNDTRIP_PARSE', () => {
-    if (drawOrderIsUnparseable !== null) {
-      throw new Error(`not attempted — the loader would not return: ${drawOrderIsUnparseable}`);
-    }
-    const parsedAtlas = new TextureAtlas(input.atlasText);
-    const json = new SkeletonJson(new AtlasAttachmentLoader(parsedAtlas));
-    try {
-      return { atlas: parsedAtlas, data: json.readSkeletonData(JSON.parse(input.skeletonText)) };
-    } catch (err) {
-      const wanted = /^Region not found in atlas: (.*) \(attachment: .+\)$/.exec((err as Error).message);
-      if (wanted !== null && pathsWithNoRegion.has(wanted[1])) {
-        throw new Error(
-          'the loader refused the file at the first attachment path this atlas has no region for — ' +
-            'A08_REGION_NAMES_MATCH_ATTACHMENTS names it, with the skin, the slot and the placeholder that wanted it',
-        );
-      }
-      throw err;
-    }
-  });
-  const atlas: TextureAtlas | null = roundTrip?.atlas ?? null;
-  const skeletonData: ReturnType<SkeletonJson['readSkeletonData']> | null = roundTrip?.data ?? null;
-
-  if (atlas) {
-    stats.pages = atlas.pages.length;
-    stats.regions = atlas.regions.length;
-  }
-  if (skeletonData) {
-    stats.bones = skeletonData.bones.length;
-    stats.slots = skeletonData.slots.length;
-    stats.animations = skeletonData.animations.length;
-    stats.version = skeletonData.version ?? '(none)';
-  }
-
-  // --- A16: version label ---------------------------------------------------
-  check('A16_SKELETON_VERSION_4_3', () => {
-    const declared = isObj(raw?.skeleton) ? (raw.skeleton as Json).spine : undefined;
-    if (typeof declared !== 'string' || spineGeneration(declared) !== SPINE_4_3) {
-      fail(
-        'A16_SKELETON_VERSION_4_3',
-        `skeleton.spine is ${JSON.stringify(declared)}, expected 4.3, 4.3.<patch> or 4.3.<patch>-<suffix>`,
-      );
-    }
-  });
-
-  // --- A01: no legacy top-level constraint arrays ---------------------------
-  check('A01_NO_LEGACY_TOPLEVEL_CONSTRAINT_ARRAYS', () => {
-    for (const key of TOPLEVEL_CONSTRAINT_ARRAYS) {
-      if (raw && key in raw) {
-        fail(
-          'A01_NO_LEGACY_TOPLEVEL_CONSTRAINT_ARRAYS',
-          `top-level "${key}" array present; 4.3 wants it inside "constraints" with type:"${key}"`,
-        );
-      }
-    }
-  });
-
-  // --- A02: no bone.transform key ------------------------------------------
-  // 4.2 renamed it to `inherit`, and 4.3 kept that spelling; the old key loads
-  // and silently falls back to Normal inheritance (case 6b). The key itself is `generation.ts`'s, for
-  // A01's reason.
-  check('A02_NO_BONE_TRANSFORM_KEY', () => {
-    const bones = Array.isArray(raw?.bones) ? (raw.bones as unknown[]) : [];
-    for (const bone of bones) {
-      if (isObj(bone) && LEGACY_BONE_INHERIT_KEY in bone) {
-        fail('A02_NO_BONE_TRANSFORM_KEY', `bone "${String(bone.name)}" uses "transform", the key 4.0 and 4.1 spelled; 4.2 and 4.3 spell it "inherit"`);
-      }
-    }
-  });
-
-  // --- A12: no dark / two-colour tint --------------------------------------
-  // Parsed, then ignored by rig-play's DOM mode.
-  check('A12_NO_DARK_COLOR', () => a12NoDarkColor(verdicts, rawSkeletonRoster(raw), rawSlotTimelines(raw)));
-
-  // --- A05: curve arrays are 4 numbers per value channel --------------------
-  check('A05_CURVE_ARRAY_LENGTH', () => {
-    let timelines = 0;
-    walkTimelines(raw, (path, kind, name, keys) => {
-      timelines++;
-      checkCurveKeys(fail, path, kind, name, keys);
-    });
-    if (timelines === 0) return skip('A05_CURVE_ARRAY_LENGTH', SKIP_NO_TIMELINE);
-  });
-
-  // -------------------------------------------------------------------------
-  // Loaded-data assertions
-  // -------------------------------------------------------------------------
-
-  const regionAttachments: RegionAttachment[] = [];
-  const meshAttachments: MeshAttachment[] = [];
-  const meshSlots = new Set<number>();
-  /**
-   * What cut 4c-2's bodies read (issue #1025), each supplied off the loaded
-   * skeleton the first time a body asks for it — so a supplier that throws
-   * throws inside the `check` that asked, as the body it feeds always did.
-   * Every mesh's link is read off the raw JSON and joined by (skin, slot,
-   * placeholder) rather than asked of the loaded object, because
-   * `MeshAttachment.sourceMesh` is **private with no accessor**
-   * (`MeshAttachment.d.ts:50`) and `as any` is not available in `src/`; the
-   * join is the parser's own (`spineMeshFacts`, `spineLinkFacts`).
-   */
-  const loadedMeshFacts = once(() => spineMeshFacts(skeletonData as NonNullable<typeof skeletonData>, raw));
-
-  if (skeletonData) {
-    const data = skeletonData as NonNullable<typeof skeletonData>;
-    for (const skin of data.skins) {
-      for (const entry of skin.getAttachments()) {
-        const att = entry.attachment;
-        if (att instanceof RegionAttachment) regionAttachments.push(att);
-        else if (att instanceof MeshAttachment) {
-          meshAttachments.push(att);
-          meshSlots.add(entry.slotIndex);
-        }
-      }
-    }
-    const polygonFacts = once(() => spinePolygonFacts(data, raw));
-    const linkFacts = once(() => spineLinkFacts(data, raw));
-    const constraintFacts = once(() => spineConstraintFacts(data));
-    stats.regionAttachments = regionAttachments.length;
-    stats.meshAttachments = meshAttachments.length;
-    // What the bodies that moved to `./assertions/bodies/` read of the skins —
-    // the runtime's supply of `SkinEntryFacts`, in the loaded skins' own order
-    // (issue #1025).
-    const skinEntries = spineSkinEntries(data);
-    // What the mesh rules that moved read of the skins (issue #1025, cut 4c-1) is the one family of the meshes since issue #1054, `loadedMeshFacts`.
-
-    // --- A03: every region has finite width/height (case 6c) ---------------
-    check('A03_REGION_WIDTH_HEIGHT_FINITE', () => a03RegionWidthHeightFinite(verdicts, skinEntries));
-
-    // --- A04: mesh triangles + encoding coherence (case 6f) ----------------
-    check('A04_MESH_TRIANGLES_AND_ENCODING', () => a04MeshTrianglesAndEncoding(verdicts, loadedMeshFacts()));
-
-    // --- A33: bounding boxes and clipping polygons hold a real polygon -------
-    // The body, its three silent failures and the clauses that stayed here
-    // (the vertex run's decode, `polygonRunFindings`) are
-    // `./assertions/bodies/a33.ts` (issue #1025, cut 4c-2).
-    check('A33_VERTEX_ATTACHMENT_GEOMETRY', () => a33VertexAttachmentGeometry(verdicts, polygonFacts()));
-
-    // --- A13 / A14: canvas budgets ----
-    check('A13_MESH_BUDGET', () => a13MeshBudget(verdicts, loadedMeshFacts(), input));
-    check('A14_NO_FULL_FRAME_MESH', () => a14NoFullFrameMesh(verdicts, loadedMeshFacts(), spineStage(data, input.modelText)));
-
-    // --- A15: idle must not key a mesh-driving bone (dirty-skip lever) -----
-    check('A15_IDLE_NO_MESH_BONE_KEYS', () => a15IdleNoMeshBoneKeys(verdicts, loadedMeshFacts(), spineAnimatedBones(raw), input));
-
-    // --- A20/A21/A22: the mesh checks the parser will never make ------------
-    check('A20_MESH_WEIGHTS_COHERENT', () => a20MeshWeightsCoherent(verdicts, loadedMeshFacts(), policy, input.rig));
-
-    check('A21_MESH_RIM_PINNED', () => a21MeshRimPinned(verdicts, loadedMeshFacts(), input.rig));
-
-    check('A22_MESH_UVS_IN_UNIT_RANGE', () => a22MeshUvsInUnitRange(verdicts, loadedMeshFacts()));
-
-    // --- A39: a deform key that turns a triangle inside out ------------------
-    check('A39_DEFORM_KEEPS_TRIANGLE_WINDING', () => a39DeformKeepsTriangleWinding(verdicts, spineDeformSurvey(data), input.rig));
-    check('A53_DECLARED_SLIDER_COMBINATIONS_KEEP_WINDING', () => a53DeclaredSliderCombinationsKeepWinding(verdicts, (combinations, exempt) => surveySpineDeformCombinations(data, combinations, exempt), input.rig));
-
-    // --- A23, A36, A37, A47, A48: a constraint that does nothing, quietly -
-    check('A23_PHYSICS_CONSTRAINT_EFFECTIVE', () => a23PhysicsConstraintEffective(verdicts, constraintFacts(), loadedMeshFacts()));
-
-    check('A36_PATH_CONSTRAINT_EFFECTIVE', () => a36PathConstraintEffective(verdicts, constraintFacts()));
-
-    check('A37_SLIDER_CONSTRAINT_EFFECTIVE', () => a37SliderConstraintEffective(verdicts, constraintFacts()));
-
-    // --- A47 / A48: an ik or a transform constraint muted for good ----------
-    check('A47_IK_CONSTRAINT_NOT_MUTED_THROUGHOUT', () => a47IkConstraintNotMutedThroughout(verdicts, constraintFacts(), input.rig));
-
-    check('A48_TRANSFORM_CONSTRAINT_NOT_MUTED_THROUGHOUT', () => a48TransformConstraintNotMutedThroughout(verdicts, constraintFacts(), input.rig));
-
-    // --- A40: two sliders on one property, and the later one erases the other -
-    check('A40_SLIDERS_COMPOSE_ON_A_SHARED_TARGET', () => a40SlidersComposeOnASharedTarget(verdicts, spineSliderComposition(data), constraintFacts()));
-
-    // --- A42: a dial that drives a constraint the array already ran ---------
-    check('A42_DRIVEN_CONSTRAINTS_UPDATE_AFTER_THEIR_DRIVER', () => a42DrivenConstraintsUpdateAfterTheirDriver(verdicts, constraintFacts()));
-
-    // --- A38: a per-skin member list and its `skin: true` flag agree --------
-    check('A38_SKIN_MEMBERS_ARE_SKIN_REQUIRED', () => a38SkinMembersAreSkinRequired(verdicts, data));
-
-    // --- A09: compiled duration == declared duration (rule 4) --------------
-    //
-    // The body is `./assertions/bodies/a09.ts` since issue #1025 (cut 4c-3);
-    // what it reads off the loaded skeleton is `spineAnimationDurations`.
-    check('A09_ANIMATION_DURATION_MATCHES_SPEC', () => a09AnimationDurationMatchesSpec(verdicts, spineAnimationDurations(data), input.declaredDurations));
-
-    // --- A10: step every animation and look for NaN ------------------------
-    check('A10_NO_NAN_AFTER_STEPPING', () => a10NoNanAfterStepping(verdicts, rawBoneTimelines(raw), spineSteppedPoses(raw, data)));
-
-    // --- A43: the two-colour tint, read back off the runtime ----------------
-    check('A43_TWO_COLOR_TINT_LOADS_AND_POSES_AS_WRITTEN', () => a43TwoColorTintLoadsAndPosesAsWritten(verdicts, spineTwoColourFacts(raw, data)));
-
-    // --- A45: the separable colour timelines own their channels ------------
-    check('A45_SEPARABLE_COLOR_TIMELINES_OWN_THEIR_CHANNELS_AND_POSE_AS_WRITTEN', () => a45SeparableColorTimelinesOwnTheirChannelsAndPoseAsWritten(verdicts, spineSlotColourFacts(raw, data)));
-
-    // --- A44: a linked mesh states no geometry of its own ------------------
-    check('A44_LINKED_MESH_STATES_NO_GEOMETRY_OF_ITS_OWN', () => a44LinkedMeshStatesNoGeometryOfItsOwn(verdicts, linkFacts()));
-
-    // --- A46: a numbered series shows the frame the file states ------------
-    check('A46_SEQUENCE_ATTACHMENTS_SHOW_THE_FRAME_THE_FILE_STATES', () => a46SequenceAttachmentsShowTheFrameTheFileStates(verdicts, spineSequenceFacts(raw, data)));
-  }
-
-  // --- A06 / A17 / A19: the atlas against the PNGs on disk ------------------
-  check('A17_ATLAS_PAGE_FILES_EXIST', () => a17AtlasPageFilesExist(verdicts, { atlas }, input));
-  check('A06_ATLAS_PAGE_SIZE_MATCHES_PNG', () => a06AtlasPageSizeMatchesPng(verdicts, { atlas }, input, policy));
-  check('A19_OVERLAY_PNGS_HAVE_ALPHA', () => a19OverlayPngsHaveAlpha(verdicts, { atlas }, spineStage(skeletonData, input.modelText), { regionAttachments }, input));
-  check('A49_PACKED_FOOTPRINTS_DO_NOT_OVERLAP', () => a49PackedFootprintsDoNotOverlap(verdicts, { atlas }, spineRegionJoins(input.atlasText, raw), skeletonData === null ? null : loadedMeshFacts()));
-  // The stage box a rig asked for (issue #1168): the slot's bounding box,
-  // loaded and posed at setup by spine-core, against the stage the document
-  // states. The argument and both readings are `./assertions/bodies/a50.ts`.
-  check('A50_STAGE_BOX_IS_THE_STAGE', () => (skeletonData === null ? skip('A50_STAGE_BOX_IS_THE_STAGE', SKIP_NO_SKELETON) : a50StageBoxIsTheStage(verdicts, spineStageBox(skeletonData, input.modelText))));
-
-  // -------------------------------------------------------------------------
-  stats.rig = input.rig ? input.rig.archetype : 'absent';
-  stats.profile = profile;
-
-  // --- A24: motion under the axis bone stays in AXIS space -----------------
-  check('A24_AXIS_SPACE_STROKE', () => a24AxisSpaceStroke(verdicts, rawBoneTimelines(raw), input));
-
-  // --- A25: parentage that must never happen -------------------------------
-  check('A25_DETACHED_BONE_PARENTAGE', () => a25DetachedBoneParentage(verdicts, rawSkeletonRoster(raw), input));
-
-  // --- A26: the slots array IS the rig's slot table ------------------------
-  check('A26_SLOT_DRAW_ORDER', () => a26SlotDrawOrder(verdicts, rawSkeletonRoster(raw), input));
-
-
-  // --- A28: a ribbon's rows share their weights ----------------------------
-  check('A28_RIBBON_ROWS_SHARE_WEIGHTS', () => a28RibbonRowsShareWeights(verdicts, skeletonData === null ? null : loadedMeshFacts(), input.rig));
-
-  // --- A29: inward travel stops where the two masses meet ------------------
-  check('A29_STROKE_WITHIN_CONTACT_DEPTH', () => a29StrokeWithinContactDepth(verdicts, rawBoneTimelines(raw), input));
-
-  // --- A30: inward travel stops where the drawn cover runs out -------------
-  check('A30_STROKE_WITHIN_CAP_CONTAINMENT', () => a30StrokeWithinCapContainment(verdicts, rawBoneTimelines(raw), input));
-
-  // --- A51: the bones a rig declares to share an axis lie along it ---------
-  check('A51_BONES_LIE_ALONG_THEIR_DECLARED_AXIS', () =>
-    skeletonData === null ? skip('A51_BONES_LIE_ALONG_THEIR_DECLARED_AXIS', SKIP_NO_SKELETON) : a51BonesLieAlongTheirDeclaredAxis(verdicts, spineSetupWorld(skeletonData), input),
-  );
-
-  // --- A18: determinism ----------------------------------------------------
-  // The body is `./assertions/bodies/a18.ts` (issue #1060): the model document's clause, which the model side
-  // runs too, and the Spine pair's two clauses handed to it as this side's encoding findings, in their order.
-  // Same vacuous-pass trap as A09: re-gating artifacts already on disk hands this assertion no second compile.
-  check('A18_DETERMINISTIC_EMIT', () => {
-    const again = input.reEmit;
-    const encoding =
-      again === undefined
-        ? []
-        : [
-            ...(again.skeletonText !== input.skeletonText ? ['recompiling produced a different skeleton.json'] : []),
-            ...(again.atlasText !== input.atlasText ? ['recompiling produced a different skeleton.atlas'] : []),
-          ];
-    a18DeterministicEmit(verdicts, { again: again !== undefined, encoding, first: input.modelText, second: again?.modelText ?? '' });
-  });
-
-  // --- every assertion leaves a row ----------------------------------------
-  const reported = new Set<string>([
-    ...passed,
-    ...failures.map((f) => f.assertion),
-    ...skipped.map((s) => s.assertion),
-    ...profileSkipped.map((p) => p.assertion),
-  ]);
-  for (const name of ASSERTION_NAMES) {
-    if (reported.has(name)) continue;
-    const kind = ASSERTION_KIND[name];
-    if (kind !== 'validity' && !kindRunsUnder(kind, profile)) profileSkipped.push({ assertion: name, kind });
-    else if (!roundTrip) skip(name, SKIP_NO_SKELETON);
-    else {
-      fail(
-        name,
-        'the assertion left no row: its body was never reached, and the round trip that would explain that ' +
-          'succeeded. A guard above returned before the call — find it and make it a SKIP naming what was absent',
-      );
-    }
-  }
-
-  return { failures, passed, skipped, profileSkipped, profile, stats };
-}
-
-/**
- * Decode a weighted mesh's `vertices` run into per-vertex (boneIndex, weight).
- *
- * The encoding carries no marker at all — weighted versus unweighted is decided
- * by a length comparison — so every assertion that talks
- * about weights has to walk the run itself.
- */
-function meshWeightsOf(mesh: MeshAttachment): Array<Array<{ bone: number; weight: number }>> {
-  const out: Array<Array<{ bone: number; weight: number }>> = [];
-  if (!mesh.bones) return out;
-  let bi = 0;
-  let vi = 0;
-  while (bi < mesh.bones.length) {
-    const boneCount = mesh.bones[bi++];
-    const vertex: Array<{ bone: number; weight: number }> = [];
-    for (let n = 0; n < boneCount; n++, bi++, vi += 3) {
-      vertex.push({ bone: mesh.bones[bi], weight: mesh.vertices[vi + 2] });
-    }
-    out.push(vertex);
-  }
-  return out;
+  return runChecks(input, suppliers, ASSERTION_NAMES);
 }
 
 export function atlasDirOf(atlasPath: string): string {
   return dirname(resolve(atlasPath));
-}
-
-// ---------------------------------------------------------------------------
-// skeletonValues — the round trip read as VALUES rather than as assertions
-// ---------------------------------------------------------------------------
-
-/**
- * One value the parser read out of a skeleton file, at a path that names it.
- *
- * `bones/hip/setup/rotation`, `skins/default/head/head/regionUVs/12`,
- * `animations/walk/RotateTimeline/bone:hip/key/3/v1`. Numbers stay numbers so
- * that a comparison can state a tolerance; everything else — a blend mode the
- * runtime holds as an enum, an attachment name, a boolean, an absent object —
- * is a string, and is compared exactly.
- */
-export interface SkeletonValue {
-  /** Stable, name-keyed, and never an index into an emitted array (issue #45). */
-  path: string;
-  value: number | string;
 }
 
 /**
@@ -2014,143 +924,9 @@ function timelineKey(timeline: Timeline, data: ReturnType<SkeletonJson['readSkel
   return `${kind}/skeleton`;
 }
 
-/**
- * Every value a skeleton file carries, as the **parser** understands it.
- *
- * ## Why this is here and not in `diff.ts`
- *
- * `diff` compares structure over raw JSON and says so in its own header:
- * *"Pure JSON reading — no spine-core, no filesystem."* Comparing the values
- * inside that structure needs the format's per-field defaults — `time` absent
- * is 0, `scaleX` absent is 1, a physics key's `value` absent is 0 but its `mix`
- * is 1 — and a second spelling of those inside the gate is exactly what this
- * repository refuses (CLAUDE.md, *The compiler never invents a value*). So the
- * defaults are taken from the one reader that owns them, which means the
- * runtime, which means this file: `CLAUDE.md`'s *Conventions* names the three
- * modules allowed to link spine-core and `src/validate.ts` is the one that
- * "owns the round trip". `src/bonedist.ts` is the precedent for the other half
- * — an instrument that needs the runtime and reaches it through `render.ts`
- * rather than linking it itself. `diff.ts` compares what this returns.
- *
- * ## What it covers
- *
- * Everything on `SkeletonData` that is not on the skip list above: the header
- * and stage, every bone's setup pose and `length`, every slot's colours, blend
- * and setup attachment, every attachment in every skin (a region's offsets,
- * rotation, scale and size; a mesh's vertices, weights, `regionUVs`,
- * triangles, hull and edges; a bounding box's, path's and clipping shape's
- * vertices), every constraint's pose, flags and modes — a transform's offsets
- * and its property map, each entry by its class, and a slider's property by its
- * class (issue #1084) — every event's payload, and for
- * every timeline every frame — time and values, from the runtime's own
- * `getFrameEntries()` — its curve type and Bezier samples, and its deform
- * vertices, attachment names, draw orders and event payloads.
- *
- * ## What it does not
- *
- * - **`version` and `hash`.** The rig spec has no field for either; `ingest`
- *   reports them as `HEADER_REDERIVED` and `HEADER_BOOKKEEPING` findings, and
- *   a rebuild restating the runtime rigc links is the whole reason the corpus
- *   gate is `diff` at 1.000 rather than a byte comparison (`docs/INGEST.md`
- *   §2.3). They are named here so that skipping them is a decision a reader
- *   can see rather than an omission.
- * - **Anything below one float32 step.** `spine-core` stores frames, curves and
- *   vertices in `Float32Array`, so two values that round to the same float32
- *   are equal to this walk whatever the file says. The comparison's tolerance
- *   states that bound rather than hiding it.
- * - **A Bezier's control points as such.** The parser samples them into
- *   `curves` (`setBezier`), so what is compared is the sampled curve; a moved
- *   handle moves the samples, but by a different amount than it moved the
- *   handle.
- */
 export function skeletonValues(skeletonText: string, atlasText: string): SkeletonValue[] {
   const data = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText))).readSkeletonData(
     JSON.parse(skeletonText),
   );
-  const out: SkeletonValue[] = [];
-  const header = data as unknown as Record<string, unknown>;
-  for (const field of ['x', 'y', 'width', 'height', 'referenceScale', 'fps', 'imagesPath', 'audioPath', 'name']) {
-    pushValue(header[field], `skeleton/${field}`, out, 1);
-  }
-  for (const bone of data.bones) {
-    const at = `bones/${bone.name}`;
-    const rec = bone as unknown as Record<string, unknown>;
-    for (const key of Object.keys(rec).sort()) {
-      if (notAValue('BoneData', key) || key === 'name') continue;
-      pushValue(rec[key], `${at}/${key === 'setupPose' ? 'setup' : key}`, out, 1);
-    }
-  }
-  for (const slot of data.slots) {
-    const at = `slots/${slot.name}`;
-    const rec = slot as unknown as Record<string, unknown>;
-    for (const key of Object.keys(rec).sort()) {
-      if (notAValue('SlotData', key) || key === 'name') continue;
-      pushValue(rec[key], `${at}/${key === 'setupPose' ? 'setup' : key}`, out, 1);
-    }
-  }
-  for (const skin of data.skins) {
-    const at = `skins/${skin.name}`;
-    pushValue(skin.color, `${at}/color`, out, 1);
-    pushValue(skin.bones, `${at}/bones`, out, 1);
-    pushValue(skin.constraints, `${at}/constraints`, out, 1);
-    for (const [slotIndex, held] of skin.attachments.entries()) {
-      if (held === undefined || held === null) continue;
-      const slot = data.slots[slotIndex]?.name ?? `#${slotIndex}`;
-      const byName = held as unknown as Record<string, unknown>;
-      for (const placeholder of Object.keys(byName).sort()) {
-        const attachment = byName[placeholder] as Record<string, unknown>;
-        const where = `${at}/${slot}/${placeholder}`;
-        // The attachment's TYPE, which is the one thing reflection cannot see:
-        // a region and a mesh differ in their fields, and a walk that only read
-        // the fields would call a swap a pile of unpaired paths rather than a
-        // kind that changed.
-        pushValue(attachment.constructor?.name ?? '(unknown)', `${where}/kind`, out, 1);
-        pushValue(attachment, where, out, 0);
-      }
-    }
-  }
-  for (const constraint of data.constraints) {
-    const at = `constraints/${constraint.constructor?.name ?? '(unknown)'}:${constraint.name}`;
-    pushValue(constraint.constructor?.name ?? '(unknown)', `${at}/kind`, out, 1);
-    pushValue(constraint, at, out, 0);
-  }
-  for (const event of data.events) pushValue(event, `events/${event.name}`, out, 0);
-  for (const animation of data.animations) {
-    const at = `animations/${animation.name}`;
-    pushValue(animation.duration, `${at}/duration`, out, 1);
-    // Timelines are grouped by their key and numbered within the group, so that
-    // two timelines a runtime distinguishes by object identity — one deform per
-    // skin over the same slot and attachment — still pair up in file order
-    // rather than colliding on one path.
-    const grouped = new Map<string, Timeline[]>();
-    for (const timeline of animation.timelines) {
-      const key = timelineKey(timeline, data);
-      const held = grouped.get(key);
-      if (held === undefined) grouped.set(key, [timeline]);
-      else held.push(timeline);
-    }
-    for (const key of [...grouped.keys()].sort()) {
-      const group = grouped.get(key) ?? [];
-      for (const [n, timeline] of group.entries()) {
-        const where = `${at}/${key}${group.length > 1 ? `#${n}` : ''}`;
-        // The frames, split into time and values by the runtime's own count of
-        // entries per frame rather than by a table of what each timeline kind
-        // keys. Entry 0 is the time for every timeline spine-core defines.
-        const entries = timeline.getFrameEntries();
-        for (let i = 0; i < timeline.frames.length; i++) {
-          const slot = i % entries;
-          pushValue(timeline.frames[i], `${where}/key/${Math.floor(i / entries)}/${slot === 0 ? 'time' : `v${slot}`}`, out, 1);
-        }
-        const rec = timeline as unknown as Record<string, unknown>;
-        for (const field of Object.keys(rec).sort()) {
-          if (notAValue(timeline.constructor?.name ?? '', field) || field === 'frames') continue;
-          // The owner is in the path already; comparing the index as well would
-          // report one reordering twice, in a measure that is not about order.
-          if (field === 'boneIndex' || field === 'slotIndex' || field === 'constraintIndex') continue;
-          pushValue(rec[field], `${where}/${field}`, out, 1);
-        }
-      }
-    }
-  }
-  return out;
+  return loadedValues(data, timelineKey);
 }

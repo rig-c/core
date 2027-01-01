@@ -39,6 +39,7 @@
  */
 import { CORE_REGION_KINDS, CoreInputError, readModel, shownRow, type CompiledDocument } from '../../core/index.ts';
 import { documentPageLookup, frameRegionName, readUvSequences } from '../../core/uvs.ts';
+import { uvSequenceOf } from '../../core/uvs/sequences.ts';
 import type { AssertionKind } from '../kinds.ts';
 import { rigSectionProblems } from './declared.ts';
 import type { Verdicts } from '../harness.ts';
@@ -101,7 +102,7 @@ export function regionNamesOf(read: ReadDocument): Array<{ where: string; names:
       for (const [placeholder, record] of Object.entries(table)) {
         if (!CORE_REGION_KINDS.has(record.kind)) continue;
         const path = shownRow({ skin: skin.name, placeholder, record }).path as string;
-        const series = sequences.get(`${skin.name}/${slot}/${placeholder}`);
+        const series = uvSequenceOf(sequences, skin.name, slot, placeholder);
         const names = series === undefined ? [path] : Array.from({ length: series.count }, (_, i) => frameRegionName(path, series, i));
         out.push({ where: `skin "${skin.name}" slot "${slot}" placeholder "${placeholder}"`, names, atlasNull: record.kind === 'region' && record.atlas === null });
       }

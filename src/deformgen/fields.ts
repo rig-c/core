@@ -8,6 +8,23 @@ export function deformFields(where: string, CompileError: new (message: string, 
     return Object.hasOwn(values, i) ? values[i] : undefined;
   }
 
+  /** A prototype value would disappear on the spec's JSON round trip. */
+  function refuseInherited(value: object, key: string, prefix = ''): void {
+    if (!Object.hasOwn(value, key) && key in value) {
+      throw new CompileError(`${where}: transform field "${prefix}${key}" is inherited; state it as an own property`, 'CE_DEFORM_FIELD_INHERITED');
+    }
+  }
+
+  function statedField<T extends object, K extends Extract<keyof T, string>>(value: T, key: K, prefix = ''): T[K] {
+    refuseInherited(value, key, prefix);
+    return value[key];
+  }
+
+  function optionalBoolean(value: unknown, field: string): boolean | undefined {
+    if (value === undefined || typeof value === 'boolean') return value;
+    throw new CompileError(`${where}: transform field "${field}" is ${JSON.stringify(value)}; it is true or false`, 'CE_DEFORM_FIELD_BOOLEAN');
+  }
+
   /** One required finite number, refused by field name rather than compiled as a NaN. */
   function num(value: unknown, field: string): number {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -86,7 +103,7 @@ export function deformFields(where: string, CompileError: new (message: string, 
     num(to - from, name);
   }
 
-  return { where, CompileError, num, pair, axes, checkSamples, setupCount, checkEnvelopeWeights, checkSpan };
+  return { where, CompileError, refuseInherited, statedField, optionalBoolean, num, pair, axes, checkSamples, setupCount, checkEnvelopeWeights, checkSpan };
 }
 
 export type Fields = ReturnType<typeof deformFields>;

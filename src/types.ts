@@ -14,7 +14,7 @@
  * Nothing else is an input, and the compiler never invents a value that is in
  * none of them.
  */
-import type { DeformTransformReport } from './deformgen.ts';
+import type { DeformTransformReport } from './types/deform-report.ts';
 import type { TurnCeiling } from './depth/ceiling.ts';
 import type { MeshKind } from './mesh/geometry.ts';
 import type { CompiledModel } from './model/records.ts';

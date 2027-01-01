@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildContourRig, contourRefusal, DEPTH_Z_SCALE, loadedContourMesh, type ContourBuild } from '../../support/contour-probes.ts';
 import { ROOT } from '../../support/root.ts';
+import { CompileError } from '../../../src/errors.ts';
 import { buildGridMesh, signedArea } from '../../../src/mesh.ts';
 import { contourPointsOf, triangleFaults, type Say } from './shared.ts';
 
@@ -141,6 +142,29 @@ export function checkGrid(say: Say): ContourBuild {
           .map(([label, got, want]) => `${label}: expected "${want}", got ${got === null ? 'a clean compile' : got}`)
           .join(' | '),
     'the last of these is the one a shared message would get wrong: a grid runs out of sheet at the window corners and a contour at the silhouette, and an author sent to the wrong fix is worse off than one sent nowhere',
+  );
+
+  let overflow: CompileError | undefined;
+  try {
+    buildContourRig({ image: 'blob.png' }, {
+      // Both scales fit float32 and the determinant is near 1. The inverse
+      // still makes the first vertex's local x too large for the output file.
+      bones: [{ name: 'thin', parent: 'root', scaleX: 1e-38, scaleY: 1e38 }],
+      slots: [{ name: 'thin', bone: 'thin', attachment: 'grid' }],
+      attachments: {
+        thin: { grid: { type: 'mesh', image: 'blob.png', generator: { kind: 'grid', cols: 2, rows: 2 } } },
+      },
+    });
+  } catch (err) {
+    if (!(err instanceof CompileError)) throw err;
+    overflow = err;
+  }
+  say(
+    'GR04_A_GRID_BINDING_OUTSIDE_FLOAT32_IS_REFUSED_BEFORE_EMISSION',
+    overflow?.code === 'CE_COMPILE_VERTEX_BIND_VALUE_NONFINITE' &&
+      /vertex 0 binding 0 for bone "thin" has x=-\S+; required a finite float32 number/.test(overflow.message),
+    overflow?.message ?? 'the grid compiled with an overflowing bind coordinate',
+    'finite input scales can give an unrepresentable local vertex after the setup inverse, and the emitted JSON would otherwise carry null instead of its coordinate',
   );
 
   return gridBuild;

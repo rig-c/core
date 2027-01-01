@@ -9,20 +9,22 @@ export function turn(
   t: { degrees: number; about?: number; depth?: boolean; radius?: number; narrowing?: boolean },
   depth: readonly number[] | null,
 ): ModelReading {
-  const { CompileError, where, num, checkSamples } = fields;
+  const { CompileError, where, num, checkSamples, statedField, optionalBoolean } = fields;
   const { count, round } = samples;
-  const degrees = num(t.degrees, 'degrees');
-  const about = t.about === undefined ? undefined : num(t.about, 'about');
+  const degrees = num(statedField(t, 'degrees'), 'degrees');
+  const origin = statedField(t, 'about');
+  const about = origin === undefined ? undefined : num(origin, 'about');
   // -- which surface the turn is projected off (issue #382) --------------
   //
   // Two models, one closed form. A cylinder derives `z` from how far off
   // the axis a vertex sits; a depth map states it per vertex. Everything
   // below is shared, and the only difference is where `z` comes from — the
   // reason this is a branch on the input and not a second transform kind.
-  const fromDepth = t.depth === true;
-  if (fromDepth && t.radius !== undefined) {
+  const fromDepth = optionalBoolean(statedField(t, 'depth'), 'depth') === true;
+  const radiusValue = statedField(t, 'radius');
+  if (fromDepth && radiusValue !== undefined) {
     throw new CompileError(
-      `${where}: transform ${kind} states both "depth": true and a radius ${JSON.stringify(t.radius)}. They are ` +
+      `${where}: transform ${kind} states both "depth": true and a radius ${JSON.stringify(radiusValue)}. They are ` +
         'two answers to how far forward each vertex sits — a cylinder derives it, a map states it — and a key ' +
         'carrying both leaves a reader unable to say which one the output came from. Drop one.', 'CE_DEFORM_DEPTH_RADIUS_CONFLICT',
     );
@@ -42,13 +44,14 @@ export function turn(
       `${where}: transform ${kind} has ${depth.length} sampled depths for ${count} vertices`, 'CE_DEFORM_DEPTH_SAMPLE_COUNT',
     );
   }
-  const radius = fromDepth ? 0 : num(t.radius, 'radius');
+  const radius = fromDepth ? 0 : num(radiusValue, 'radius');
   if (!fromDepth && radius <= 0) {
     throw new CompileError(`${where}: transform ${kind} has radius ${radius}; it is the radius of the cylinder the part is painted on, so a positive number`, 'CE_DEFORM_RADIUS_POSITIVE');
   }
   if (fromDepth && depth !== null) checkSamples(depth, 'depth');
+  const narrowing = optionalBoolean(statedField(t, 'narrowing'), 'narrowing') !== false;
   return projectTurn(
-    samples, kind, degrees, about, t.narrowing !== false, radius, fromDepth ? depth : null,
+    samples, kind, degrees, about, narrowing, radius, fromDepth ? depth : null,
     (v, position, excess) => {
       throw new CompileError(
         `${where}: transform ${kind} has radius ${radius}, and vertex ${v} sits at ${kind === 'yaw' ? 'x' : 'y'}=` +

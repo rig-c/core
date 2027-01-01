@@ -7,15 +7,22 @@ import type { Samples } from './sampling.ts';
 const ENVELOPE_RAMP_FIELDS = ['axis', 'from', 'to', 'shape'] as const;
 
 export function envelopeFields(fields: Fields, envelope: unknown, setup: readonly number[]) {
-  const { CompileError, where, setupCount } = fields;
+  const { CompileError, where, setupCount, statedField } = fields;
   if (envelope === null || typeof envelope !== 'object' || Array.isArray(envelope)) {
     throw new CompileError(
       `${where}: transform field "envelope" is ${JSON.stringify(envelope)}; it is an object — a ramp ` +
         '`{ "axis", "from", "to", "shape" }` or a mask `{ "mask" }`', 'CE_DEFORM_ENVELOPE_OBJECT',
     );
   }
-  const e = envelope as Record<string, unknown>;
+  const raw = envelope as Record<string, unknown>;
   const count = setupCount(setup, 'setup', false);
+  const e = {
+    mask: statedField(raw, 'mask', 'envelope.'),
+    axis: statedField(raw, 'axis', 'envelope.'),
+    from: statedField(raw, 'from', 'envelope.'),
+    to: statedField(raw, 'to', 'envelope.'),
+    shape: statedField(raw, 'shape', 'envelope.'),
+  };
   const rampStated = ENVELOPE_RAMP_FIELDS.filter((f) => e[f] !== undefined);
   if (e.mask !== undefined && rampStated.length > 0) {
     throw new CompileError(

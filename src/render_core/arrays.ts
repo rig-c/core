@@ -46,9 +46,12 @@ export function keptPieceArrays(): PieceArrays {
   // Keyed on the placement's own object (one per region name, `documentPageLookup`/`atlasRegionLookup`) and the
   // document's UV array (or `null` for a region): both live as long as the poser, so a key is never a copy.
   const uvs = new WeakMap<object, Map<readonly number[] | null, number[]>>();
-  // Keyed by slot and attachment, and each list compared index for index before it is reused: a key names where
-  // a list was drawn, the comparison is what makes reusing it exact.
-  const triangles = new Map<string, number[][]>();
+  // A slot and attachment can draw several topologies. Compare each new source
+  // index by index, then remember the match while that frozen source recurs.
+  const triangles = new Map<string, {
+    lists: number[][];
+    last?: { source: readonly number[]; kept: number[] };
+  }>();
   return {
     uvs: (found) => {
       let byArt = uvs.get(found.found);
@@ -66,22 +69,25 @@ export function keptPieceArrays(): PieceArrays {
     },
     triangles: (drawn) => {
       const key = `${drawn.slot}\u0000${drawn.attachment}`;
-      let lists = triangles.get(key);
-      if (lists === undefined) {
-        lists = [];
-        triangles.set(key, lists);
+      let entry = triangles.get(key);
+      if (entry === undefined) {
+        entry = { lists: [] };
+        triangles.set(key, entry);
       }
       const wanted = drawn.triangles;
+      // The raw poser hands out the same frozen source each frame.
+      if (entry.last?.source === wanted) return entry.last.kept;
       const equal = (list: readonly number[]): boolean => {
         if (list.length !== wanted.length) return false;
         for (let i = 0; i < list.length; i++) if (list[i] !== wanted[i]) return false;
         return true;
       };
-      let kept = lists.find(equal);
+      let kept = entry.lists.find(equal);
       if (kept === undefined) {
         kept = [...wanted];
-        lists.push(kept);
+        entry.lists.push(kept);
       }
+      if (Object.isFrozen(wanted)) entry.last = { source: wanted, kept };
       return kept;
     },
   };

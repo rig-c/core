@@ -63,8 +63,26 @@ export function computeVertices(
     const xs = at.bindingX;
     const ys = at.bindingY;
     const weights = at.bindingWeights;
+    if (!hasDeform) {
+      let n = 0;
+      for (let v = 0; v < counts.length; v++) {
+        let wx = 0;
+        let wy = 0;
+        const end = n + counts[v];
+        for (; n < end; n++) {
+          const b = bones[n] * WORLDS;
+          const weight = weights[n];
+          const x = xs[n];
+          const y = ys[n];
+          wx += (x * W[b + W_A] + y * W[b + W_B] + W[b + W_X]) * weight;
+          wy += (x * W[b + W_C] + y * W[b + W_D] + W[b + W_Y]) * weight;
+        }
+        out[o++] = wx;
+        out[o++] = wy;
+      }
+      continue;
+    }
     const deformOffset = at.deformOffset;
-    const afterWeights = hasDeform && deformAfterWeights;
     let n = 0;
     for (let v = 0; v < counts.length; v++) {
       let wx = 0;
@@ -73,14 +91,16 @@ export function computeVertices(
       for (; n < end; n++) {
         const b = bones[n] * WORLDS;
         const weight = weights[n];
-        // The pair belongs to this influence, before its transform and weight, never to the logical vertex.
-        const x = hasDeform ? xs[n] + deform[deformOffset + n * 2] : xs[n];
-        const y = hasDeform ? ys[n] + deform[deformOffset + n * 2 + 1] : ys[n];
-        if (afterWeights) {
-          wx += (xs[n] * W[b + W_A] + ys[n] * W[b + W_B] + W[b + W_X]) * weight + deform[deformOffset + n * 2];
-          wy += (xs[n] * W[b + W_C] + ys[n] * W[b + W_D] + W[b + W_Y]) * weight + deform[deformOffset + n * 2 + 1];
+        // Each deform pair belongs to an influence. Normally it offsets the local coordinates.
+        const dx = deform[deformOffset + n * 2];
+        const dy = deform[deformOffset + n * 2 + 1];
+        if (deformAfterWeights) {
+          wx += (xs[n] * W[b + W_A] + ys[n] * W[b + W_B] + W[b + W_X]) * weight + dx;
+          wy += (xs[n] * W[b + W_C] + ys[n] * W[b + W_D] + W[b + W_Y]) * weight + dy;
           continue;
         }
+        const x = xs[n] + dx;
+        const y = ys[n] + dy;
         wx += (x * W[b + W_A] + y * W[b + W_B] + W[b + W_X]) * weight;
         wy += (x * W[b + W_C] + y * W[b + W_D] + W[b + W_Y]) * weight;
       }

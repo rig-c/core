@@ -4,6 +4,10 @@ import { CompileError } from '../errors.ts';
 const FLOAT32_SCRATCH = new Float32Array(1);
 const FLOAT32_BITS = new Uint32Array(FLOAT32_SCRATCH.buffer);
 
+// Scaling a float32 by 10^d adds only the bits of 5^d to its significand.
+// Through d = 12 that is at most 24 + 28 bits, so even a half tie is exact.
+const DECIMAL_FACTORS = [1, 10, 100, 1000, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12];
+
 /**
  * Every emitted number: the double whose text is the **shortest decimal that
  * names the number's float32** — the precision the format carries and the text
@@ -35,8 +39,9 @@ const FLOAT32_BITS = new Uint32Array(FLOAT32_SCRATCH.buffer);
  * than assumed: over the twelve example exports a rebuild reproduces the
  * editor's text on every number (`IG73` in `selftest.ts` holds it there), and
  * the two a round-half-up tie-break gets wrong (`-1897.4062`, `-1.6289062`,
- * both exactly half-way between two candidates) are why the tie clause is here. The distance is compared in exact
- * integer arithmetic, because two decimals equidistant from a float are not
+ * both exactly half-way between two candidates) are why the tie clause is here.
+ * Compare distances before rounding the candidates to doubles, using exact
+ * scaling or integer arithmetic, because two decimals equidistant from a float are not
  * reliably equidistant once each has been rounded to a double.
  *
  * ⚠️ **A computed value takes this too, not only a carried one.** `55 / 0.4` is
@@ -55,6 +60,41 @@ export function f32(n: number): number {
   const f = Math.fround(n);
   if (f === 0 || !Number.isFinite(f)) return f === 0 ? 0 : f;
   const magnitude = Math.abs(f);
+  // Through 2^24 every integer is a distinct float. Beyond it even an
+  // integer can have a shorter name (33554448 is written as 33554450).
+  if (magnitude <= 2 ** 24) {
+    if (Number.isInteger(f)) return f;
+
+    // A non-integer's shortest name is on the coarsest decimal grid that
+    // round-trips. Each finer grid contains the previous one, so we can
+    // binary-search the number of decimal places. Zero marks no match.
+    let lo = 1;
+    let hi = DECIMAL_FACTORS.length - 1;
+    let best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const factor = DECIMAL_FACTORS[mid];
+      const scaled = magnitude * factor;
+      const lower = Math.floor(scaled);
+      // Division rounds each exact decimal to the same double as parsing it.
+      // Check both sides: the float's interval can be asymmetric.
+      const down = lower / factor;
+      const up = (lower + 1) / factor;
+      const below = Math.fround(down) === magnitude;
+      const above = Math.fround(up) === magnitude;
+      if (below || above) {
+        const fraction = scaled - lower;
+        const chooseDown = below && (!above || fraction < 0.5 || (fraction === 0.5 && lower % 2 === 0));
+        best = chooseDown ? down : up;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    if (best !== 0) return f < 0 ? -best : best;
+  }
+
+  // Large integers and fractions needing more than twelve decimal places.
   const sign = f < 0 ? '-' : '';
   for (let p = 1; p <= 9; p++) {
     const [mantissa, exponent] = magnitude.toExponential(p - 1).split('e');

@@ -156,6 +156,12 @@ export function checkFloat32(say: Say, work: string): void {
     const rows: ReadonlyArray<readonly [string, number, number]> = [
       ['decimal tie, positive', 1897.40625, 1897.4062],
       ['decimal tie, negative', -1.62890625, -1.6289062],
+      ['decimal tie, round up to even', 1897.46875, 1897.4688],
+      ['twelve decimal places', 1.2345678e-5, 1.2345678e-5],
+      ['thirteen decimal places', 1.1111111e-6, 1.1111111e-6],
+      ['asymmetric interval', 2 ** -96, 1.2621775e-29],
+      ['last consecutive integer', 2 ** 24, 2 ** 24],
+      ['integer with a shorter decimal', 33554448, 33554450],
       ['binary tie, lower even', 1 + 2 ** -24, 1],
       ['binary tie, upper even', 1 + 3 * 2 ** -24, 1.0000002],
       ['positive zero', 0, 0],

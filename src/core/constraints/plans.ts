@@ -111,30 +111,65 @@ function subtreesOf(state: SolverState): ReadonlyArray<readonly number[]> {
   return lists;
 }
 
-/** After a constraint: the bones it moved in world space read back into local values, and every bone below one it moved posed again (the header's update order). */
+function markVisit(words: Uint32Array, positions: readonly number[]): void {
+  for (const index of positions) words[index >>> 5] |= 1 << (index & 31);
+}
+
+function reposeAt(state: SolverState, k: number, below: Set<string>, changed: readonly string[], inWorld: readonly string[]): void {
+  const b = state.bones[k];
+  // Inactive parents propagate only when the constraint moved them (issue #979).
+  if (b.parent !== undefined && below.has(b.parent) && (!state.rules.inactiveHoldsItsWorld || state.active.has(b.parent) || changed.includes(b.parent))) below.add(b.name);
+  if (below.has(b.name) && !inWorld.includes(b.name)) poseBone(state, b);
+}
+
+/** After a constraint, read back its world targets, then pose the affected bones in solver order. */
 export function repose(state: SolverState, changed: readonly string[], inWorld: readonly string[]): void {
   for (const name of inWorld) {
     const b = bone(state, name);
     localFromWorld(b, parentWorld(state, b), state.world.get(name) as CoreWorld, state.rules);
   }
-  // `changed` and `inWorld` are a constraint's few bones: read as they are rather than copied into sets on each of a walk's passes (issue #1134).
-  const moved = changed;
-  const below = new Set(changed);
-  const keep = inWorld;
-  // A bone joins `below` only through its parent, so the bones that can are the moved bones' subtrees: the walk visits those, in bone order (issue
-  // #1179), where it visited every bone from the first one moved (issue #1134) — the bones it no longer visits are the ones whose parent `below`
-  // could never hold, so each bone it does visit reads the same `below`, and is posed again in the same order.
+  if (changed.length === 0) return;
+
   const subtrees = subtreesOf(state);
-  const lists: Array<readonly number[]> = [];
+  let first: readonly number[] | undefined;
+  let words: Uint32Array | undefined;
+  let firstWord = 0;
+  let lastWord = 0;
   for (const name of changed) {
     const at = state.index.get(name);
-    if (at !== undefined) lists.push(subtrees[at]);
+    if (at === undefined) continue;
+    const positions = subtrees[at];
+    if (first === undefined) {
+      first = positions;
+      continue;
+    }
+    if (positions === first) continue;
+    if (words === undefined) {
+      words = new Uint32Array(Math.ceil(state.bones.length / 32));
+      markVisit(words, first);
+      firstWord = first[0] >>> 5;
+      lastWord = first[first.length - 1] >>> 5;
+    }
+    markVisit(words, positions);
+    firstWord = Math.min(firstWord, positions[0] >>> 5);
+    lastWord = Math.max(lastWord, positions[positions.length - 1] >>> 5);
   }
-  const visit = lists.length === 1 ? lists[0] : [...new Set(lists.flat())].sort((x, y) => x - y);
-  for (const k of visit) {
-    const b = state.bones[k];
-    // Not through an inactive bone the constraint did not move itself (issue #979): the bones below it keep what the constraints wrote into them.
-    if (b.parent !== undefined && below.has(b.parent) && (!state.rules.inactiveHoldsItsWorld || state.active.has(b.parent) || moved.includes(b.parent))) below.add(b.name);
-    if (below.has(b.name) && !keep.includes(b.name)) poseBone(state, b);
+
+  if (first === undefined) return;
+  const below = new Set(changed);
+  if (words === undefined) {
+    // One subtree needs neither a bitset nor a scan through unrelated bones.
+    for (const k of first) reposeAt(state, k, below, changed, inWorld);
+    return;
+  }
+
+  // Visit each union member once, in ascending index order, including bit 31.
+  for (let word = firstWord; word <= lastWord; word++) {
+    let bits = words[word];
+    while (bits !== 0) {
+      const bit = bits & -bits;
+      reposeAt(state, word * 32 + 31 - Math.clz32(bit), below, changed, inWorld);
+      bits ^= bit;
+    }
   }
 }

@@ -20,7 +20,7 @@ import {
 import { CoreInputError, readModel, underSkin } from '../../../../src/core/index.ts';
 import { type RegionPoser } from '../../../../src/core/vertices.ts';
 import { GATE_BLOCKS, gateBuilt, rawCensusLines } from '../../../../tools/core_gate.ts';
-import { poseRawAnimation, poseRawSetup, type RawPose } from '../../../../src/core/raw.ts';
+import { poseRawAnimation, poseRawAnimationEach, poseRawLoopEach, poseRawSetup, type RawPose, type RawReset } from '../../../../src/core/raw.ts';
 import { type CoreContext } from '../context.ts';
 import { type runCoSetup } from '../co-setup.ts';
 
@@ -215,6 +215,47 @@ export function runOracle(
       ok,
       probeDetail(ok, probes, 'an unknown animation, a negative step and skins disagreeing under the merged view refused by name; two steps walked three poses at the running sum; an attachment colour, a hull and a sequence\'s setup frame kept, and a five-digit colour, a hull past the vertices and a setup frame past the series each refused naming the field'),
       'issue #966: the render forms its tint from the attachment colour and draws the frame a sequence shows, which the core did not retain; a construct the core leaves out is a refusal, never a pose with a block missing',
+    );
+  }
+
+  // No springs here. A bad clock must be refused even when no constraint reads it.
+  if (parent) {
+    const probes: string[] = [];
+    const anim = '__proto__';
+    const doc = readModel(modelOf({
+      bones: [{ name: 'root' }], slots: [], skins: [],
+      animations: [{ name: anim, duration: 0, bones: [], slots: [], constraints: { ik: [], transform: [], path: [], physics: [], slider: [] }, attachments: [], drawOrder: [], events: [] }],
+    }));
+    const refuse = (run: () => void, why: string) => {
+      try {
+        run();
+        probes.push(`accepted input requiring "${why}"`);
+      } catch (err) {
+        if (!(err instanceof CoreInputError) || !err.message.includes(why)) probes.push(`expected "${why}", got ${String(err)}`);
+      }
+    };
+    refuse(() => poseRawAnimation(doc, anim, [], {}, 'unknown' as RawReset), 'reset is "unknown"');
+    refuse(() => poseRawAnimation(doc, anim, [Number.MAX_VALUE, Number.MAX_VALUE]), 'track time is Infinity');
+    for (const each of [poseRawAnimationEach, poseRawLoopEach]) {
+      const seen: number[] = [];
+      const walk = (clock: (dt: number) => number) => {
+        seen.length = 0;
+        each(doc, anim, [1, 2], {}, 'setup', (p) => seen.push(p.trackTime), clock);
+      };
+      walk(() => 0);
+      if (seen.join() !== '0,1,3') probes.push(`${each.name} stopped the track on a frozen physics clock: ${seen}`);
+      refuse(() => walk(2 as unknown as (dt: number) => number), 'clock is number');
+      for (const bad of [NaN, Infinity, -1]) {
+        refuse(() => walk((dt) => dt === 1 ? dt : bad), `clock moved the physics by ${bad} for a step of 2`);
+        if (seen.join() !== '0,1') probes.push(`${each.name} visited [${seen}] with a clock returning ${bad} on step two`);
+      }
+      refuse(() => walk(() => Number.MAX_VALUE), 'physics time is Infinity');
+    }
+    say(
+      'CR17_RAW_WALKS_REFUSE_INVALID_RESETS_CLOCKS_AND_OVERFLOW_BEFORE_VISITING_A_BAD_POSE',
+      probes.length === 0,
+      probeDetail(probes.length === 0, probes, 'held and looping walks advance on a frozen physics clock and refuse a bad reset, clock or time overflow'),
+      'A raw pose must have finite time even on a document with no physics constraints.',
     );
   }
 

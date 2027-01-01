@@ -115,4 +115,37 @@ export function runtimePoseInputCases(say: Say): void {
   }
   say('RP76_RUNTIME_REFUSES_PHYSICS_ORIGIN_OVERFLOW_ATOMICALLY', movementFaults,
     'finite movement operands overflow a later translated origin and a scoped rotated origin; both springs match a witness after refusal and a zero rotation');
+
+  const coldModel = compileRuntime(underNoSkin(readModel(probeModel({
+    bones: [{ name: 'root', x: 7 }],
+    constraints: [{ kind: 'physics', name: 'spring', bone: 'root', x: 1, fps: 60 }],
+    events: [{ name: 'zero' }],
+    animations: [{
+      name: 'walk', duration: 1, events: [{ time: 0, name: 'zero' }],
+      bones: [{ name: 'root', timelines: [{ name: 'translatex', keys: [{ time: 0, value: 3 }, { time: 1, value: 8 }] }] }],
+    }],
+  }))));
+  let reject = true;
+  const cold = new RuntimePose(coldModel, { clock: dt => reject ? NaN : dt });
+  const clean = new RuntimePose(coldModel);
+  for (const p of [cold, clean]) {
+    p.setupPose();
+    p.setAnimation('walk');
+  }
+  const coldFaults: string[] = [];
+  expectRefusal(coldFaults, () => cold.step(0.125), 'step: physics clock moved by NaN');
+  if (cold.trackTime !== 0 || cold.time !== 0 || cold.physicsTime !== 0 ||
+      cold.events.length !== 0 || !cold.world.every((value, i) => Object.is(value, clean.world[i]))) {
+    coldFaults.push('a refused first step exposed the initial animation frame or delivered its time-zero event');
+  }
+  reject = false;
+  cold.step(0.125);
+  clean.step(0.125);
+  if (cold.trackTime !== clean.trackTime || cold.time !== clean.time || cold.physicsTime !== clean.physicsTime ||
+      !cold.world.every((value, i) => Object.is(value, clean.world[i])) ||
+      clean.events.length !== 1 || cold.events.length !== 1 || cold.events[0] !== clean.events[0]) {
+    coldFaults.push('retry after a refused first step differed from a clean first step');
+  }
+  say('RP77_RUNTIME_REFUSES_A_COLD_STEP_BEFORE_EXPOSING_ITS_RESET_FRAME', coldFaults,
+    'a NaN clock result leaves setup world, all three clocks and the event list intact; the valid retry matches a clean first step and delivers the zero-time event once');
 }

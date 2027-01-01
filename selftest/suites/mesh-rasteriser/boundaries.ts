@@ -1,6 +1,9 @@
 import { reportCase } from '../../support/report.ts';
 import { MeshError, rasteriseTriangles } from '../../../src/mesh.ts';
 import { artRastersOf, stepRastersOf } from '../../../src/meshrasters.ts';
+import { bilinear, bilinearChannels, rasterisePiece } from '../../../src/render_shared/raster.ts';
+import type { Mesh, Piece, Quad } from '../../../src/render_shared/pose.ts';
+import { Plate } from '../../../tools/plate.ts';
 
 /** Exercise the package entry directly, before mesh quality can validate the inputs for it. */
 export function rasterBoundaries(): number {
@@ -72,5 +75,49 @@ export function rasterBoundaries(): number {
   bad += reportCase('MR18_REFUSAL_PRESERVES_THE_LAST_READING_AND_CLIPPING', kept && !empty && !outside,
     `carried square intact ${kept}, degenerate covered ${empty}, off-grid covered ${outside}`,
     'a refused reading must leave the previous one available to carry, and a zero-area or clipped triangle still covers nothing');
-  return bad;
+  return bad + pieceBoundaries();
+}
+
+/** The colour sampler and piece reader have no coverage mask to validate their inputs. */
+function pieceBoundaries(): number {
+  const page = new Plate(1, 1);
+  page.set(0, 0, [20, 40, 80, 255]);
+  const quad: Quad = {
+    kind: 'region', slot: '__proto__', page: 'constructor', tint: [1, 1, 1, 1],
+    world: [0, 0, 0, 2, 2, 2, 2, 0], uvs: [0, 0, 0, 1, 1, 1, 1, 0],
+  };
+  const mesh: Mesh = { ...quad, kind: 'mesh', triangles: [0, 1, 2, 2, 3, 0] };
+  const misses: string[] = [];
+  let pixels = 0;
+  const draw = (piece: Piece, project = (x: number, y: number): [number, number] => [x, y]) => rasterisePiece(page, piece, project, { width: 2, height: 2 }, (_x, _y, ...rgba) => {
+    pixels++;
+    if (rgba.join() !== '20,40,80,255') misses.push(`unexpected sample [${rgba}]`);
+  });
+  const refuses = (read: () => unknown, fragment: string) => {
+    const before = pixels;
+    try {
+      read();
+      misses.push(`accepted input requiring ${fragment}`);
+    } catch (err) {
+      if (!(err instanceof Error && err.message.includes(fragment))) misses.push(`expected ${fragment}, got ${String(err)}`);
+    }
+    if (pixels !== before) misses.push(`emitted ${pixels - before} pixels before refusing ${fragment}`);
+  };
+  draw(quad);
+  draw(mesh);
+  draw({ ...mesh, triangles: [0, 1, 1] });
+  if (pixels !== 8) misses.push(`quad, mesh and degenerate triangle drew ${pixels} pixels, expected 4 + 4 + 0`);
+  refuses(() => draw({ ...mesh, triangles: [0, 1, 2, 0] }), 'index triplets');
+  for (const bad of [-1, 4, 1.5, NaN]) {
+    refuses(() => draw({ ...mesh, triangles: [0, 1, 2, 2, 3, bad] }), `triangles[5] is ${bad}`);
+  }
+  refuses(() => bilinear(page, NaN, 0), 'finite texel coordinates');
+  refuses(() => bilinearChannels(page, 0, Infinity), 'finite texel coordinates');
+  refuses(() => draw(quad, () => [NaN, 0]), 'finite pixel coordinates');
+  refuses(() => draw(mesh, () => [0, Infinity]), 'finite pixel coordinates');
+  refuses(() => draw({ ...quad, uvs: [0, 0, 0, 1, 1] }), 'finite texel coordinates');
+  refuses(() => draw({ ...mesh, uvs: [Infinity, 0, 0, 1, 1, 1, 1, 0] }), 'finite texel coordinates');
+  return reportCase('MR19_PIECES_REFUSE_BAD_TRIANGLES_AND_NONFINITE_SAMPLES', misses.length === 0,
+    misses.join(', ') || 'two solid squares drawn once each, degenerate triangle empty, malformed triples and non-finite samples refused',
+    'An invalid index silently loses a triangle and a non-finite tap can send NaN to the pixel consumer.');
 }

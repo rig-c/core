@@ -69,7 +69,7 @@ export function buildAnimations(
   // The model's animations, in the motion spec's order; `emitAnimations` keys
   // them in the editor's at assembly.
   const animations = new Map<string, CompiledAnimation>();
-  const declaredDurations: Record<string, number> = {};
+  const durations = new Map<string, number>();
   const slotNames = new Set(slots.map((s) => s.name));
   // Which slots an `rgba2` timeline may be keyed on: the model slots with a
   // `dark` — the slots the file is emitted from, which `emitSlots` writes each
@@ -82,7 +82,7 @@ export function buildAnimations(
   withMotionSource(() => {
     checkMotionGroups(motion);
     for (const [animName, anim] of Object.entries(motion.animations)) {
-      declaredDurations[animName] = anim.duration;
+      durations.set(animName, anim.duration);
       const slotTimelines = new Map<string, ModelTimelines>();
       const boneTimelines = new Map<string, ModelTimelines>();
       /**
@@ -437,5 +437,5 @@ export function buildAnimations(
     }
   });
 
-  return { animations, declaredDurations, deformTransforms, trackDerivations };
+  return { animations, declaredDurations: Object.fromEntries(durations), deformTransforms, trackDerivations };
 }

@@ -122,6 +122,27 @@ export function checkGroups(say: (name: string, ok: boolean, detail: string, why
     );
   }
 
+  {
+    const names = ['idle', '__proto__', 'constructor'];
+    const { result, refusal } = compileAnimationsProbe(Object.fromEntries(names.map((name) => [name, ANIMATIONS_PROBE_IDLE])));
+    const probes: string[] = [];
+    if (result === null) probes.push(refusal);
+    else {
+      const file = JSON.parse(result.skeletonText).animations;
+      for (const name of names) {
+        if (!Object.hasOwn(result.declaredDurations, name)) probes.push(`the duration table lost "${name}"`);
+        if (!Object.hasOwn(file, name)) probes.push(`the emitted animations lost "${name}"`);
+      }
+    }
+    const held = probes.length === 0;
+    say(
+      'MA1984_ANIMATION_NAMES_ARE_OWN_KEYS',
+      held,
+      probeDetail(held, probes, `the duration table and the emitted animation table both own [${names.join(', ')}]`),
+      'A09 cannot compare the declarations with the loaded animations if both tables silently drop the same name.',
+    );
+  }
+
   // --- MA04: the every-global physics timeline at the empty name, in its position --
   {
     const probes: string[] = [];

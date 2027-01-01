@@ -31,9 +31,7 @@ export const NAME_FOLDER = '/';
  * `5, leg_f_ik`.
  */
 export function keyedOrder(names: readonly string[]): string[] {
-  const keyed: Record<string, true> = {};
-  for (const name of names) keyed[name] = true;
-  return Object.keys(keyed);
+  return Object.keys(Object.fromEntries(names.map((name) => [name, true])));
 }
 
 /** A skin as far as its order reads it: its name and its table, keyed by slot. */

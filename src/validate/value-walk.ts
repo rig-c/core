@@ -1,4 +1,17 @@
-import type { SkeletonValue } from '../validate.ts';
+/**
+ * One value the parser read out of a skeleton file, at a path that names it.
+ *
+ * `bones/hip/setup/rotation`, `skins/default/head/head/regionUVs/12`,
+ * `animations/walk/RotateTimeline/bone:hip/key/3/v1`. Numbers stay numbers so
+ * that a comparison can state a tolerance; everything else — a blend mode the
+ * runtime holds as an enum, an attachment name, a boolean, an absent object —
+ * is a string, and is compared exactly.
+ */
+export interface SkeletonValue {
+  /** Stable, name-keyed, and never an index into an emitted array (issue #45). */
+  path: string;
+  value: number | string;
+}
 
 /**
  * Keys the walk below does not read, each with the reason it is not a value the
@@ -72,7 +85,7 @@ const VALUE_ON_THESE_OWNERS: Record<string, readonly string[]> = {
 
 /** Whether the walk leaves `key` out on an object of class `owner`. */
 export function notAValue(owner: string, key: string): boolean {
-  return key in NOT_A_VALUE_IN_THE_FILE && !(VALUE_ON_THESE_OWNERS[key] ?? []).includes(owner);
+  return Object.hasOwn(NOT_A_VALUE_IN_THE_FILE, key) && !(VALUE_ON_THESE_OWNERS[key] ?? []).includes(owner);
 }
 
 /**

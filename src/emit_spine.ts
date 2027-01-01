@@ -731,13 +731,12 @@ export function emitAnimations(
 ): Record<string, SpineAnimation> {
   const names = order([...animations.keys()]);
   const slotIndex = new Map(slots.map((slot, i) => [slot.name, i] as const));
-  const out: Record<string, SpineAnimation> = {};
-  for (const name of names) {
+  // Define own keys even when an animation is named __proto__, as in the duration table.
+  return Object.fromEntries(names.map((name) => {
     const animation = animations.get(name);
     if (animation === undefined) throw new CompileError(`internal: the animation order named "${name}", which is not in the model`, 'CE_EMIT_INTERNAL_ANIMATION_UNKNOWN');
-    out[name] = emitAnimation(animation, slotIndex);
-  }
-  return out;
+    return [name, emitAnimation(animation, slotIndex)] as const;
+  }));
 }
 
 // ---------------------------------------------------------------------------

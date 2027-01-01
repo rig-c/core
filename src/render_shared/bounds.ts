@@ -21,6 +21,7 @@ export function unionBounds(frameSets: Iterable<Frame[]>): { minX: number; minY:
   for (const frames of frameSets) {
     for (const frame of frames) {
       for (const piece of frame.pieces) {
+        if (piece.world.length % 2) throw new Error(`slot "${piece.slot}" has ${piece.world.length} world coordinates, expected x,y pairs`);
         for (let i = 0; i < piece.world.length; i += 2) {
           minX = Math.min(minX, piece.world[i]);
           maxX = Math.max(maxX, piece.world[i]);
@@ -65,6 +66,10 @@ export interface RegionTrim {
  * would be a scan per quad per frame.
  */
 export function regionTrim(page: Plate, quad: Quad, cache: Map<string, RegionTrim | null>): RegionTrim | null {
+  if (quad.uvs.length !== 8) throw new Error(`slot "${quad.slot}" has ${quad.uvs.length} UV values, expected four pairs`);
+  for (let i = 0; i < quad.uvs.length; i++) {
+    if (!Number.isFinite(quad.uvs[i])) throw new Error(`slot "${quad.slot}" uvs[${i}] is ${quad.uvs[i]}, expected a finite coordinate`);
+  }
   const [ubr, vbr, ubl, vbl, uul, vul] = [quad.uvs[0], quad.uvs[1], quad.uvs[2], quad.uvs[3], quad.uvs[4], quad.uvs[5]];
   const key = `${quad.page}|${ubr},${vbr},${ubl},${vbl},${uul},${vul}`;
   const seen = cache.get(key);
@@ -75,6 +80,7 @@ export function regionTrim(page: Plate, quad: Quad, cache: Map<string, RegionTri
   const ex = [(ubr - ubl) * page.width, (vbr - vbl) * page.height];
   const ey = [(uul - ubl) * page.width, (vul - vbl) * page.height];
   const det = ex[0] * ey[1] - ex[1] * ey[0];
+  if (!Number.isFinite(det)) throw new Error(`slot "${quad.slot}" UV determinant is ${det}, expected a finite area`);
   if (Math.abs(det) < 1e-9) {
     cache.set(key, null);
     return null;
@@ -108,7 +114,7 @@ export function regionTrim(page: Plate, quad: Quad, cache: Map<string, RegionTri
       if (t > maxT) maxT = t;
     }
   }
-  const trim = Number.isFinite(minS) ? { minS, minT, maxS, maxT } : null;
+  const trim = [minS, minT, maxS, maxT].every(Number.isFinite) ? { minS, minT, maxS, maxT } : null;
   cache.set(key, trim);
   return trim;
 }

@@ -1,3 +1,4 @@
+import { validationBoundaries } from './validation-boundaries.ts';
 import { ATLAS_EDIT_TWIN } from '../../support/atlas-fixture-probes.ts';
 import {
   gateProbeAtlas,
@@ -94,6 +95,7 @@ function rowOf(report: ReturnType<typeof validate>, name: string): string[] {
 }
 
 function runRoundTripReportCases(dirs: ProbeDirs, say: StaticRigCaseReporter): void {
+  validationBoundaries(say);
   // --- S09-S11: the report when the round trip throws (issue #568) ----------
   //
   // S01 and S04 check individual skips. S09–S11 check the full report after
@@ -108,7 +110,7 @@ function runRoundTripReportCases(dirs: ProbeDirs, say: StaticRigCaseReporter): v
   const torn = gateProbeAtlas(dirs, STATIC_MOTION, dropFirstAtlasPage, 'rig-play', ATLAS_EDIT_TWIN);
   const tornProbes = [
     ...(behind.length === 0
-      ? ['the roster read off `src/validate.ts` is EMPTY, so this case measured nothing at all']
+      ? ['the roster read off `src/validate/checks.ts` is EMPTY, so this case measured nothing at all']
       : []),
     ...ASSERTION_NAMES.flatMap((name) => {
       const where = rowOf(torn, name);
@@ -299,7 +301,7 @@ function runMissingSubjectCases(dirs: ProbeDirs, say: StaticRigCaseReporter): vo
 
   const vacuousProbes = [
     ...(quantified.length === 0
-      ? ['the roster read off `src/validate.ts` is EMPTY, so this case measured nothing at all']
+      ? ['the roster read off `src/validate/checks.ts` is EMPTY, so this case measured nothing at all']
       : []),
     ...ASSERTION_NAMES.flatMap((name) => {
       const where = rowOf(bare, name);

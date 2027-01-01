@@ -202,13 +202,25 @@ function modeMatrix(mode: CoreInheritMode, parent: CoreWorld, bone: ModelBone, a
   const scaleX = bone.scaleX ?? 1;
   const scaleY = bone.scaleY ?? 1;
   const rad = arithmetic.radiansPerDegree;
-  const p: M2 = [parent.a, parent.b, parent.c, parent.d];
   switch (mode) {
-    case 'normal':
-      return times(p, localFrame(arithmetic, rotation, shearX, shearY, scaleX, scaleY));
+    case 'normal': {
+      const { a, b, c, d } = parent;
+      if (arithmetic.rotationOnlyFrame) {
+        return times([a, b, c, d], localFrame(arithmetic, rotation, shearX, shearY, scaleX, scaleY));
+      }
+      // Same angles and products as frame and times, without their intermediate tuples.
+      const xAngle = (rotation + shearX) * rad;
+      const yAngle = (rotation + 90 + shearY) * rad;
+      const la = Math.cos(xAngle) * scaleX;
+      const lb = Math.cos(yAngle) * scaleY;
+      const lc = Math.sin(xAngle) * scaleX;
+      const ld = Math.sin(yAngle) * scaleY;
+      return [a * la + b * lc, a * lb + b * ld, c * la + d * lc, c * lb + d * ld];
+    }
     case 'onlyTranslation':
       return localFrame(arithmetic, rotation, shearX, shearY, scaleX, scaleY);
     case 'noRotationOrReflection': {
+      const p: M2 = [parent.a, parent.b, parent.c, parent.d];
       const xLengthSq = p[0] * p[0] + p[2] * p[2];
       let conformal: M2;
       let r: number;
@@ -228,6 +240,7 @@ function modeMatrix(mode: CoreInheritMode, parent: CoreWorld, bone: ModelBone, a
     }
     case 'noScale':
     case 'noScaleOrReflection': {
+      const p: M2 = [parent.a, parent.b, parent.c, parent.d];
       const [ux, uy] = noScaleDirection(p, rotation, rad);
       const flip = mode === 'noScale' && p[0] * p[3] - p[1] * p[2] < 0 ? -1 : 1;
       const turned: M2 = [ux, -uy * flip, uy, ux * flip];

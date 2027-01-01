@@ -16,6 +16,7 @@ import { checkTint } from './rig-spec/tint.ts';
 import { checkSkins } from './rig-spec/skins.ts';
 import { checkSeries } from './rig-spec/series.ts';
 import { checkConsumerMix } from './rig-spec/consumer-mix.ts';
+import { checkCompileBoundaries } from './rig-spec/compile-boundaries.ts';
 import { checkFrameSizes } from './rig-spec/frame-sizes.ts';
 import { RIG_MUTANTS } from './rig-spec/mutants.ts';
 
@@ -78,6 +79,7 @@ function runRigSuite(): number {
   bad += checkSkins();
   bad += checkSeries();
   bad += checkConsumerMix();
+  bad += checkCompileBoundaries(dir);
   bad += checkFrameSizes();
   return bad;
 }

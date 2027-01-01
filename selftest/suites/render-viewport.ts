@@ -19,6 +19,7 @@ import { Plate } from '../../tools/plate.ts';
 import { PASS_PROBE_DURATIONS, PASS_PROBE_SETS } from '../support/pass-probe-poses.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { runCli } from '../support/run-cli.ts';
+import { checkSpineRenderInput } from './render-viewport/spine-input.ts';
 
 // ---------------------------------------------------------------------------
 // render-viewport — a box given rather than fitted (issue #1414)
@@ -234,6 +235,7 @@ function runRenderViewportSuite(): number {
   }
   const fps = PROTOCOL_FPS;
   const probe = passThroughFixture();
+  checkSpineRenderInput(join(probe.dir, 'viewport_spine_input'), say);
   const pre: string[] = [];
   const dir = (name: string): string => join(probe.dir, `viewport_${name}`);
   const aBuild = dir('a_build');

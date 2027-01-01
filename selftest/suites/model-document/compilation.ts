@@ -123,7 +123,14 @@ export function checkCompilation(say: Say, probe: ReturnType<typeof modelDocumen
       if (clean.entry !== 'ok') probes.push(`with the emitter made to throw, compileModel threw: ${clean.entry}`);
       else if (clean.modelSha !== own) probes.push('with the emitter made to throw, compileModel\'s model spells another document than this tree\'s');
       if (!clean.compiled.includes('MD11_EMITTER_CALLED')) probes.push(`with the emitter made to throw, compile() read ${JSON.stringify(clean.compiled.slice(0, 160))}, not the emitter's error`);
-      const planted = run('entry-emits', ['  return {\n    model: { referenceScale, stage,', '  emitSkeleton({ referenceScale, stage, bones, slots, skins, constraints, events, animations }, header, EDITOR_ORDERS);\n  return {\n    model: { referenceScale, stage,']);
+      const planted = run('entry-emits', [
+        '  return withDroppedStates((droppedStates) => compileInto(opts, droppedStates));',
+        '  return withDroppedStates((droppedStates) => {\n' +
+          '    const built = compileInto(opts, droppedStates);\n' +
+          '    emitSkeleton(built.model, { ...built.header, bounds: null }, EDITOR_ORDERS);\n' +
+          '    return built;\n' +
+          '  });',
+      ]);
       if (!planted.entry.includes('MD11_EMITTER_CALLED')) probes.push(`the copy whose compileModel calls the emitter read ${JSON.stringify(planted.entry.slice(0, 160))}, not the emitter's error`);
       detail = `compile() returns its ${KEYS.length} keys in the order they came; compileModel's model spells the document compile()'s does, with its atlas text and declared durations, and carries no skeleton; in a copy of the tree whose emitSkeleton throws, compileModel returns that model (the same document, sha256 ${own.slice(0, 12)}…) and compile() throws the emitter's error; the copy planted to call the emitter from compileModel throws it there too`;
     }

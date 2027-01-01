@@ -81,9 +81,9 @@ export function checkCompilerBoundary(say: Say): void {
     const names = spineTypeNames(typesText);
     if (!names.includes('SpineBone') || !names.includes('SpineSkeletonJson')) probes.push(`the exported Spine names read are [${names.join(', ')}], without SpineBone or SpineSkeletonJson`);
     probes.push(...compileSpineShapeProblems(sources, names), ...emitSkeletonBodyProblems(emitText));
-    // The live file does carry the word, in coordinate helpers: a scan by bare prefix would be red on it.
-    const bare = (codeOnly(compileText).match(/Spine[A-Z]\w*/g) ?? []).length;
-    if (bare === 0) probes.push('compile.ts carries no `Spine[A-Z]` run at all, so the whole-identifier half of this scan is untested');
+    // Compiler modules carry the word in coordinate helpers, so a bare-prefix scan would be red.
+    const bare = [...sources.values()].reduce((total, text) => total + (codeOnly(text).match(/Spine[A-Z]\w*/g) ?? []).length, 0);
+    if (bare === 0) probes.push('the compiler carries no `Spine[A-Z]` run at all, so the whole-identifier half of this scan is untested');
     const plants: Array<[string, string, 'compile' | 'emit']> = [
       ['a Spine bone named in compile.ts', `${compileText}\ntype Back = SpineBone;\n`, 'compile'],
       ['the skeleton type named in compile.ts', `${compileText}\nconst s: SpineSkeletonJson | null = null;\n`, 'compile'],

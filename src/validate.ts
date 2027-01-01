@@ -15,7 +15,6 @@
  */
 import { dirname, resolve } from 'node:path';
 import {
-  type Animation,
   AnimationState,
   AnimationStateData,
   AtlasAttachmentLoader,
@@ -56,39 +55,42 @@ import {
   TransformConstraintData,
 } from '@esotericsoftware/spine-core';
 import { surveyDeformKeys } from './deformmeasure.ts';
-import { documentStage, documentStageBox } from './validate/document-stage.ts';
-import { polygonRunFindings } from './validate/geometry-findings.ts';
 import { physicsRuleFor } from './timelines.ts';
 import { ASSERTION_KIND, type AssertionProfile } from './assertions/kinds.ts';
-import { isObj, type Json } from './assertions/values.ts';
+import type { Json } from './assertions/values.ts';
 import { rawSkeletonRoster, rawSlotTimelines, rawBoneTimelines, rawEventKeys, spineAnimatedBones } from './validate/raw-facts.ts';
-import type { SkinEntryFacts } from './assertions/facts/skin_entries.ts';
 import type { AtlasPageFacts } from './assertions/facts/atlas_pages.ts';
-import type { SlotColourFacts } from './assertions/facts/slot_colour.ts';
-import { attachmentRegionLookups, type AttachmentRegionJoin } from './assertions/region_lookups.ts';
-import { attachmentRegionJoins } from './region_joins.ts';
 import type { AnimatedBoneFacts } from './assertions/facts/animated_bones.ts';
-import type { RegionJoinFacts } from './assertions/facts/region_joins.ts';
 import type { StageFacts } from './assertions/facts/stage.ts';
 import type { AtlasRegionFacts } from './assertions/facts/atlas_regions.ts';
 import type { SkinMemberFacts } from './assertions/facts/skin_members.ts';
-import { inactiveAtSetup, type SetupWorldFacts } from './assertions/facts/setup_world.ts';
-import type { StageBoxFacts } from './assertions/facts/stage_box.ts';
-import type { MeshFacts } from './assertions/facts/mesh_attachments.ts';
-import type { ClipEnd, PolygonEntry, PolygonFacts } from './assertions/facts/vertex_polygons.ts';
-import type { LinkFacts } from './assertions/facts/linked_meshes.ts';
-import type { ConstraintEntry, ConstraintFacts, ConstraintTimeline as ConstraintTimelineFact } from './assertions/facts/constraints.ts';
 import type { SkeletonRosterFacts } from './assertions/facts/skeleton_roster.ts';
 import type { BoneTimelineFacts } from './assertions/facts/bone_timelines.ts';
 import type { EventKeyFacts } from './assertions/facts/event_keys.ts';
-import type { DeformSurveyFacts } from './assertions/facts/deform_survey.ts';
 import type { AnimationDurationFacts } from './assertions/facts/animation_durations.ts';
+import type { SkinEntryFacts } from './assertions/facts/skin_entries.ts';
+import type { SlotColourFacts } from './assertions/facts/slot_colour.ts';
+import { attachmentRegionLookups, type AttachmentRegionJoin } from './assertions/region_lookups.ts';
+import { attachmentRegionJoins } from './region_joins.ts';
+import type { RegionJoinFacts } from './assertions/facts/region_joins.ts';
+import type { SetupWorldFacts } from './assertions/facts/setup_world.ts';
+import type { StageBoxFacts } from './assertions/facts/stage_box.ts';
+import type { MeshFacts } from './assertions/facts/mesh_attachments.ts';
+import type { PolygonFacts } from './assertions/facts/vertex_polygons.ts';
+import type { LinkFacts } from './assertions/facts/linked_meshes.ts';
+import type { ConstraintEntry, ConstraintFacts } from './assertions/facts/constraints.ts';
+import type { DeformSurveyFacts } from './assertions/facts/deform_survey.ts';
 import type { TwoColourFacts } from './assertions/facts/two_colour.ts';
 import type { SequenceFacts } from './assertions/facts/sequences.ts';
-import type { SliderCompositionFacts, SliderFact, SliderTimelineFact } from './assertions/facts/slider_composition.ts';
+import type { SliderCompositionFacts } from './assertions/facts/slider_composition.ts';
 import type { ConstraintTargetFacts } from './assertions/facts/constraint_targets.ts';
 import type { SteppedPoseFacts } from './assertions/facts/stepped_poses.ts';
 
+import { spinePolygonFacts as readPolygons, spineSkinEntries as readSkinEntries, type PolygonAttachment } from './validate/attachment-facts.ts';
+import { spineAnimationDurations as readDurations, spineSliderComposition as readSliders, timelineKey, type SliderReader, type TimelineOwners } from './validate/animation-facts.ts';
+import { loadedConstraintFacts, type ConstraintReader } from './validate/constraint-facts.ts';
+import * as probes from './validate/fact-probes.ts';
+import { spineStage as readStage, spineStageBox as readStageBox, spineSetupWorld as readSetupWorld, type SetupReader } from './validate/stage-facts.ts';
 import { constraintTargets } from './validate/constraint-targets.ts';
 import type { LoadedData } from './validate/loaded-types.ts';
 import { curveChannelValues } from './validate/curve-values.ts';
@@ -287,66 +289,8 @@ export function timelineAddCells(data: ReturnType<SkeletonJson['readSkeletonData
   return readAddCells(data, timeline, createSkeleton, additiveApplication(timeline));
 }
 
-/**
- * The runtime's supply of `SkinEntryFacts` (issue #1025): every skin of the
- * loaded skeleton in the loaded order, and each skin's entries as
- * `getAttachments()` lists them — the walk this file's prelude makes for its
- * own lists, made once more here so the facts the moved bodies read are a
- * value the selftest can compare with the model side's, order included.
- */
 export function spineSkinEntries(data: ReturnType<SkeletonJson['readSkeletonData']>): SkinEntryFacts {
-  const regionAttachments: RegionAttachment[] = [];
-  for (const skin of data.skins) {
-    for (const entry of skin.getAttachments()) {
-      if (entry.attachment instanceof RegionAttachment) regionAttachments.push(entry.attachment);
-    }
-  }
-  return { regionAttachments };
-}
-
-/**
- * The facts the moved bodies read, as `validate()` supplies them from a pair
- * spine-core loads — or `null` when the load throws, which is A00's failure
- * and `validate()`'s to name. For the selftest and `tools/verdict_gate.ts`,
- * which compare these with the model side's fact by fact, where a verdict
- * line would hide a difference (an order nothing failed on, a name no line
- * printed); `validate()` itself builds them from its own round trip.
- */
-export function runtimeFacts(skeletonText: string, atlasText: string, modelText?: string): {
-  skinEntries: SkinEntryFacts;
-  atlasPages: AtlasPageFacts;
-  slotColour: SlotColourFacts;
-  animatedBones: AnimatedBoneFacts;
-  skinMembers: SkinMemberFacts;
-  regionJoins: RegionJoinFacts;
-  atlasRegions: AtlasRegionFacts;
-  stage: StageFacts;
-  skeletonRoster: SkeletonRosterFacts;
-  boneTimelines: BoneTimelineFacts;
-  eventKeys: EventKeyFacts;
-} | null {
-  let atlas: TextureAtlas;
-  let data: ReturnType<SkeletonJson['readSkeletonData']>;
-  try {
-    atlas = new TextureAtlas(atlasText);
-    data = new SkeletonJson(new AtlasAttachmentLoader(atlas)).readSkeletonData(JSON.parse(skeletonText));
-  } catch {
-    return null;
-  }
-  const raw = JSON.parse(skeletonText) as Json;
-  return {
-    skinEntries: spineSkinEntries(data),
-    atlasPages: { atlas },
-    slotColour: spineSlotColourFacts(raw, data),
-    animatedBones: spineAnimatedBones(raw),
-    skinMembers: data,
-    regionJoins: spineRegionJoins(atlasText, raw),
-    atlasRegions: { atlas },
-    stage: spineStage(data, modelText),
-    skeletonRoster: rawSkeletonRoster(raw),
-    boneTimelines: rawBoneTimelines(raw),
-    eventKeys: rawEventKeys(raw),
-  };
+  return readSkinEntries(data, (attachment) => attachment instanceof RegionAttachment ? attachment : null);
 }
 
 function resetWorld(skeleton: Skeleton): Skeleton {
@@ -408,99 +352,38 @@ export function spineDeformSurvey(data: ReturnType<SkeletonJson['readSkeletonDat
   return { survey: (exempt) => surveyDeformKeys(data, exempt) };
 }
 
-/**
- * The runtime's supply of A09's facts (issue #1025, cut 4c-3): the loaded
- * animations in the loaded order — the file's — each with its duration and
- * every loaded timeline's `getDuration()`, as A09 always read them. The model
- * side's supply is `./assertions/model/animation_durations.ts`.
- */
 export function spineAnimationDurations(data: ReturnType<SkeletonJson['readSkeletonData']>): AnimationDurationFacts {
-  return { animations: data.animations.map((anim) => ({ name: anim.name, duration: anim.duration, timelineDurations: anim.timelines.map((t) => t.getDuration()) })) };
+  return readDurations(data);
 }
 
-/**
- * The runtime's supply of `StageFacts` (issue #1025, cut 4c-1): the stage A14
- * and A19 measure against.
- *
- * 🔸 **A rigc build's stage is its model document's, not its header's**
- * (issue #907). Since then the header of a rigc build carries the setup-pose
- * bounding box — what the format says it is — and the stage, the working
- * area the art was painted in, is stated by the `rigc-compiled/3` document
- * written beside the pair (`stage`, issue #1026). So where the caller hands a
- * `/3` document (`modelText`), its `stage` is read: the two extents, or both
- * `undefined` where it states `null`. Everywhere else — an editor export, a
- * bare directory with no document, a `/2` or `/1` document, written when the
- * header still was the stage — it is the loaded skeleton's `width` and
- * `height`, as spine-core holds them (`undefined` where the header states
- * none), or both absent with no skeleton. An export carries no other box, so
- * on an export the rules measure against its bounding box, as they always
- * did.
- */
 export function spineStage(data: ReturnType<SkeletonJson['readSkeletonData']> | null, modelText?: string): StageFacts {
-  return documentStage(modelText) ?? { width: data?.width, height: data?.height };
+  return readStage(data, modelText);
 }
 
-/**
- * The runtime's supply of `StageBoxFacts` (issue #1168): the box a
- * `rigc-compiled/3` document's `stage.box` asks for — nothing asks without
- * one, and an export has none — and what the loaded skeleton holds there: the
- * `default` skin's attachment of that name on that slot, its vertices as
- * loaded, and its world vertices on a fresh skeleton at the setup pose —
- * `setupPose()`, `updateWorldTransform(Physics.none)`, no skin set — which
- * is the pose `getBounds` reads for the header and the one a consumer that
- * loads the files and asks for the box sees.
- */
-export function spineStageBox(data: ReturnType<SkeletonJson['readSkeletonData']>, modelText?: string): StageBoxFacts {
-  const asked = documentStageBox(modelText);
-  if (typeof asked === 'string') return { asked: null, why: asked, slot: false, held: null };
-  const slotData = data.findSlot(asked.slot);
-  if (slotData === null) return { asked, why: '', slot: false, held: null };
-  const attachment = data.defaultSkin?.getAttachment(slotData.index, asked.attachment) ?? null;
-  if (attachment === null) return { asked, why: '', slot: true, held: null };
-  if (!(attachment instanceof BoundingBoxAttachment)) {
-    const type =
-      attachment instanceof RegionAttachment ? 'region' : attachment instanceof MeshAttachment ? 'mesh' : attachment instanceof ClippingAttachment ? 'clipping' : attachment instanceof PathAttachment ? 'path' : 'point';
-    return { asked, why: '', slot: true, held: { type, weighted: false, stored: [], world: '' } };
-  }
-  const weighted = attachment.bones !== null && attachment.bones !== undefined;
-  const stored = weighted ? [] : [...attachment.vertices];
+function setupWithoutPhysics(data: LoadedData): Skeleton {
   const skeleton = new Skeleton(data);
   skeleton.setupPose();
   skeleton.updateWorldTransform(Physics.none);
-  const slot = skeleton.slots[slotData.index];
-  let world: number[] | string;
-  if (!slot.bone.active) world = `its bone "${slot.bone.data.name}" is inactive with no skin set, so nothing poses it`;
-  else {
-    const out = new Array<number>(attachment.worldVerticesLength).fill(0);
-    attachment.computeWorldVertices(skeleton, slot, 0, attachment.worldVerticesLength, out, 0, 2);
-    world = out;
-  }
-  return { asked, why: '', slot: true, held: { type: 'boundingbox', weighted, stored, world } };
+  return skeleton;
 }
 
-/**
- * The runtime's supply of `SetupWorldFacts` (issue #1351): each bone's world
- * frame on a fresh skeleton at the setup pose — `setupPose()`,
- * `updateWorldTransform(Physics.none)`, no skin set, the pose `spineStageBox`
- * reads for A50 — posed once, on the first question.
- */
+const setupReader: SetupReader = {
+  setup: setupWithoutPhysics,
+  asBox: (attachment) => attachment instanceof BoundingBoxAttachment ? attachment : null,
+  attachmentType(attachment) {
+    if (attachment instanceof RegionAttachment) return 'region';
+    if (attachment instanceof MeshAttachment) return 'mesh';
+    if (attachment instanceof ClippingAttachment) return 'clipping';
+    return attachment instanceof PathAttachment ? 'path' : 'point';
+  },
+};
+
+export function spineStageBox(data: ReturnType<SkeletonJson['readSkeletonData']>, modelText?: string): StageBoxFacts {
+  return readStageBox(data, setupReader, modelText);
+}
+
 export function spineSetupWorld(data: ReturnType<SkeletonJson['readSkeletonData']>): SetupWorldFacts {
-  let skeleton: Skeleton | null = null;
-  return {
-    frameOf: (name) => {
-      if (data.findBone(name) === null) return null;
-      if (skeleton === null) {
-        skeleton = new Skeleton(data);
-        skeleton.setupPose();
-        skeleton.updateWorldTransform(Physics.none);
-      }
-      const bone = skeleton.findBone(name);
-      if (bone === null) return null;
-      if (!bone.active) return inactiveAtSetup(name);
-      const { a, c, worldX, worldY } = bone.appliedPose;
-      return { worldX, worldY, a, c };
-    },
-  };
+  return readSetupWorld(data, setupWithoutPhysics);
 }
 
 /**
@@ -532,191 +415,116 @@ export function spineLinkFacts(data: ReturnType<SkeletonJson['readSkeletonData']
   return readLinks(data, raw, meshOf);
 }
 
-/**
- * The runtime's supply of `PolygonFacts` (issue #1025, cut 4c-2): every
- * bounding box, clipping attachment and path of every loaded skin, as A33
- * walked them, and every clipping attachment the FILE gives an `end`, read off
- * the skeleton JSON as A33 always read it — a `null` end slot and an `end`
- * never written are the same loaded object. Each polygon carries the findings
- * of the clauses that stayed here because their subject is the encoding: a
- * weighted run's decode (a vertex claiming no bone, an index past the bone
- * array, a run decoding to another vertex count, a weight array of the wrong
- * length) and an unweighted array of the wrong length. A document states the
- * weighted form outright and names bones, so none of those has a subject
- * there.
- */
+function polygonOf(attachment: object): PolygonAttachment | null {
+  if (attachment instanceof BoundingBoxAttachment) return { kind: 'boundingbox', attachment };
+  if (attachment instanceof ClippingAttachment) return { kind: 'clipping', attachment };
+  if (attachment instanceof PathAttachment) return { kind: 'path', attachment };
+  return null;
+}
+
 export function spinePolygonFacts(data: ReturnType<SkeletonJson['readSkeletonData']>, raw: Json | null): PolygonFacts {
-  const polygons: PolygonEntry[] = [];
-  for (const skin of data.skins) {
-    for (const entry of skin.getAttachments()) {
-      const att = entry.attachment;
-      let what: string;
-      if (att instanceof BoundingBoxAttachment) what = `bounding box "${att.name}"`;
-      else if (att instanceof ClippingAttachment) what = `clipping attachment "${att.name}"`;
-      // A path is the same shape with one more rule on top: its vertices
-      // are knots AND handles, walked in groups of three.
-      else if (att instanceof PathAttachment) what = `path "${att.name}"`;
-      else continue;
-      polygons.push({
-        what,
-        worldVerticesLength: att.worldVerticesLength,
-        path: att instanceof PathAttachment ? { closed: att.closed, lengths: Array.from(att.lengths) } : null,
-        encoding: polygonRunFindings(what, att, data.bones.length),
-      });
-    }
-  }
-  const clipEnds: ClipEnd[] = [];
-  if (raw && Array.isArray(raw.skins)) {
-    for (const skin of raw.skins as unknown[]) {
-      if (!isObj(skin) || !isObj(skin.attachments)) continue;
-      for (const [slotName, perSlot] of Object.entries(skin.attachments as Json)) {
-        if (!isObj(perSlot)) continue;
-        for (const [placeholder, att] of Object.entries(perSlot)) {
-          if (!isObj(att) || att.type !== 'clipping' || att.end === undefined) continue;
-          clipEnds.push({ placeholder, slot: slotName, end: att.end });
-        }
-      }
-    }
-  }
-  return { polygons, clipEnds, slots: data.slots.map((s) => s.name) };
+  return readPolygons(data, raw, polygonOf);
 }
 
-/** A transform timeline's six channels, in frame order, and the `to` kind each one is the mix of. */
-const TRANSFORM_MIXES = [
-  ['mixRotate', ToRotate],
-  ['mixX', ToX],
-  ['mixY', ToY],
-  ['mixScaleX', ToScaleX],
-  ['mixScaleY', ToScaleY],
-  ['mixShearY', ToShearY],
-] as const;
-
-/**
- * The motion spec's word for what a constraint timeline keys, off the
- * runtime's own `Property` name: `physicsConstraintWind` -> `wind`,
- * `pathConstraintMix` -> `mix`, `sliderTime` -> `time`, `ikConstraint` ->
- * `ik` — the name with the constraint kind taken off the front. Derived
- * rather than tabulated: a table here would be one more hand-kept list of the
- * runtime's enum.
- */
-function keyedWord(property: string, kind: string): string {
-  const rest = property.replace(/^(ik|transform|path|physics|slider)(Constraint)?/, '');
-  return rest === '' ? kind : rest.charAt(0).toLowerCase() + rest.slice(1);
+function propertyName(id: string): string | undefined {
+  return Property[Number(id)];
 }
 
-/**
- * The runtime's supply of `ConstraintFacts` (issue #1025, cut 4c-2): the
- * loaded constraints in update order, each as the bodies read it, and every
- * constraint timeline of every loaded animation in the order the runtime
- * built it — its kind and word off the runtime's own `Property` name, the
- * constraint it names, whom it writes (`unnamedPhysicsReach` for a physics
- * timeline naming none), its frames, every value a channel poses
- * (`curveChannelValues`, the Bézier samples the parser stored included), and,
- * on a physics timeline `PHYSICS_POSE_RULES` bounds, the pose field the
- * runtime's own `set` writes a keyed value into.
- */
+const timelineOwners: TimelineOwners = {
+  isBoneTimeline: (timeline): timeline is Timeline & { boneIndex: number } => isBoneTimeline(timeline),
+  isSlotTimeline: (timeline): timeline is Timeline & { slotIndex: number } => isSlotTimeline(timeline),
+  isConstraintTimeline: (timeline): timeline is Timeline & ConstraintTimeline => isConstraintTimeline(timeline),
+};
+
+const constraintReader: ConstraintReader = {
+  isPhysicsData: (constraint) => constraint instanceof PhysicsConstraintData,
+  isConstraintTimeline: timelineOwners.isConstraintTimeline,
+  propertyName,
+  isReset: (timeline) => timeline instanceof PhysicsConstraintResetTimeline,
+  isPath: (attachment) => attachment instanceof PathAttachment,
+  unnamedPhysicsReach,
+  channelValues: (timeline, channel) => curveChannelValues(timeline as CurveTimeline & ConstraintTimeline, channel),
+  physicsPose(timeline, word) {
+    if (!(timeline instanceof PhysicsConstraintTimeline)) return undefined;
+    const rule = physicsRuleFor(word);
+    if (rule === undefined) return undefined;
+    const probe = new PhysicsConstraintPose();
+    return (value) => {
+      timeline.set(probe, value);
+      return probe[rule.field];
+    };
+  },
+};
+
+function constraintEntry(c: LoadedData['constraints'][number]): ConstraintEntry {
+  // Taken structurally rather than through `ConstraintData<T, P>`, whose two
+  // type arguments the runtime itself fills with `any` — which `src/` may not write.
+  const runtimeClass = (c as { constructor: { name: string } }).constructor.name.replace(/Data$/, '');
+  if (c instanceof PhysicsConstraintData) {
+    const pose = c.setupPose;
+    return {
+      kind: 'physics',
+      name: c.name,
+      runtimeClass,
+      physics: {
+        bone: c.bone.name,
+        boneLength: c.bone.length,
+        components: { x: c.x, y: c.y, rotate: c.rotate, scaleX: c.scaleX, shearX: c.shearX },
+        setup: { mix: pose.mix, massInverse: pose.massInverse, strength: pose.strength, damping: pose.damping },
+        step: c.step,
+      },
+    };
+  }
+  if (c instanceof PathConstraintData) {
+    const pose = c.setupPose;
+    return { kind: 'path', name: c.name, runtimeClass, path: { bones: c.bones.map((b) => b.name), slot: c.slot.name, setup: { mixRotate: pose.mixRotate, mixX: pose.mixX, mixY: pose.mixY } } };
+  }
+  if (c instanceof SliderData) {
+    const animation = c.animation;
+    return {
+      kind: 'slider',
+      name: c.name,
+      runtimeClass,
+      slider: {
+        animation: animation ? { name: animation.name, timelines: animation.timelines.length, duration: animation.duration } : null,
+        bone: c.bone ? c.bone.name : null,
+        loop: c.loop,
+        scale: c.scale,
+        mix: c.setupPose.mix,
+      },
+    };
+  }
+  if (c instanceof IkConstraintData) {
+    const secondAncestors: string[] = [];
+    if (c.bones.length === 2) for (let at = c.bones[1].parent; at !== null; at = at.parent) secondAncestors.push(at.name);
+    return { kind: 'ik', name: c.name, runtimeClass, ik: { bones: c.bones.map((b) => b.name), target: c.target.name, mix: c.setupPose.mix, secondAncestors } };
+  }
+  if (c instanceof TransformConstraintData) {
+    const pose = c.setupPose;
+    // Channels in frame order, read only when a transform constraint is present.
+    const mixes = [
+      ['mixRotate', ToRotate],
+      ['mixX', ToX],
+      ['mixY', ToY],
+      ['mixScaleX', ToScaleX],
+      ['mixScaleY', ToScaleY],
+      ['mixShearY', ToShearY],
+    ] as const;
+    return {
+      kind: 'transform',
+      name: c.name,
+      runtimeClass,
+      transform: {
+        bones: c.bones.map((b) => b.name),
+        mixes: mixes.map(([field, kind]) => (c.properties.some((from) => from.to.some((to) => to instanceof kind)) ? { field, setup: pose[field] } : null)),
+      },
+    };
+  }
+  throw new Error(`a constraint of class ${runtimeClass} is none of the five kinds`);
+}
+
 export function spineConstraintFacts(data: ReturnType<SkeletonJson['readSkeletonData']>): ConstraintFacts {
-  const constraints: ConstraintEntry[] = data.constraints.map((c): ConstraintEntry => {
-    // Taken structurally rather than through `ConstraintData<T, P>`, whose two
-    // type arguments the runtime itself fills with `any` — which `src/` may not write.
-    const runtimeClass = (c as { constructor: { name: string } }).constructor.name.replace(/Data$/, '');
-    if (c instanceof PhysicsConstraintData) {
-      const pose = c.setupPose;
-      return {
-        kind: 'physics',
-        name: c.name,
-        runtimeClass,
-        physics: {
-          bone: c.bone.name,
-          boneLength: c.bone.length,
-          components: { x: c.x, y: c.y, rotate: c.rotate, scaleX: c.scaleX, shearX: c.shearX },
-          setup: { mix: pose.mix, massInverse: pose.massInverse, strength: pose.strength, damping: pose.damping },
-          step: c.step,
-        },
-      };
-    }
-    if (c instanceof PathConstraintData) {
-      const pose = c.setupPose;
-      return { kind: 'path', name: c.name, runtimeClass, path: { bones: c.bones.map((b) => b.name), slot: c.slot.name, setup: { mixRotate: pose.mixRotate, mixX: pose.mixX, mixY: pose.mixY } } };
-    }
-    if (c instanceof SliderData) {
-      const animation = c.animation;
-      return {
-        kind: 'slider',
-        name: c.name,
-        runtimeClass,
-        slider: {
-          animation: animation ? { name: animation.name, timelines: animation.timelines.length, duration: animation.duration } : null,
-          bone: c.bone ? c.bone.name : null,
-          loop: c.loop,
-          scale: c.scale,
-          mix: c.setupPose.mix,
-        },
-      };
-    }
-    if (c instanceof IkConstraintData) {
-      const secondAncestors: string[] = [];
-      if (c.bones.length === 2) for (let at = c.bones[1].parent; at !== null; at = at.parent) secondAncestors.push(at.name);
-      return { kind: 'ik', name: c.name, runtimeClass, ik: { bones: c.bones.map((b) => b.name), target: c.target.name, mix: c.setupPose.mix, secondAncestors } };
-    }
-    if (c instanceof TransformConstraintData) {
-      const pose = c.setupPose;
-      return {
-        kind: 'transform',
-        name: c.name,
-        runtimeClass,
-        transform: {
-          bones: c.bones.map((b) => b.name),
-          mixes: TRANSFORM_MIXES.map(([field, kind]) => (c.properties.some((from) => from.to.some((to) => to instanceof kind)) ? { field, setup: pose[field] } : null)),
-        },
-      };
-    }
-    throw new Error(`a constraint of class ${runtimeClass} is none of the five kinds`);
-  });
-  const physicsData = data.constraints.filter((one) => one instanceof PhysicsConstraintData);
-  const timelines: ConstraintTimelineFact[] = [];
-  for (const animation of data.animations) {
-    for (const timeline of animation.timelines) {
-      if (!isConstraintTimeline(timeline)) continue;
-      const property = String(Property[Number(timeline.propertyIds[0].split('|')[0])] ?? timeline.propertyIds[0]);
-      const kind = (/^(ik|transform|path|physics|slider)/.exec(property)?.[1] ?? '') as ConstraintFacts['constraints'][number]['kind'];
-      const word = keyedWord(property, kind);
-      const reset = timeline instanceof PhysicsConstraintResetTimeline;
-      const frames: Array<{ time: number; value: number }> = [];
-      if (!reset) {
-        const entries = timeline.getFrameEntries();
-        for (let i = 0; i < timeline.frames.length; i += entries) frames.push({ time: timeline.frames[i], value: timeline.frames[i + 1] });
-      }
-      const rule = timeline instanceof PhysicsConstraintTimeline ? physicsRuleFor(word) : undefined;
-      const probe = new PhysicsConstraintPose();
-      timelines.push({
-        animation: animation.name,
-        kind,
-        word,
-        constraint: timeline.constraintIndex,
-        reach: timeline.constraintIndex >= 0 ? [timeline.constraintIndex] : unnamedPhysicsReach(timeline, physicsData).map((one) => data.constraints.indexOf(one)),
-        frames,
-        channelValues: (channel) => (reset ? [] : curveChannelValues(timeline as CurveTimeline & ConstraintTimeline, channel)),
-        ...(rule === undefined || !(timeline instanceof PhysicsConstraintTimeline)
-          ? {}
-          : {
-              posed: (value: number): number => {
-                timeline.set(probe, value);
-                return probe[rule.field];
-              },
-            }),
-      });
-    }
-  }
-  const pathSlots: string[] = [];
-  for (const skin of data.skins) {
-    for (const entry of skin.getAttachments()) {
-      if (!(entry.attachment instanceof PathAttachment)) continue;
-      const name = data.slots[entry.slotIndex].name;
-      if (!pathSlots.includes(name)) pathSlots.push(name);
-    }
-  }
-  return { animations: data.animations.length, constraints, timelines, pathSlots };
+  return loadedConstraintFacts(data, constraintEntry, constraintReader);
 }
 
 /**
@@ -739,128 +547,24 @@ export function rawConstraintTargets(raw: Json): ConstraintTargetFacts {
   });
 }
 
-/**
- * The runtime's supply of `SliderCompositionFacts` (issue #1025, cut 4c-5):
- * the loaded sliders in the `constraints` array's order, and each animation's
- * loaded timelines in the order the runtime built them, each with its class
- * name and its `propertyIds` — spelled as the facts spell an id (the property's
- * name off `Property`, the index after it as loaded, and a deform or sequence
- * timeline's attachment OBJECT replaced by the address a skin files it under,
- * first filing kept, as `spineSequenceFacts` maps it) — and the sentence's
- * words for each, `describe` as A40 always wrote it. `behaviour` is today's
- * probe, `timelineAddBehaviour`. The model side's supply is
- * `./assertions/model/slider_composition.ts`.
- */
+const sliderReader: SliderReader = {
+  ...timelineOwners,
+  propertyName,
+  attachmentAddress: posed.attachmentAddress,
+  attachmentOf: (timeline) => timeline instanceof DeformTimeline || timeline instanceof RuntimeSequenceTimeline ? timeline.attachment : null,
+  deformOf: (timeline) => timeline instanceof DeformTimeline ? timeline : null,
+  sliderOf: (constraint) => constraint instanceof SliderData ? constraint : null,
+  timelineAddBehaviour,
+};
+
 export function spineSliderComposition(data: ReturnType<SkeletonJson['readSkeletonData']>): SliderCompositionFacts {
-  const address = posed.attachmentAddress(data);
-  /** What a property id points at, in the words the rig spec uses — A40's `describe`. */
-  const describe = (timeline: Timeline, id: string): string => {
-    const property = Property[Number(id.split('|')[0])] ?? id;
-    if (isBoneTimeline(timeline)) return `bone "${data.bones[timeline.boneIndex]?.name ?? timeline.boneIndex}" ${property}`;
-    if (timeline instanceof DeformTimeline) {
-      return `slot "${data.slots[timeline.slotIndex]?.name ?? timeline.slotIndex}" deform of "${timeline.attachment.name}"`;
-    }
-    if (isSlotTimeline(timeline)) return `slot "${data.slots[timeline.slotIndex]?.name ?? timeline.slotIndex}" ${property}`;
-    if (isConstraintTimeline(timeline) && timeline.constraintIndex >= 0) {
-      return `constraint "${data.constraints[timeline.constraintIndex]?.name ?? timeline.constraintIndex}" ${property}`;
-    }
-    return `the skeleton's ${property}`;
-  };
-  /** An id as the facts spell it: the property's name in place of its number, an attachment's address in place of its serial. */
-  const idOf = (timeline: Timeline, id: string): string => {
-    const [head, ...rest] = id.split('|');
-    const named = [Property[Number(head)] ?? head, ...rest];
-    if (timeline instanceof DeformTimeline || timeline instanceof RuntimeSequenceTimeline) named[2] = address(timeline.attachment);
-    return named.join('|');
-  };
-  const timelinesOf = (animation: Animation): SliderTimelineFact[] =>
-    animation.timelines.map((timeline) => ({
-      runtimeClass: timeline.constructor.name,
-      properties: timeline.propertyIds.map((id) => ({ id: idOf(timeline, id), property: Property[Number(id.split('|')[0])] ?? id, names: describe(timeline, id) })),
-    }));
-  const sliders: SliderFact[] = [];
-  data.constraints.forEach((c, index) => {
-    if (!(c instanceof SliderData)) return;
-    sliders.push({
-      name: c.name,
-      index,
-      mix: c.setupPose.mix,
-      additive: c.additive,
-      skinRequired: c.skinRequired,
-      skins: data.skins.filter((skin) => skin.constraints.includes(c)).map((skin) => skin.name),
-      animation: c.animation === null ? null : { name: c.animation.name, timelines: timelinesOf(c.animation) },
-    });
-  });
-  return {
-    sliders,
-    behaviour: (animationName, at) => {
-      const timeline = data.findAnimation(animationName)?.timelines[at];
-      if (timeline === undefined) throw new Error(`internal: animation "${animationName}" has no timeline ${at}`);
-      return timelineAddBehaviour(data, timeline);
-    },
-  };
-}
-
-/**
- * The facts cut 4c-2's bodies read, as `validate()` supplies them from a pair
- * spine-core loads — or `null` when the load throws (A00's failure). For the
- * selftest and `tools/verdict_gate.ts`, which compare them with the model
- * side's fact by fact, where a verdict line would hide a difference.
- */
-export function runtimeRigFacts(skeletonText: string, atlasText: string): { meshes: MeshFacts; polygons: PolygonFacts; links: LinkFacts; constraints: ConstraintFacts } | null {
-  let data: ReturnType<SkeletonJson['readSkeletonData']>;
-  let raw: Json;
-  try {
-    raw = JSON.parse(skeletonText) as Json;
-    data = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText))).readSkeletonData(JSON.parse(skeletonText));
-  } catch {
-    return null;
-  }
-  return { meshes: spineMeshFacts(data, raw), polygons: spinePolygonFacts(data, raw), links: spineLinkFacts(data, raw), constraints: spineConstraintFacts(data) };
-}
-
-/**
- * Cut 4c-3's facts (issue #1025) as `validate()` supplies them from a pair
- * spine-core loads — A39's survey, A09's durations, A43's tint and A46's series
- * — or `null` when the load throws. For the selftest's `VF12` and
- * `tools/verdict_gate.ts`, which hand them to the bodies and ask the model
- * side's suppliers the same questions, value by value.
- */
-export function runtimePosedFacts(skeletonText: string, atlasText: string): { deformSurvey: DeformSurveyFacts; animationDurations: AnimationDurationFacts; twoColour: TwoColourFacts; sequences: SequenceFacts; steppedPoses: SteppedPoseFacts; boneTimelines: BoneTimelineFacts } | null {
-  let data: ReturnType<SkeletonJson['readSkeletonData']>;
-  let raw: Json;
-  try {
-    raw = JSON.parse(skeletonText) as Json;
-    data = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText))).readSkeletonData(JSON.parse(skeletonText));
-  } catch {
-    return null;
-  }
-  return { deformSurvey: spineDeformSurvey(data), animationDurations: spineAnimationDurations(data), twoColour: spineTwoColourFacts(raw, data), sequences: spineSequenceFacts(raw, data), steppedPoses: spineSteppedPoses(raw, data), boneTimelines: rawBoneTimelines(raw) };
-}
-
-/**
- * Cut 4c-5's facts (issue #1025) as `validate()` supplies them from a pair
- * spine-core loads — A40's sliders and A34's constraint groups, with the
- * constraint facts A40 reads beside them — or `null` when the load throws.
- * For the selftest's `VF14` and `tools/verdict_gate.ts`, which hand them to
- * the bodies and ask the model side's suppliers the same questions.
- */
-export function runtimeCut4c5Facts(skeletonText: string, atlasText: string): { sliderComposition: SliderCompositionFacts; constraintTargets: ConstraintTargetFacts; constraints: ConstraintFacts } | null {
-  let data: ReturnType<SkeletonJson['readSkeletonData']>;
-  let raw: Json;
-  try {
-    raw = JSON.parse(skeletonText) as Json;
-    data = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText))).readSkeletonData(JSON.parse(skeletonText));
-  } catch {
-    return null;
-  }
-  return { sliderComposition: spineSliderComposition(data), constraintTargets: rawConstraintTargets(raw), constraints: spineConstraintFacts(data) };
+  return readSliders(data, sliderReader);
 }
 
 export type { ValidateInput, ValidateReport };
 
 const suppliers = {
-  parse(input: ValidateInput) {
+  parse(input: Pick<ValidateInput, 'atlasText' | 'skeletonText'>) {
     const atlas = new TextureAtlas(input.atlasText);
     const json = new SkeletonJson(new AtlasAttachmentLoader(atlas));
     return { atlas, data: json.readSkeletonData(JSON.parse(input.skeletonText)) };
@@ -899,34 +603,35 @@ export function atlasDirOf(atlasPath: string): string {
   return dirname(resolve(atlasPath));
 }
 
-/**
- * Which timeline this is, in words that both sides of a comparison can reach.
- *
- * The class name and the OWNER'S NAME — never the property ids, which carry
- * array indices and, for a deform timeline, a counter. A rig that reorders its
- * bones is a structural finding `diff` already makes; it must not also arrive
- * here as a timeline nobody can pair.
- */
-function timelineKey(timeline: Timeline, data: ReturnType<SkeletonJson['readSkeletonData']>): string {
-  const kind = timeline.constructor?.name ?? 'Timeline';
-  const asBone = timeline as Timeline & Partial<{ boneIndex: number }>;
-  if (isBoneTimeline(asBone)) return `${kind}/bone:${data.bones[asBone.boneIndex]?.name ?? `#${asBone.boneIndex}`}`;
-  const asSlot = timeline as Timeline & Partial<{ slotIndex: number }>;
-  if (isSlotTimeline(asSlot)) {
-    const slot = data.slots[asSlot.slotIndex]?.name ?? `#${asSlot.slotIndex}`;
-    const attachment = (timeline as Timeline & Partial<{ attachment: { name: string } }>).attachment;
-    return `${kind}/slot:${slot}${attachment === undefined ? '' : `:${attachment.name}`}`;
-  }
-  const asConstraint = timeline as Timeline & Partial<{ constraintIndex: number }>;
-  if (isConstraintTimeline(asConstraint)) {
-    return `${kind}/constraint:${data.constraints[asConstraint.constraintIndex]?.name ?? `#${asConstraint.constraintIndex}`}`;
-  }
-  return `${kind}/skeleton`;
+export function runtimeFacts(skeletonText: string, atlasText: string, modelText?: string): {
+  skinEntries: SkinEntryFacts;
+  atlasPages: AtlasPageFacts;
+  slotColour: SlotColourFacts;
+  animatedBones: AnimatedBoneFacts;
+  skinMembers: SkinMemberFacts;
+  regionJoins: RegionJoinFacts;
+  atlasRegions: AtlasRegionFacts;
+  stage: StageFacts;
+  skeletonRoster: SkeletonRosterFacts;
+  boneTimelines: BoneTimelineFacts;
+  eventKeys: EventKeyFacts;
+} | null {
+  return probes.runtimeFacts(suppliers, skeletonText, atlasText, modelText);
+}
+
+export function runtimeRigFacts(skeletonText: string, atlasText: string): { meshes: MeshFacts; polygons: PolygonFacts; links: LinkFacts; constraints: ConstraintFacts } | null {
+  return probes.runtimeRigFacts(suppliers, skeletonText, atlasText);
+}
+
+export function runtimePosedFacts(skeletonText: string, atlasText: string): { deformSurvey: DeformSurveyFacts; animationDurations: AnimationDurationFacts; twoColour: TwoColourFacts; sequences: SequenceFacts; steppedPoses: SteppedPoseFacts; boneTimelines: BoneTimelineFacts } | null {
+  return probes.runtimePosedFacts(suppliers, skeletonText, atlasText);
+}
+
+export function runtimeCut4c5Facts(skeletonText: string, atlasText: string): { sliderComposition: SliderCompositionFacts; constraintTargets: ConstraintTargetFacts; constraints: ConstraintFacts } | null {
+  return probes.runtimeCut4c5Facts(suppliers, skeletonText, atlasText);
 }
 
 export function skeletonValues(skeletonText: string, atlasText: string): SkeletonValue[] {
-  const data = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText))).readSkeletonData(
-    JSON.parse(skeletonText),
-  );
-  return loadedValues(data, timelineKey);
+  const { data } = suppliers.parse({ skeletonText, atlasText });
+  return loadedValues(data, (timeline, loaded) => timelineKey(timeline, loaded, timelineOwners));
 }

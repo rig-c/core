@@ -28,10 +28,12 @@ import type { FramingSets, MakeCorePoser } from '../../../src/render_shared.ts';
 import { eventsFired } from '../../../src/core/events.ts';
 import { meshPageUvs, regionPageUvs } from '../../../src/core/uvs.ts';
 import { poseRawAnimationEach, type RawPose } from '../../../src/core/raw.ts';
+import { checkPoserBoundaries } from './poser-boundaries.ts';
 import type { Gallery } from './gallery.ts';
 import { posedDigests, digestDifferences, poserLine, dirDigests } from './digests.ts';
 
 export function runFramingAndSeries({ work, say, galleryBuilds, coreDigests }: Gallery): void {
+  checkPoserBoundaries(work, say);
   {
     // RC42–RC44 — issue #1180: what a render holds is bounded by the rig, not by how much of it is posed. Each is a COUNT the tree
     // reads off the posers it builds, never a resident size (a shared machine's resident size is not a reading). RC42: no animation's

@@ -2,6 +2,8 @@ import { roundTripOnlyCodes } from '../../../src/assertions/emitted/index.ts';
 import { ASSERTION_KIND } from '../../../src/assertions/kinds.ts';
 import { MODEL_SIDE_CODES, MOVED_ASSERTIONS } from '../../../src/assertions/model/index.ts';
 import { ASSERTION_NAMES, VALIDATE_PROFILES, assertionCountForProfile } from '../../../src/validate.ts';
+import { codeOnly } from '../../support/code-only.ts';
+import { specifiersOf } from '../../support/core-source-scan.ts';
 import { CURRENCY_HEADER_LINES, literalPattern } from '../../support/doc-text.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { installedPathPattern } from '../../support/package-paths.ts';
@@ -962,6 +964,11 @@ export function checkDocuments({ say, root, packageName, allowlist, unreadable, 
     // A VALUE import, which is what "links the runtime" means: a type-only
     // import compiles to nothing and cannot pose anything.
     const linkers: string[] = [];
+    // Extracted modules cannot depend on the runtime, even through a type.
+    const leaves = trackedFiles(root).filter((f) => /^src\/(render|types|core)\/.*\.ts$/.test(f));
+    const importsRuntime = (text: string): boolean => specifiersOf(codeOnly(text)).some(({ spec }) =>
+      spec === '@esotericsoftware/spine-core' || spec.startsWith('@esotericsoftware/spine-core/'));
+    const leaks = leaves.filter((rel) => importsRuntime(readFileSync(join(root, rel), 'utf8')));
     const candidates = ['cli.ts', ...trackedIn(root, 'src', (f) => f.endsWith('.ts'))];
     for (const rel of candidates) {
       const text = readFileSync(join(root, rel), 'utf8');
@@ -986,6 +993,8 @@ export function checkDocuments({ say, root, packageName, allowlist, unreadable, 
     const claimed = [...new Set(stated.filter((f) => f !== FORBIDDEN))].sort();
 
     const faults: string[] = [];
+    for (const rel of leaks) faults.push(`${rel} imports the runtime outside its adapter`);
+    if (!importsRuntime("import type { Skeleton } from '@esotericsoftware/spine-core';")) faults.push('a planted runtime type import escaped the scan');
     if (bullet === undefined) faults.push('CLAUDE.md has no bullet stating which files link spine-core');
     if (countWord !== WORDS[linkers.length]) {
       faults.push(`the bullet says "${countWord ?? '(none)'}" and the tree has ${linkers.length} (${WORDS[linkers.length] ?? linkers.length})`);

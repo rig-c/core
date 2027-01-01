@@ -3,7 +3,7 @@ import { RIG_KEYS } from '../../../src/rig.ts';
 import { floorProbes } from '../../support/floor-probes.ts';
 import { raisedBy } from '../../support/plant-faults.ts';
 import { probeDetail } from '../../support/report.ts';
-import { rigSources, trackedFiles, trackedIn } from '../../support/tracked-paths.ts';
+import { rigSources, trackedFiles, trackedIn, typeSources } from '../../support/tracked-paths.ts';
 import { type CurrencyContext } from './context.ts';
 import { NUMBER_WORDS } from './gallery.ts';
 import { cutBracedBlocks, interfaceFieldsIn } from './spec-fields.ts';
@@ -355,7 +355,7 @@ export function checkPackageBoundaries({ say, root, allowlist, shipped, shipsToo
 
   // CUR17 reads the interfaces wherever the rig defines them. CUR18 must
   // strip declarations from those same files before looking for real reads.
-  const specSources = [...rigSources(root), 'src/types.ts', 'src/trackgen.ts', 'src/deformgen.ts'];
+  const specSources = [...rigSources(root), ...typeSources(root), 'src/trackgen.ts', 'src/deformgen.ts'];
 
   // --- CUR17: the key sets against the interfaces that declare them ---------
   //

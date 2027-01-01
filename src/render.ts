@@ -132,7 +132,7 @@ import { readFileSync } from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- kept in scope so RC23's bonedist-pages plant resolves dirname(atlasPath)
 import { dirname } from 'node:path';
 import { Plate, readPlate } from '../tools/plate.ts';
-import { clipSourceOf, corePoser, inactiveBoneSnapshot, physicsClockStep, subsetOver, unposedBones } from './render_core.ts';
+import { corePoser, inactiveBoneSnapshot, subsetOver, unposedBones } from './render_core.ts';
 import { type PosedVertices, type WorldTransform } from './nonfinite.ts';
 import type { EnvironmentChange } from './environment.ts';
 import {
@@ -148,7 +148,6 @@ import {
   type DrawOptions,
   type MakeCorePoser,
   type Piece,
-  type PieceTexture,
   type PoseOptions,
   type Posed,
   type Poser,
@@ -159,108 +158,13 @@ import {
   type SlotSubset,
   type SubstituteRegion,
 } from './render_shared.ts';
+import { animationTiming } from './render/animation-timing.ts';
+import { artUvsOf } from './render/art-uvs.ts';
+import { clippedPiece } from './render/clip-output.ts';
+import { checkMeshTriangles } from './render/mesh-input.ts';
 import { POSING_RUNTIME_TAIL, registerSpinePosing, SpineRuntimeError, spineRuntimeSentence } from './spine_side.ts';
 
-// Every name `./render_shared.ts` holds that this file exported before issue #1052, re-exported so a dependant's
-// import resolves where it always did.
-export {
-  BACKGROUND,
-  CandidateAtlasError,
-  CandidatePairError,
-  EMPTY_FOOTPRINT,
-  FRAMES_SIDECAR,
-  FRAMES_SPEC,
-  FRAMING_FPS,
-  GEOMETRY_COORDINATES,
-  GEOMETRY_FILE,
-  GEOMETRY_SPEC,
-  GeometryError,
-  PAD,
-  POSER_NAMES,
-  PROTOCOL_FPS,
-  PoserChoiceError,
-  SETUP_POSE_DIR,
-  SHEET_COLUMNS,
-  SHEET_FILE,
-  SHEET_GAP,
-  SHEET_LABEL,
-  SHEET_RULE,
-  SHEET_TILE,
-  SUBSTITUTE_PAGE,
-  SlotSubsetError,
-  UnframeablePoseError,
-  atlasScales,
-  bilinear,
-  bilinearChannels,
-  blitPiece,
-  contactSheet,
-  fill,
-  frameGeometry,
-  framingViewport,
-  geometryFileOf,
-  geometryText,
-  loadCandidate,
-  nonFinitePoseOf,
-  pageFor,
-  projector,
-  rasteriseMesh,
-  rasterisePiece,
-  rasteriseQuad,
-  refuseUnchosen,
-  regionTrim,
-  renderFrame,
-  sampleAll,
-  sampleAnimation,
-  sampleSetupPose,
-  sidecarViewport,
-  skeletonFacts,
-  slotsOnUnposedBones,
-  substituteTexture,
-  textureSubstitutionFromText,
-  throughPoser,
-  trimmedUnionBounds,
-  unframeableSentence,
-  unionBounds,
-  viewportFor,
-  viewportOfSize,
-} from './render_shared.ts';
-export type {
-  AttachmentPose,
-  AttachmentRest,
-  BoneSnapshot,
-  Candidate,
-  ClipSource,
-  DrawOptions,
-  EmitPixel,
-  Footprint,
-  Frame,
-  FrameGeometry,
-  FrameSet,
-  FramesSidecar,
-  GeometryBone,
-  GeometryFile,
-  GeometryFrame,
-  MakeCorePoser,
-  Mesh,
-  Piece,
-  PieceCommon,
-  PieceTexture,
-  PoseOptions,
-  Posed,
-  Poser,
-  PoserChoice,
-  PoserName,
-  Quad,
-  RegionTrim,
-  SkeletonFacts,
-  SkinRoster,
-  SlotSubset,
-  SubstituteRegion,
-  SubstitutionReader,
-  TextureSubstitution,
-  UvWindow,
-  Viewport,
-} from './render_shared.ts';
+export * from './render/shared-exports.ts';
 // The refusal of a run that needs the runtime and cannot use it — `./spine_side.ts`'s since issue #1052, where an
 // entry that registered no Spine side is refused in the same words.
 export { SpineRuntimeError };
@@ -410,7 +314,7 @@ export function posableFromText(skeletonText: string, atlasText: string, atlasDi
   const atlas = new TextureAtlas(atlasText);
   const pages = new Map<string, Plate>();
   for (const page of atlas.pages) pages.set(page.name, readPlate(atlasPagePath(atlasDir, page.name)));
-  const data = new SkeletonJson(new AtlasAttachmentLoader(atlas)).readSkeletonData(JSON.parse(skeletonText));
+  const data = skeletonReader(atlas).readSkeletonData(JSON.parse(skeletonText));
   return { data, pages };
 }
 
@@ -440,6 +344,28 @@ function requireSpineRuntime(label: string, why: string): void {
 }
 
 /**
+ * Give each populated slot an own-key dictionary before Spine stores its first
+ * attachment. An ordinary object treats `__proto__` as a setter and resolves
+ * names such as `constructor` through inheritance before the default skin.
+ */
+function skeletonReader(atlas: TextureAtlas): SkeletonJson {
+  const reader = new SkeletonJson(new AtlasAttachmentLoader(atlas));
+  const readAttachment = reader.readAttachment.bind(reader);
+  reader.readAttachment = (map: unknown, skin, slotIndex, placeholder, data) => {
+    const attachment = readAttachment(map, skin, slotIndex, placeholder, data);
+    // A linked mesh starts with an empty list and inherits its source's checked list.
+    if (attachment instanceof MeshAttachment) {
+      checkMeshTriangles(skin.name, data.slots[slotIndex].name, placeholder, attachment.triangles, attachment.worldVerticesLength);
+    }
+    if (attachment !== null) {
+      skin.attachments[slotIndex] ??= Object.create(null) as (typeof skin.attachments)[number];
+    }
+    return attachment;
+  };
+  return reader;
+}
+
+/**
  * The one place a candidate's skeleton is handed to the runtime's parser
  * against its atlas (issues #1033, #1042): a pair it cannot load is `refuse`'s
  * refusal, given the runtime's own message, rather than the runtime's throw
@@ -449,7 +375,7 @@ function requireSpineRuntime(label: string, why: string): void {
  */
 function spineSkeletonData(skeletonText: string, atlasText: string, refuse: (runtime: string) => Error): SkeletonData {
   const json = JSON.parse(skeletonText);
-  const reader = new SkeletonJson(new AtlasAttachmentLoader(new TextureAtlas(atlasText)));
+  const reader = skeletonReader(new TextureAtlas(atlasText));
   try {
     return reader.readSkeletonData(json);
   } catch (err) {
@@ -507,6 +433,7 @@ export function spinePoser(data: SkeletonData): Poser {
     subset: (opts, skin) => slotSubsetOf(data, opts, skin),
     setup: (skin, _channels, physicsMode) => spinePosed(setupPosed(data, skin, physicsMode)),
     animation: (name, skin, fps, count, visit, environment, _channels, times, loop, clockSteps, physicsMode) => {
+      const timingAt = animationTiming(name, fps, count, times, clockSteps);
       const skeleton = skeletonUnderSkin(data, skin);
       const state = new AnimationState(new AnimationStateData(data));
       // Not looping: the last frame sits at the animation's duration, and a looping
@@ -515,18 +442,14 @@ export function spinePoser(data: SkeletonData): Poser {
       // physics carried across every wrap — the core walks it as `poseRawLoopEach`.
       state.setAnimation(0, name, loop === true);
       skeleton.setupPose();
-      const step = 1 / fps;
-      // The physics clock runs `PHYSICS_CLOCK_LEAD` fast, so no frame ends on a physics step's tie (issue #1380).
-      const clock = physicsClockStep(step);
       const posed = spinePosed(skeleton);
       for (let i = 0; i <= count; i++) {
         if (i > 0) {
-          const delta = times === undefined ? step : times[i] - times[i - 1];
+          const [delta, clock] = timingAt(i);
           state.update(delta);
           state.apply(skeleton);
           setSkeletonEnvironment(skeleton, environment?.(i));
-          // `clockSteps` (issue #1687, `render --preroll`): what the step moves the physics clock by, where that is not its own length.
-          skeleton.update(times === undefined ? clock : physicsClockStep(clockSteps?.[i - 1] ?? delta));
+          skeleton.update(clock);
           skeleton.updateWorldTransform(physicsMode === 'off' ? Physics.none : Physics.update);
         } else {
           state.apply(skeleton);
@@ -776,7 +699,7 @@ function pieceOf(
   const common = { tint, dark, slot: slot.data.name, page: region.page.name,
     ...(withRegionInfo && !isMesh ? { regionInfo: { attachment: attachment.name, region: region.name, index: region.index, width: region.width, height: region.height } } : {}),
   };
-  const texture = withTexture ? artUvsOf(attachment, region) : undefined;
+  const texture = withTexture ? artUvsOf(region, isMesh ? attachment.regionUVs : undefined) : undefined;
   const uvs = attachment.sequence.getUVs(index);
 
   let piece: Piece;
@@ -790,7 +713,9 @@ function pieceOf(
     piece = { kind: 'region', ...common, texture, world, uvs };
   }
   if (clipper === null || !clipper.isClipping()) return piece;
-  return clippedPiece(piece, triangles, uvs, clipper);
+  return clippedPiece(piece, triangles, uvs, clipper, (indices, coordinates) =>
+    clipper.clipTrianglesUnpacked(world, 0, indices, indices.length, coordinates, 2),
+  );
 }
 
 /** Slot colour x attachment colour, straight alpha — what a piece is tinted by and a geometry entry records. */
@@ -843,55 +768,6 @@ function attachmentsOf(skeleton: Skeleton, identity = false): AttachmentPose[] {
   }
   return out;
 }
-
-/**
- * `piece` as the active clip leaves it, or `piece` itself when the clipper cut
- * nothing — see `piecesOf`.
- *
- * The page UVs and the original-art UVs (`PieceTexture`, when the piece carries
- * them) each go through their own `clipTrianglesUnpacked` call over the same
- * vertices and triangles. The clipper's geometry depends on the positions alone
- * and it interpolates a UV set barycentrically inside each source triangle, so
- * the two calls cut the same polygons and each UV set lands on them — which is
- * what lets `substituteTexture` re-seat a clipped piece exactly as it re-seats a
- * whole one, through the drawing's own coordinates. The vertex count is compared
- * all the same, because a clipped piece whose two UV sets disagreed on it would
- * sample the wrong texels and say nothing.
- */
-function clippedPiece(piece: Piece, triangles: number[], uvs: Float32Array, clipper: SkeletonClipping): Piece {
-  if (!clipper.clipTrianglesUnpacked(piece.world, 0, triangles, triangles.length, uvs, 2)) return piece;
-  const world = Array.from(clipper.clippedVerticesTyped);
-  const clippedUvs = Array.from(clipper.clippedUVsTyped);
-  const clipped = Array.from(clipper.clippedTrianglesTyped);
-  // Which source triangle each drawn triangle was cut from (`Mesh.source`): the clipper cuts triangle by triangle, so each source
-  // triangle is clipped alone and its drawn triangles counted; the concatenation is held to the whole call's output, vertex for vertex.
-  const sources: number[] = [];
-  const again: number[] = [];
-  for (let t = 0; t + 2 < triangles.length; t += 3) {
-    clipper.clipTrianglesUnpacked(piece.world, 0, triangles.slice(t, t + 3), 3, uvs, 2);
-    for (let k = 0; k < clipper.clippedTrianglesTyped.length; k += 3) sources.push(t / 3);
-    again.push(...clipper.clippedVerticesTyped);
-  }
-  if (sources.length !== clipped.length / 3 || again.length !== world.length || again.some((v, i) => v !== world[i])) {
-    throw new Error(`slot "${piece.slot}": the clipper cut ${clipped.length / 3} triangle(s) in one call and ${sources.length} triangle by triangle, over other vertices — the source of each drawn triangle cannot be named`);
-  }
-  let texture = piece.texture;
-  const source = clipSourceOf(piece.world, Array.from(uvs), triangles, sources, texture?.artUvs);
-  if (texture !== undefined) {
-    clipper.clipTrianglesUnpacked(piece.world, 0, triangles, triangles.length, texture.artUvs, 2);
-    const artUvs = Array.from(clipper.clippedUVsTyped);
-    if (artUvs.length !== clippedUvs.length) {
-      throw new Error(
-        `slot "${piece.slot}": the clip cut ${clippedUvs.length / 2} vertices for the page UVs and ` +
-          `${artUvs.length / 2} for the original-art UVs over the same geometry`,
-      );
-    }
-    texture = { region: texture.region, artUvs, sourceArtUvs: source.artUvs };
-  }
-  const { tint, dark, slot, page } = piece;
-  return { kind: 'mesh', tint, dark, slot, page, texture, world, uvs: clippedUvs, triangles: clipped, source: { world: source.world, uvs: source.uvs } };
-}
-
 /**
  * The rest table: every (slot, attachment) the given frames show, in order of
  * first appearance, posed on one setup skeleton with the slot's deform empty.
@@ -976,54 +852,6 @@ export function posedNumbersOf(skeleton: Skeleton): { bones: WorldTransform[]; d
   return { bones, drawn };
 }
 
-// ---------------------------------------------------------------------------
-// texture-only substitution — see `substituteTexture`
-// ---------------------------------------------------------------------------
-
-/**
- * One piece's UVs in the drawing's own space, for the region it resolved to.
- *
- * ## The two shapes, and why only one needs arithmetic
- *
- * A **mesh** already carries them. `MeshAttachment.regionUVs` are read by
- * `spine-core` as coordinates over the *untrimmed* drawing — that is what its own
- * `u -= region.offsetX / textureWidth` and `width = region.originalWidth /
- * textureWidth` mean — so a mesh's authored UVs are atlas-independent by
- * construction, and so is its geometry: `MeshAttachment.computeWorldVertices`
- * reads `vertices` and bones and never touches the region at all. A mesh
- * therefore has nothing an atlas swap could move except its texels.
- *
- * A **region** is the case issue #199 is about. Its quad is derived from the
- * region rectangle — `RegionAttachment.computeUVs` insets it by `offsetX/offsetY`
- * and sizes it by `region.width/height` over `originalWidth/originalHeight` — so
- * swapping the atlas re-seats the quad as well as the texels. Its four corners
- * span the sub-rectangle of the drawing its own atlas kept, in `spine-core`'s
- * corner order (left-bottom, left-top, right-top, right-bottom, read straight off
- * that function's `uvs` assignments).
- *
- * ⚠️ `null` for a region whose own atlas packs it **rotated**: the corner order
- * above is the unrotated one, and `RegionAttachment.computeUVs` assigns a
- * different one at 90°. rigc emits one unrotated part per page and never packs, so
- * no candidate this ships for reaches that branch; a refusal that names itself is
- * better than a fourth opinion about a mapping only three callers have.
- */
-function artUvsOf(attachment: MeshAttachment | RegionAttachment, region: TextureAtlasRegion): PieceTexture | undefined {
-  if (attachment instanceof MeshAttachment) {
-    return { region: regionKey(region), artUvs: Array.from(attachment.regionUVs) };
-  }
-  if (region.degrees !== 0) return undefined;
-  const ow = region.originalWidth;
-  const oh = region.originalHeight;
-  if (!(ow > 0) || !(oh > 0)) return undefined;
-  const s0 = region.offsetX / ow;
-  const s1 = (region.offsetX + region.width) / ow;
-  // `offsetY` is the trim measured from the drawing's BOTTOM and art space runs
-  // downwards, so the region's bottom edge is the larger of the two.
-  const tBottom = 1 - region.offsetY / oh;
-  const tTop = 1 - (region.offsetY + region.height) / oh;
-  return { region: regionKey(region), artUvs: [s0, tBottom, s0, tTop, s1, tTop, s1, tBottom] };
-}
-
 /**
  * The skin roster of a parsed Spine file, as the runtime flags it —
  * `unposedBones` over a fresh skeleton's `active` under each skin, so Spine's
@@ -1040,6 +868,10 @@ export function skinRosterOf(data: SkeletonData): SkinRoster {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// texture-only substitution — see `substituteTexture`
+// ---------------------------------------------------------------------------
 
 /**
  * An atlas's pages and regions as spine-core's `TextureAtlas` reads them, each

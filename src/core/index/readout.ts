@@ -9,7 +9,10 @@ import { CoreInputError, foldBlend, type CoreBlendMode } from './schema.ts';
  */
 export function gridRound(v: number): number | null {
   if (!Number.isFinite(v)) return null;
-  const out = Math.round(v * 1e6) / 1e6;
+  const scaled = v * 1e6;
+  // A finite value large enough to overflow scaling is already integral.
+  if (!Number.isFinite(scaled)) return v;
+  const out = Math.round(scaled) / 1e6;
   return out === 0 ? 0 : out;
 }
 

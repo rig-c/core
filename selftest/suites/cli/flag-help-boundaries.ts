@@ -23,7 +23,7 @@ export function flagHelpBoundaryControls(say: (name: string, ok: boolean, detail
     }
   }
   say(
-    'CLI133_HELP_LOOKS_UP_ONLY_DECLARED_SHARED_FLAG_KEYS',
+    'CLI134_HELP_LOOKS_UP_ONLY_DECLARED_SHARED_FLAG_KEYS',
     faults.length === 0,
     faults.length === 0 ? 'three prototype names print as bare switches with their own descriptions' : faults.join('\n          '),
     'an inherited property can supply a value label for a bare switch or a meaning with no declaration',

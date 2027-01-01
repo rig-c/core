@@ -28,6 +28,7 @@ import {
   inspectGridFaults,
 } from './inspect/probe.ts';
 import { runInspectCut2 } from './inspect/mesh-controls.ts';
+import { tileControls } from './inspect/tile-controls.ts';
 
 function runInspectSuite(): number {
   console.log('\n── inspect: a picture for an agent to read, and the legend that puts its pixels back in world units (issue #1357) ──');
@@ -62,6 +63,7 @@ function runInspectSuite(): number {
     say('IN50_GRID_AND_WEIGHT_RUN_BOUNDARIES', faults.length === 0, faults.join('; ') || 'unit grid and complete influence retained, six scales and five malformed runs refused', 'A grid must advance and a weight run must account for every value.');
   }
   const probe = writeInspectProbe();
+  tileControls(probe.work, say);
   {
     const faults = [...probe.built];
     if (faults.length === 0) {

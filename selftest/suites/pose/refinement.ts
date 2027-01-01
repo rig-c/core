@@ -4,9 +4,11 @@ import { polishRegressions, coarseRowDisagreements } from './trace.ts';
 import { probeDetail } from '../../support/report.ts';
 import { realRepeatedPoseFixtures, poseNearestEach, poseWithin, poseSay, POSE_TOLERANCE } from './fixtures.ts';
 import { type Say, type preparePose } from './prepare-pose.ts';
+import { objectiveControls } from './objective-controls.ts';
 
 export function refinement(say: Say, poseFixture: ReturnType<typeof preparePose>): void {
   const { fixture, report } = poseFixture;
+  objectiveControls(say);
 
   // --- PO26–PO27: the refinement, read through its trace (issue #877) -----
   //

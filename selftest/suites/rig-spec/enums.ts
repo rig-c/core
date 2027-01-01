@@ -181,7 +181,13 @@ export function checkEnums(
     // fourth unheld row is a red run rather than a comment.
     {
       const srcDir = join(ROOT, 'src');
-      const sources = readdirSync(srcDir).filter((f) => f.endsWith('.ts')).sort().map((f) => readFileSync(join(srcDir, f), 'utf8'));
+      const walkTs = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap((entry) => {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) return walkTs(full);
+          return entry.isFile() && entry.name.endsWith('.ts') ? [full] : [];
+        });
+      const sources = walkTs(srcDir).map((p) => readFileSync(p, 'utf8'));
       const bodyOf = (name: string): string | null => {
         for (const text of sources) {
           const at = new RegExp(`^(?:export )?function ${name}\\b`, 'm').exec(text);

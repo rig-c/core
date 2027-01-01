@@ -270,7 +270,7 @@ export const RIG_ENUMS = {
     },
   },
   RigSlot: { blend: { owner: 'parseRigSpec' } },
-  RigConsumerDrivenMix: { type: { owner: 'parseRigSpec' } },
+  RigConsumerDrivenMix: { type: { owner: 'checkConsumerMix' } },
   RigIkConstraint: { type: { owner: 'buildRigConstraint' }, scaleY: { owner: 'buildRigConstraint' } },
   RigTransformConstraint: { type: { owner: 'buildRigConstraint' } },
   RigPathConstraint: {

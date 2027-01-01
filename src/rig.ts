@@ -193,7 +193,7 @@ export function parseRigSpec(raw: unknown, where: string): RigSpec {
   const slotNames = new Set<string>();
   for (const slot of spec.slots) {
     registerSlot(slot, seen, slotNames, where);
-    checkSlotBlend(slot, where);
+    if (slot.blend !== undefined) checkSlotBlend(slot, where);
   }
   checkFoldExemptions(spec, where, slotNames);
   const constraints = checkConstraints(spec, where, seen);

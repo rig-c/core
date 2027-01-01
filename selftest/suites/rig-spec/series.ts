@@ -19,6 +19,7 @@ import {
   MeshAttachment,
 } from '@esotericsoftware/spine-core';
 import { join } from 'node:path';
+import { checkSequenceFrameNumbers } from './sequence-frame-numbers.ts';
 
 export function checkSeries(): number {
   let bad = 0;
@@ -187,7 +188,7 @@ export function checkSeries(): number {
     );
   }
 
-  return bad;
+  return bad + checkSequenceFrameNumbers();
 }
 
 /** The region the runtime shows on `slot` at `time` of `animation`, stepping the file through spine-core. */

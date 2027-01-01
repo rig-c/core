@@ -28,6 +28,7 @@ import {
   overlapRefusalFaults,
 } from './overlap-probe.ts';
 import { runLabelControls } from './labels.ts';
+import { runOverlapNameControl } from './overlap-names.ts';
 
 // ---------------------------------------------------------------------------
 // overlaps — which slot a frame drew over which (issue #1480), run inside the pass-through suite
@@ -222,4 +223,5 @@ export function runOverlapControls(say: (name: string, ok: boolean, detail: stri
   }
 
   runLabelControls(say);
+  runOverlapNameControl(say);
 }

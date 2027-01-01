@@ -13,6 +13,7 @@ import { renderCheckControls } from './cli/render-check.ts';
 import { previewControls } from './cli/preview.ts';
 import { helpCommandControls } from './cli/help-command.ts';
 import { buildReportControls } from './cli/build-report.ts';
+import { buildOutputBoundaryControls } from './cli/build-output-boundaries.ts';
 import { reviewDelegateControls } from './cli/review-delegate.ts';
 import { nonBlockingStdoutControls } from './cli/non-blocking-stdout.ts';
 
@@ -42,6 +43,7 @@ function runCliSuite(): number {
 
   // The build report document (issue #1213): `build --report` and `repack --report`, through both entries.
   buildReportControls(say);
+  buildOutputBoundaryControls(say);
   reviewDelegateControls(say);
   nonBlockingStdoutControls(say);
   return bad;

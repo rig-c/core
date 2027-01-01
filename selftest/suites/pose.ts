@@ -24,6 +24,7 @@ import { wallMarks } from './pose/wall-marks.ts';
 import { refusals } from './pose/refusals.ts';
 import { stationaryPost } from './pose/stationary-post.ts';
 import { refinement } from './pose/refinement.ts';
+import { canvasFit } from './pose/canvas-fit.ts';
 
 function runPoseSuite(): number {
   console.log('\n── reading a pose frame: pose (issue #241) ──');
@@ -37,6 +38,7 @@ function runPoseSuite(): number {
   const windowChecks = searchWindow(say, poseFixture);
   wallMarks(say, windowChecks, poseFixture);
   refusals(say);
+  canvasFit(say);
 
   // --- PO22: three cells of the measured floor, re-measured -----------------
   //

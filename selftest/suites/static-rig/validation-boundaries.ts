@@ -6,7 +6,8 @@ import { verdictHarness, type Verdicts } from '../../../src/assertions/harness.t
 import { ASSERTION_KIND } from '../../../src/assertions/kinds.ts';
 import { modelDeclaredDurations } from '../../../src/assertions/model/declared.ts';
 import type { RigInfo } from '../../../src/types.ts';
-import { rawEventKeys } from '../../../src/validate.ts';
+import { validateEmittedText } from '../../../src/assertions/emitted/index.ts';
+import { rawEventKeys, validate as validateOverSpine } from '../../../src/validate.ts';
 import { checkDeformKeys } from '../../../src/validate/timeline-checks.ts';
 import { pushValue } from '../../../src/validate/value-walk.ts';
 import { probeDetail } from '../../support/report.ts';
@@ -14,6 +15,7 @@ import { probeDetail } from '../../support/report.ts';
 type Say = (name: string, ok: boolean, detail: string, why: string) => void;
 
 export function validationBoundaries(say: Say): void {
+  checkRawTargets(say);
   const probes: string[] = [];
   let rows = 0;
   const expect = (code: string, body: (v: Verdicts) => void, expected: string | null): void => {
@@ -66,4 +68,51 @@ export function validationBoundaries(say: Say): void {
   const ok = probes.length === 0;
   say('S1984_DECLARATIONS_AND_NUMERIC_LIMITS', ok, probeDetail(ok, probes, `${rows} exact verdicts and three own field walks`),
     'Inherited names cannot declare a duration or event. Non-finite limits hide violations, and a finite deform can overflow its stored coordinate.');
+}
+
+// Read both gates directly, as RC28 does. These are raw skeletons with no compiled model.
+function checkRawTargets(say: Say): void {
+  const probes: string[] = [];
+  const skeleton = {
+    skeleton: { spine: '4.3' },
+    bones: [{ name: 'root' }],
+    slots: ['a', 'b'].map((name) => ({ name, bone: 'root' })),
+  };
+  const expect = (code: string, raw: object, detail: string | null): void => {
+    const input = { skeletonText: JSON.stringify({ ...skeleton, ...raw }), atlasText: '', profile: 'spine' as const };
+    const gates = {
+      roundTrip: validateOverSpine({ ...input, atlasDir: '.' }),
+      emitted: validateEmittedText({ ...input, modelText: '' }),
+    };
+    for (const [supplier, report] of Object.entries(gates)) {
+      const failures = report.failures.filter((f) => f.assertion === code).map((f) => f.detail);
+      const passed = report.passed.includes(code);
+      const skipped = report.skipped.some((s) => s.assertion === code);
+      const matches = detail === null ? passed && failures.length === 0 : !passed && failures.length === 1 && failures[0] === detail;
+      if (!matches || skipped) {
+        probes.push(`${supplier} ${code}: expected ${detail ?? 'PASS'}, got ${JSON.stringify({ passed, skipped, failures })}`);
+      }
+    }
+  };
+
+  for (const offset of [-1, 0]) {
+    const offsets = [{ slot: 'a', offset: 1 }, { slot: 'b', offset }];
+    expect('A31_DRAW_ORDER_OFFSETS_RESOLVE', { animations: { idle: { drawOrder: [{ offsets }] } } }, offset === -1 ? null :
+      'animation "idle" drawOrder key 0: slots "a" and "b" both land at index 1; each destination must be unique');
+  }
+
+  const box = { type: 'boundingbox', vertexCount: 3, vertices: [0, 0, 1, 0, 0, 1] };
+  for (const name of ['__proto__', 'constructor']) {
+    for (const own of [false, true]) {
+      const skins = [{ name: 'default', attachments: { a: own ? { [name]: box } : {} } }];
+      const attachments = { default: { a: { [name]: { deform: [{ vertices: [1] }] } } } };
+      expect('A35_DEFORM_KEYS_FIT_THE_ATTACHMENT', { skins, animations: { idle: { attachments } } }, own ? null :
+        `animation "idle" deform default/a/${name}: skin "default" has no attachment "${name}" on slot "a"; the parser throws ` +
+        '`Timeline attachment not found`');
+    }
+  }
+  const ok = probes.length === 0;
+  say('S2010_DRAW_ORDER_DESTINATIONS_AND_DEFORM_TARGETS', ok,
+    probeDetail(ok, probes, 'both gates accept a swap and declared attachments, and refuse a collision and missing targets'),
+    'A second move can overwrite the first. Inherited keys cannot supply attachment geometry.');
 }

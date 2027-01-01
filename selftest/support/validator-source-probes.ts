@@ -2,8 +2,28 @@ import { ASSERTION_NAMES } from '../../src/validate.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** Follow the phase calls in execution order. Imports and directory listings have no such order. */
+export function checkSource(root: string): string {
+  const dir = join(root, 'src', 'validate');
+  const entry = readFileSync(join(dir, 'checks.ts'), 'utf8');
+  const phases = new Map<string, string>();
+  for (const [, name, file] of entry.matchAll(/^import \{ (run\w+Checks) \} from '(\.\/checks\/[^']+)'/gm)) {
+    phases.set(name, file);
+  }
+  const source = entry.split('\n').map((line) => {
+    const call = /^  (?:const .+ = )?(run\w+Checks)\(/.exec(line);
+    if (!call) return line;
+    const file = phases.get(call[1]);
+    if (!file) throw new Error(`src/validate/checks.ts: cannot resolve phase ${call[1]}`);
+    phases.delete(call[1]);
+    return readFileSync(join(dir, file), 'utf8');
+  });
+  if (phases.size) throw new Error(`src/validate/checks.ts: uncalled phases ${[...phases.keys()].join(', ')}`);
+  return source.join('\n');
+}
+
 /**
- * `validate()`'s source as the two roster scans below read it: `src/validate/checks.ts`
+ * `validate()`'s source as the two roster scans below read it: the ordered phases
  * with every body that moved to `src/assertions/bodies/` (issue #1025) put back
  * in place of the one-line `check` that calls it.
  *
@@ -35,7 +55,7 @@ function validateSourceWithBodies(root: string): string {
     });
   }
   const out: string[] = [];
-  for (const line of readFileSync(join(root, 'src', 'validate', 'checks.ts'), 'utf8').split('\n')) {
+  for (const line of checkSource(root).split('\n')) {
     const delegating = /^( +)check\('(A\d\d_[A-Z0-9_]+)', \(\) => (\w+)\(.*\)\);$/.exec(line);
     if (delegating === null) {
       out.push(line);
@@ -53,7 +73,7 @@ function validateSourceWithBodies(root: string): string {
 
 /**
  * The assertions whose bodies sit behind the round trip, read off
- * `src/validate/checks.ts` itself.
+ * the phases called by `src/validate/checks.ts`.
  *
  * ⭐ **Derived, because a roster kept here would be the defect again.** #568 is
  * an inventory nobody was keeping: twenty rules moved behind a guard and the
@@ -98,7 +118,7 @@ function assertionsBehindTheRoundTrip(source: string): string[] {
 }
 
 /**
- * Every assertion that QUANTIFIES OVER A SUBJECT, read off `src/validate/checks.ts` and
+ * Every assertion that QUANTIFIES OVER A SUBJECT, read off the check phases and
  * its own name — the population that must not report PASS when the artifact
  * carries no member of that subject (issue #580).
  *

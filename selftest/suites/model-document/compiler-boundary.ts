@@ -137,7 +137,7 @@ export function checkCompilerBoundary(say: Say): void {
     planted.set('src/model.ts', `${texts.get('src/model.ts') ?? ''}\nexport type Back = SpineSequence;\n`);
     if (JSON.stringify(importers(planted)) === JSON.stringify(found)) probes.push('a model.ts naming SpineSequence did not join the set');
     const representatives = new Map(modules.map((rel) => [rel.slice(0, rel.lastIndexOf('/')), rel]));
-    for (const dir of ['model', 'core/animation', 'core/raw', 'types', 'render', 'core/index', 'emit_spine', 'core/clipping', 'core/constraints_slider', 'repack', 'cli/repack', 'cli/shared/commands', 'passthrough', 'whirl']) {
+    for (const dir of ['model', 'core/animation', 'core/raw', 'types', 'render', 'core/index', 'emit_spine', 'core/clipping', 'core/constraints_slider', 'repack', 'cli/repack', 'cli/shared/commands', 'passthrough', 'whirl', 'cli/build_command', 'overlaps', 'stop', 'pose/placement', 'compile/texture-attachments']) {
       if (!representatives.has(`src/${dir}`)) probes.push(`no tracked implementation under src/${dir}/`);
     }
     for (const member of representatives.values()) {

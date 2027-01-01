@@ -61,8 +61,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
-import { resolveWrittenPath } from '../src/written_path.ts';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { realDir, resolveWrittenPath } from '../src/written_path.ts';
 
 /** Where the editor lives, per platform, from Esoteric's own CLI page. */
 export const EDITOR_DEFAULTS: Record<string, string> = {
@@ -223,20 +223,12 @@ function versionSource(pinned: string | null): string {
 }
 
 /**
- * The `skeleton.spine` an export declares, or null when it declares none or the
- * file cannot be read as a skeleton — read off the FILE, as `shapeOf` reads it,
- * because it is the editor's own statement of the data version it exported.
- * Null is not swallowed: the caller states that nothing was there to check.
+ * The editor's own statement of the data version in its export.
+ * The caller states when the export declares none.
  */
-function declaredSpineVersion(path: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (!isRecord(parsed) || !isRecord(parsed.skeleton)) return null;
-    const spine = parsed.skeleton.spine;
-    return typeof spine === 'string' ? spine : null;
-  } catch {
-    return null;
-  }
+function declaredSpineVersion(parsed: Record<string, unknown>): string | null {
+  const head = parsed.skeleton;
+  return isRecord(head) && typeof head.spine === 'string' ? head.spine : null;
 }
 
 /**
@@ -360,6 +352,8 @@ function parseArgs(argv: string[]): Options {
       process.exit(2);
     }
   }
+  const fps = numberFlag(flags, 'fps', 12);
+  const timeoutS = numberFlag(flags, 'timeout', DEFAULT_TIMEOUT_S);
   const buildDir = resolve(build);
   return {
     build: buildDir,
@@ -367,10 +361,23 @@ function parseArgs(argv: string[]): Options {
     name: flags.get('name') ?? basename(buildDir),
     editor: flags.get('editor') ?? EDITOR_DEFAULTS[process.platform] ?? '',
     editorVersion: flags.get('editor-version') ?? null,
-    fps: Number(flags.get('fps') ?? 12),
-    timeoutS: Number(flags.get('timeout') ?? DEFAULT_TIMEOUT_S),
+    fps,
+    timeoutS,
     exported: flags.get('exported') === undefined ? null : resolve(flags.get('exported')!),
   };
+}
+
+function numberFlag(flags: ReadonlyMap<string, string>, name: 'fps' | 'timeout', fallback: number): number {
+  const raw = flags.get(name);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  const timeoutMs = value * 1000;
+  if (!Number.isFinite(value) || value <= 0 || (name === 'timeout' && (timeoutMs < 1 || timeoutMs > 2_147_483_647))) {
+    const required = name === 'timeout' ? 'a finite timeout from 0.001 to 2147483.647 seconds' : 'a finite positive number';
+    console.error(`rigc editor_roundtrip: --${name} needs ${required}, got ${JSON.stringify(raw)}`);
+    process.exit(2);
+  }
+  return value;
 }
 
 /**
@@ -635,69 +642,96 @@ function run(cmd: string, args: string[], timeoutS: number): Ran {
  * once, because a report that says "validate passed" has to say which binary
  * said so.
  */
-function rigcCommand(): { cmd: string; prefix: string[]; how: string } {
+interface RigcCommand { cmd: string; prefix: string[]; how: string }
+
+function rigcCommand(): RigcCommand {
   const local = join(import.meta.dir, '..', 'cli.ts');
   if (existsSync(local)) return { cmd: process.execPath, prefix: [local], how: `${process.execPath} ${local}` };
   return { cmd: 'rigc', prefix: [], how: 'rigc (installed)' };
 }
 
+/** Decode only the fields the round trip uses. Report both the file and the field on an unreadable result. */
+function readReport<T>(
+  path: string,
+  command: 'diff' | 'check',
+  decode: (data: Record<string, unknown>) => T,
+): { data: T; issue: null } | { data: null; issue: string } {
+  if (!existsSync(path)) return { data: null, issue: `(no ${command} report was written, so nothing was read from one)` };
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    return { data: decode(recordAt(value, 'report')), issue: null };
+  } catch (error) {
+    return { data: null, issue: `  FAIL  could not read the ${command} report at ${path}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+interface DiffMeasure {
+  id: string;
+  what: string;
+  matched: number;
+  total: number;
+  ratio: number;
+}
+
+function readDiffReport(path: string) {
+  return readReport(path, 'diff', (report) => {
+    const seen = new Set<string>();
+    const measuresAt = (block: Record<string, unknown>, at: string): DiffMeasure[] =>
+      arrayAt(block.measures, `${at}.measures`).map((raw, index) => {
+        const field = `${at}.measures[${index}]`;
+        const measure = recordAt(raw, field);
+        const id = stringAt(measure.id, `${field}.id`);
+        const label = `${field} (${JSON.stringify(id)})`;
+        if (seen.has(id)) throw new Error(`${label} repeats a measure ID`);
+        seen.add(id);
+        const matched = numberAt(measure.matched, `${label}.matched`);
+        const total = numberAt(measure.total, `${label}.total`);
+        const ratio = numberAt(measure.ratio, `${label}.ratio`);
+        if (matched < 0 || total < matched || ratio !== (total === 0 ? 1 : matched / total)) {
+          throw new Error(`${label} has ratio ${ratio} for ${matched}/${total}, expected the matching share (1 for 0/0)`);
+        }
+        return { id, matched, total, ratio, what: stringAt(measure.what, `${label}.what`) };
+      });
+    const sections: DiffMeasure[] = [];
+    const agnostic: DiffMeasure[] = [];
+    const reported: DiffMeasure[] = [];
+    for (const [index, raw] of arrayAt(report.sections, 'sections').entries()) {
+      const at = `sections[${index}]`;
+      const section = recordAt(raw, at);
+      for (const measure of measuresAt(section, at)) sections.push(measure);
+      for (const [key, target] of [['nameAgnostic', agnostic], ['reported', reported]] as const) {
+        if (!Object.hasOwn(section, key)) continue;
+        const field = `${at}.${key}`;
+        for (const measure of measuresAt(recordAt(section[key], field), field)) target.push(measure);
+      }
+    }
+    // Older installed rigc versions omit the header. The summary says what they could not compare.
+    const header = Object.hasOwn(report, 'header') ? measuresAt(recordAt(report.header, 'header'), 'header') : [];
+    // Header and reported figures alone cannot establish a section comparison.
+    if (sections.length === 0 && agnostic.length + reported.length + header.length > 0) {
+      throw new Error('sections contain no measures, expected at least one section measure');
+    }
+    return { sections, agnostic, reported, header };
+  });
+}
+
 /**
- * What `diff` reported about the export, read out of its own JSON: every
- * measure that is not a perfect match, named by the measure that saw it and by
- * the block it sits in.
- *
- * A round trip through a correct editor moves nothing, so an empty list is the
- * result and a populated one is the finding. Silence is not reported as a
- * match: a report that could not be read says so.
- *
- * 🚨 **Every block, and that is the whole of issue #597.** This walked
- * `sections[].measures` alone, so it read the measures that go into a section
- * mean and nothing else — while a `diff` report also carries each section's
- * `nameAgnostic` comparison, its `reported` block, and since #578 a top-level
- * `header` block holding the two stage measures. A round trip that changed or
- * dropped the stage therefore printed *"every one a perfect match"*, which is
- * the strongest sentence this file can print, about a question it had not
- * asked. The stage is the sharpest case because a header field is exactly the
- * kind of thing an editor rewrites on import and export, but it was never only
- * the stage: `attachments.mesh_edges`, `animations.key_density` and
- * `animations.curve_kinds` predate #578 in the same silence.
- *
- * ⭐ The headings carry `diff`'s own words rather than a paraphrase, because
- * these measures gate nothing and a summary that let them read as failures
- * would be inventing a verdict `diff` refuses to state. `ERT63` asserts the
- * distinguishing clause of each heading against what `diffLines` actually
- * prints, so a re-wording there cannot leave two documents disagreeing here.
- *
- * ⚠️ An absent `header` is a finding and not a perfect match. `DiffReport`
- * declares that block non-optional for exactly this reason — over an absent
- * one the empty list is indistinguishable from one that is all 1.000 — and
- * this tool can reach one anyway: `rigcCommand()` falls back to the INSTALLED
- * `rigc` when the file is not running inside the repository, and an install
- * predating #578 writes a report with no header in it.
+ * Every changed measure, in the order and under the headings used by `diff`.
+ * A missing legacy header has its own finding (issue #597, ERT63–65).
  */
 export function diffSummaryLines(reportPath: string): string[] {
-  if (!existsSync(reportPath)) return ['(no diff report was written, so nothing was read from one)'];
-  interface Measure { id: string; what: string; matched: number; total: number; ratio: number }
-  interface Block { measures?: Measure[] }
-  interface Section { name?: string; measures?: Measure[]; nameAgnostic?: Block; reported?: Block }
-  interface Report { sections?: Section[]; header?: Block }
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as Report;
-  const sections = report.sections ?? [];
-  const headerMeasures = report.header?.measures ?? [];
-  // Read in the order `diff` prints them, so a row here can be found in the
-  // report it came from without translating between two orderings.
-  const blocks: Array<{ heading: string | null; measures: Measure[] }> = [
-    { heading: null, measures: sections.flatMap((s) => s.measures ?? []) },
-    {
-      heading: '  name-agnostic — the same two skeletons compared with names thrown away',
-      measures: sections.flatMap((s) => s.nameAgnostic?.measures ?? []),
-    },
-    {
-      heading: '  reported — unobservable from the frames, so reported and folded into nothing',
-      measures: [...sections.flatMap((s) => s.reported?.measures ?? []), ...headerMeasures],
-    },
+  return summarizeDiff(readDiffReport(reportPath));
+}
+
+function summarizeDiff(read: ReturnType<typeof readDiffReport>): string[] {
+  if (read.data === null) return [read.issue];
+  const { sections, agnostic, reported, header } = read.data;
+  const blocks = [
+    { heading: null, measures: sections },
+    { heading: '  name-agnostic — the same two skeletons compared with names thrown away', measures: agnostic },
+    { heading: '  reported — unobservable from the frames, so reported and folded into nothing', measures: [...reported, ...header] },
   ];
-  const measured = blocks.reduce((n, block) => n + block.measures.length, 0);
+  const measured = sections.length + agnostic.length + reported.length + header.length;
   if (measured === 0) return ['(the diff report carried no measures — read it before believing this run)'];
 
   const lines: string[] = [];
@@ -710,7 +744,7 @@ export function diffSummaryLines(reportPath: string): string[] {
       lines.push(`${indent}moved  ${m.id}  ${m.matched}/${m.total} (${(m.ratio * 100).toFixed(2)}%) — ${m.what}`);
     }
   }
-  if (headerMeasures.length === 0) {
+  if (header.length === 0) {
     lines.push(
       '  the report carries no `skeleton` header block, so the header\'s box was never compared — the `rigc` that wrote ' +
         'it predates the header measures (issue #578), and an absent block must not read here like one that is ' +
@@ -718,64 +752,49 @@ export function diffSummaryLines(reportPath: string): string[] {
     );
   }
   if (lines.length > 0) return lines;
-  // The counts are derived from the same three walks the rows come from, so the
-  // one sentence that claims everything held names how much everything was.
-  const [gating, agnostic, reported] = blocks.map((block) => block.measures.length);
   return [
-    `  ${measured} measure(s) — ${gating} in the sections, ${agnostic} name-agnostic, ${reported} reported ` +
+    `  ${measured} measure(s) — ${sections.length} in the sections, ${agnostic.length} name-agnostic, ${reported.length + header.length} reported ` +
       'and never gating — every one a perfect match',
   ];
 }
 
-/**
- * `check`'s per-animation figures: how far the export's drawing moved from the
- * build's own frames.
- *
- * `meanMae` is the headline; `worstDrift` is the one that catches a single slot
- * in a single frame, which a mean over a whole animation hides.
- */
-function checkFigures(reportPath: string): string[] {
-  if (!existsSync(reportPath)) return ['(no check report was written, so nothing was read from one)'];
-  interface Anim {
-    /**
-     * `null` on the row `check` writes for the SETUP pose (`dir: "setup"`) — which
-     * is the only row a rig with no animations gets. Read as a string, that report
-     * threw at step 5 on every animation-less build (issue #796's two editor fixtures).
-     */
-    animation: string | null;
-    dir?: string;
-    compared: number;
-    meanMae: number;
-    worstMae: number;
-    worstDrift: number;
-    worstDriftSlot: string | null;
-    worstDriftFrame: number;
-  }
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as { animations?: Anim[] };
-  const animations = report.animations ?? [];
-  if (animations.length === 0) return ['(the check report carried no animations — read it before believing this run)'];
-  return animations.map(
-    (a) =>
-      `  ${(a.animation ?? `(${a.dir ?? 'setup'})`).padEnd(12)} ${a.compared} frame(s)  mean MAE ${a.meanMae.toFixed(4)}  worst ${a.worstMae.toFixed(4)}` +
-      `  worst drift ${a.worstDrift.toFixed(3)}px${a.worstDriftSlot ? ` on ${a.worstDriftSlot} @ f${a.worstDriftFrame}` : ''}`,
-  );
-}
-
-/**
- * The largest per-animation `meanMae` in one check report, or `null` when there
- * is no report to read one from.
- *
- * ⚠️ `check`'s exit code is not a verdict — there is no pass mark in it, by
- * design, any more than there is one in `diff` — so a per-skin roll-up built on
- * exit codes alone reports every skin as fine and reports it in the column a
- * reader looks at. This is the figure that actually moves when one skin's art
- * comes back wrong, which is what makes the roll-up a roll-up (issue #571).
- */
-function worstMeanMae(reportPath: string): number | null {
-  if (!existsSync(reportPath)) return null;
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as { animations?: Array<{ meanMae?: number }> };
-  const values = (report.animations ?? []).map((a) => a.meanMae).filter((v): v is number => typeof v === 'number');
-  return values.length === 0 ? null : Math.max(...values);
+/** One reading supplies both the per-animation rows and the roll-up over measured frames. */
+function readCheckFigures(path: string): { lines: string[]; mae: number | null } {
+  const read = readReport(path, 'check', (report) => {
+    const sets = new Set<string>();
+    return arrayAt(report.animations, 'animations').map((raw, index) => {
+      const at = `animations[${index}]`;
+      const row = recordAt(raw, at);
+      // `animation: null` is the setup pose (issue #796).
+      const animation = row.animation === null ? null : stringAt(row.animation, `${at}.animation`);
+      const dir = row.dir === undefined ? null : stringAt(row.dir, `${at}.dir`);
+      if (dir !== null) {
+        if (sets.has(dir)) throw new Error(`${at}.dir repeats the frame set ${JSON.stringify(dir)}`);
+        sets.add(dir);
+      }
+      const name = animation ?? `(${dir ?? 'setup'})`;
+      const compared = numberAt(row.compared, `${at}.compared`);
+      if (!Number.isSafeInteger(compared) || compared < 0) {
+        throw new Error(`${at}.compared is ${compared}, expected a non-negative frame count`);
+      }
+      if (compared === 0) return { mae: null, line: `  ${name.padEnd(12)} 0 frame(s)  NOT MEASURED` };
+      const mae = numberAt(row.meanMae, `${at}.meanMae`);
+      const worstMae = numberAt(row.worstMae, `${at}.worstMae`);
+      const drift = numberAt(row.worstDrift, `${at}.worstDrift`);
+      const slot = row.worstDriftSlot == null ? null : stringAt(row.worstDriftSlot, `${at}.worstDriftSlot`);
+      const frame = slot ? ` on ${slot} @ f${numberAt(row.worstDriftFrame, `${at}.worstDriftFrame`)}` : '';
+      return {
+        mae,
+        line: `  ${name.padEnd(12)} ${compared} frame(s)  mean MAE ${mae.toFixed(4)}  worst ${worstMae.toFixed(4)}` +
+          `  worst drift ${drift.toFixed(3)}px${frame}`,
+      };
+    });
+  });
+  if (read.data === null) return { lines: [read.issue], mae: null };
+  if (read.data.length === 0) return { lines: ['(the check report carried no animations — read it before believing this run)'], mae: null };
+  let mae: number | null = null;
+  for (const row of read.data) if (row.mae !== null) mae = mae === null ? row.mae : Math.max(mae, row.mae);
+  return { lines: read.data.map((row) => row.line), mae };
 }
 
 // ---------------------------------------------------------------------------
@@ -804,14 +823,19 @@ function worstMeanMae(reportPath: string): number | null {
  * carried as one — see `skinBlocks`.
  */
 export function skinsDeclaredBy(path: string): string[] {
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { skins?: Array<{ name?: unknown }> };
-  const out: string[] = [];
-  for (const skin of parsed.skins ?? []) {
-    // A skin with no usable name is counted under one rather than dropped: a
-    // block that vanished would be a skin nobody rendered and nobody missed.
-    out.push(typeof skin?.name === 'string' && skin.name !== '' ? skin.name : '(unnamed)');
-  }
-  return out;
+  return skinDeclarations(readSkeletonForSummary(path), path).map(({ name }) => name);
+}
+
+function skinDeclarations(skeleton: Record<string, unknown>, path: string) {
+  const seen = new Set<string>();
+  return (skeleton.skins === undefined ? [] : arrayAt(skeleton.skins, `${path}: skins`)).map((raw, index) => {
+    const at = `${path}: skins[${index}]`;
+    const skin = recordAt(raw, at);
+    if (typeof skin.name !== 'string' || skin.name === '') return { skin, name: '(unnamed)', at };
+    if (seen.has(skin.name)) throw new FieldError(`${at}.name repeats skin ${JSON.stringify(skin.name)}`);
+    seen.add(skin.name);
+    return { skin, name: skin.name, at };
+  });
 }
 
 /**
@@ -961,7 +985,9 @@ async function addedConvexClipFailures(build: string, exported: string, buildDir
     const originalSkin = (Array.isArray(before) ? before : []).find((s) => s.name === skin.name);
     for (const [slot, attachments] of Object.entries(skin.attachments ?? {})) {
       for (const [attachment, clip] of Object.entries(attachments)) {
-        const original = originalSkin?.attachments?.[slot]?.[attachment];
+        const slots = originalSkin?.attachments;
+        const originals = slots && Object.hasOwn(slots, slot) ? slots[slot] : undefined;
+        const original = originals && Object.hasOwn(originals, attachment) ? originals[attachment] : undefined;
         if (clip.type === 'clipping' && clip.convex === true && original?.type === 'clipping' && original.convex !== true) {
           candidates.push({ skin: skin.name, slot, attachment, end: original.end ?? null });
         }
@@ -985,19 +1011,6 @@ async function addedConvexClipFailures(build: string, exported: string, buildDir
     }
   }
   return lines;
-}
-
-/**
- * One measure of a `diff --json` report as `matched/total (ratio)`, or `null`
- * when the report or the measure is not there — read off the report for the
- * reason `diffSummaryLines` is.
- */
-function diffFigure(reportPath: string, id: string): string | null {
-  if (!existsSync(reportPath)) return null;
-  interface Measure { id: string; matched: number; total: number; ratio: number }
-  const report = JSON.parse(readFileSync(reportPath, 'utf8')) as { sections?: Array<{ measures?: Measure[] }> };
-  const found = (report.sections ?? []).flatMap((s) => s.measures ?? []).find((m) => m.id === id);
-  return found === undefined ? null : `${found.matched}/${found.total} (${found.ratio.toFixed(3)})`;
 }
 
 /** The shape of a skeleton file, for the field-by-field comparison. */
@@ -1030,42 +1043,49 @@ export interface Shape {
  * list would have to be kept by hand against a format that added `slider` in
  * 4.3 and can add another.
  */
-function constraintsByType(list: ReadonlyArray<{ type?: unknown }>): Record<string, number> {
-  const counts: Record<string, number> = {};
+function constraintsByType(list: readonly unknown[]): Record<string, number> {
+  const counts = new Map<string, number>();
   for (const c of list) {
     // A constraint with no usable `type` is what `A01` exists to catch, so it is
     // counted under a name rather than dropped — a row nobody can read beats a
     // row nobody gets.
-    const type = typeof c?.type === 'string' && c.type !== '' ? c.type : '(no type)';
-    counts[type] = (counts[type] ?? 0) + 1;
+    const type = isRecord(c) && typeof c.type === 'string' && c.type !== '' ? c.type : '(no type)';
+    counts.set(type, (counts.get(type) ?? 0) + 1);
   }
-  return counts;
+  return Object.fromEntries(counts);
 }
 
 export function shapeOf(path: string): Shape {
-  interface Skel {
-    skeleton?: { spine?: string; images?: string };
-    bones?: unknown[];
-    slots?: unknown[];
-    skins?: Array<{ attachments?: Record<string, Record<string, unknown>> }>;
-    constraints?: Array<{ type?: unknown }>;
-    animations?: Record<string, Record<string, unknown>>;
-  }
-  const d = JSON.parse(readFileSync(path, 'utf8')) as Skel;
+  return skeletonFacts(readSkeletonForSummary(path), path).shape;
+}
+
+function skeletonFacts(d: Record<string, unknown>, path: string): { shape: Shape; skins: string[] } {
+  const head = d.skeleton === undefined ? {} : recordAt(d.skeleton, `${path}: skeleton`);
+  const animations = d.animations === undefined ? {} : recordAt(d.animations, `${path}: animations`);
   const kinds = new Set<string>();
-  for (const anim of Object.values(d.animations ?? {})) for (const k of Object.keys(anim)) kinds.add(k);
+  for (const [name, anim] of Object.entries(animations)) {
+    for (const kind of Object.keys(recordAt(anim, `${path}: animations[${JSON.stringify(name)}]`))) kinds.add(kind);
+  }
+  const skins = skinDeclarations(d, path);
+  let attachments = 0;
+  for (const { skin, at } of skins) {
+    if (skin.attachments === undefined) continue;
+    for (const [slot, entries] of Object.entries(recordAt(skin.attachments, `${at}.attachments`))) {
+      attachments += Object.keys(recordAt(entries, `${at}.attachments[${JSON.stringify(slot)}]`)).length;
+    }
+  }
   return {
-    spine: d.skeleton?.spine ?? '(none)',
-    bones: (d.bones ?? []).length,
-    slots: (d.slots ?? []).length,
-    attachments: (d.skins ?? []).reduce(
-      (n, s) => n + Object.values(s.attachments ?? {}).reduce((m, v) => m + Object.keys(v).length, 0),
-      0,
-    ),
-    constraints: constraintsByType(d.constraints ?? []),
-    animations: Object.keys(d.animations ?? {}).sort(),
-    timelineKinds: [...kinds].sort(),
-    images: d.skeleton?.images ?? null,
+    skins: skins.map(({ name }) => name),
+    shape: {
+      spine: head.spine == null ? '(none)' : stringAt(head.spine, `${path}: skeleton.spine`),
+      bones: d.bones === undefined ? 0 : arrayAt(d.bones, `${path}: bones`).length,
+      slots: d.slots === undefined ? 0 : arrayAt(d.slots, `${path}: slots`).length,
+      attachments,
+      constraints: constraintsByType(d.constraints === undefined ? [] : arrayAt(d.constraints, `${path}: constraints`)),
+      animations: Object.keys(animations).sort(),
+      timelineKinds: [...kinds].sort(),
+      images: head.images == null ? null : stringAt(head.images, `${path}: skeleton.images`),
+    },
   };
 }
 
@@ -1087,7 +1107,9 @@ export function shapeDiff(before: Shape, after: Shape): string[] {
   // one side's keys would also miss a type only the export carries. Absent reads
   // as 0 so the row says `build 1 -> export 0` rather than naming `undefined`.
   for (const k of [...new Set([...Object.keys(before.constraints), ...Object.keys(after.constraints)])].sort()) {
-    cmp(`${k} constraints`, before.constraints[k] ?? 0, after.constraints[k] ?? 0);
+    const a = Object.hasOwn(before.constraints, k) ? before.constraints[k] : 0;
+    const b = Object.hasOwn(after.constraints, k) ? after.constraints[k] : 0;
+    cmp(`${k} constraints`, a, b);
   }
   cmp('animations', before.animations, after.animations);
   cmp('timeline kinds', before.timelineKinds, after.timelineKinds);
@@ -1096,6 +1118,7 @@ export function shapeDiff(before: Shape, after: Shape): string[] {
 
 /** What a JSON value is, in the words a refusal names it by: `null`, `an array`, `a number`, … */
 function jsonKind(value: unknown): string {
+  if (value === undefined) return 'no value';
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'an array';
   return typeof value === 'object' ? 'an object' : `a ${typeof value}`;
@@ -1104,6 +1127,30 @@ function jsonKind(value: unknown): string {
 /** True for the one JSON kind a skeleton file and each of its records is: a plain object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+class FieldError extends Error {}
+
+function recordAt(value: unknown, at: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new FieldError(`${at} holds ${jsonKind(value)}, expected an object`);
+  return value;
+}
+
+function arrayAt(value: unknown, at: string): unknown[] {
+  if (!Array.isArray(value)) throw new FieldError(`${at} holds ${jsonKind(value)}, expected an array`);
+  return value;
+}
+
+function stringAt(value: unknown, at: string): string {
+  if (typeof value !== 'string') throw new FieldError(`${at} holds ${jsonKind(value)}, expected a string`);
+  return value;
+}
+
+function numberAt(value: unknown, at: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new FieldError(`${at} holds ${typeof value === 'number' ? String(value) : jsonKind(value)}, expected a finite number`);
+  }
+  return value;
 }
 
 /**
@@ -1172,6 +1219,12 @@ function readSkeletonObject(
     return { refusal: `${what} at ${path} is JSON, but it holds ${jsonKind(parsed)} rather than an object. ${required}` };
   }
   return { skeleton: parsed, bytes };
+}
+
+function readSkeletonForSummary(path: string): Record<string, unknown> {
+  const read = readSkeletonObject(path, 'the skeleton file', 'The summary needs one skeleton JSON object.');
+  if ('refusal' in read) throw new FieldError(read.refusal);
+  return read.skeleton;
 }
 
 /**
@@ -1250,6 +1303,140 @@ function imagesProbeFault(skeleton: Record<string, unknown>): string | null {
           return `\`skins[${i}].attachments.${slot}.${placeholder}\` holds ${jsonKind(att)}, not an object`;
         }
       }
+    }
+  }
+  return null;
+}
+
+type SkinCheck = { skin: string | null } & (
+  | { verdict: 'not measured' | 'no frames' }
+  | { verdict: 'no comparison'; status: number | null }
+  | { verdict: 'measured'; status: number | null; mae: number }
+);
+
+function measureSkin(
+  block: SkinBlock,
+  opts: Options,
+  candidate: string,
+  rigc: RigcCommand,
+  emit: (line: string) => void,
+): SkinCheck {
+  emit('');
+  emit(block.heading);
+  const args = ['--fps', String(opts.fps), ...block.args];
+  const drawBuild = run(rigc.cmd, [...rigc.prefix, 'render', '--candidate', opts.build, ...args, '--out', block.buildFrames], 900);
+  const drawExport = run(rigc.cmd, [...rigc.prefix, 'render', '--candidate', candidate, ...args, '--out', block.exportFrames], 900);
+  // 🚨 Both renderers are quoted the moment either did not do what it was for
+  // (issue #621) — the rule steps 1 and 2 have followed since #541, and step 5
+  // was the one step that did not.
+  for (const [what, ran] of [
+    ['render (the build)', drawBuild],
+    ['render (the export)', drawExport],
+  ] as const) {
+    if (ran.status !== 0 || ran.timedOut) for (const line of rigcSaid(what, ran)) emit(line);
+  }
+  const buildBlank = nothingToDraw(drawBuild);
+  const exportBlank = nothingToDraw(drawExport);
+  const buildDrew = drawBuild.status === 0 && !drawBuild.timedOut;
+  const exportDrew = drawExport.status === 0 && !drawExport.timedOut;
+
+  if (buildBlank && exportBlank) {
+    emit(`  SKIP  ${NOTHING_MEASURED}`);
+    return { skin: block.skin, verdict: 'not measured' };
+  }
+  // 🔒 One side only, and it stays red. "Nothing to draw" is an honest answer
+  // about a RIG; about one side of a round trip it is the loss the trip exists
+  // to find, so the SKIP above is guarded by `&&` and never by `||`.
+  if ((buildBlank && exportDrew) || (exportBlank && buildDrew)) {
+    const blank = buildBlank ? 'the build' : 'the export';
+    const drawn = buildBlank ? 'the export' : 'the build';
+    emit(
+      `  FAIL  ${blank} has nothing to draw and ${drawn} draws — one side drawing where the other does not IS ` +
+        'the divergence this step measures, so it is a failure and never a SKIP',
+    );
+    return { skin: block.skin, verdict: 'no frames' };
+  }
+  if (!buildDrew || !exportDrew) {
+    emit(
+      '  FAIL  a render did not do what it was for, so there is no frame set to compare — `check` is not run, ' +
+        'because with a frame set missing its message would name the directory rather than the refusal above',
+    );
+    return { skin: block.skin, verdict: 'no frames' };
+  }
+  const check = run(
+    rigc.cmd,
+    [...rigc.prefix, 'check', '--candidate', candidate, '--frames', block.buildFrames, ...block.args, '--json', block.checkJson],
+    900,
+  );
+  emit(`  exit=${check.status}`);
+  if (check.status !== 0 || check.timedOut) for (const line of rigcSaid('check', check)) emit(line);
+  for (const line of verdictLines(check.stdout)) emit(`  ${line}`);
+  const figures = readCheckFigures(block.checkJson);
+  for (const line of figures.lines) emit(`  ${line}`);
+  if (figures.mae === null && check.status === 0) emit('  FAIL  the check report gives no frame comparison for this skin');
+  return figures.mae === null
+    ? { skin: block.skin, verdict: 'no comparison', status: check.status }
+    : { skin: block.skin, verdict: 'measured', status: check.timedOut ? null : check.status, mae: figures.mae };
+}
+
+function emitSkinRollup(checks: SkinCheck[], emit: (line: string) => void): void {
+  // The roll-up, so a loss in one skin of many is a line somebody reads rather
+  // than a row buried in the block above it. The mark is on the LARGEST figure
+  // and only where the skins disagree: `check` has no pass mark to compare
+  // against and this tool does not get to invent one, but "these skins did not
+  // come back the same" is a fact the run itself produced.
+  if (checks.length <= 1) return;
+  // ⚠️ Off the MEASURED blocks only (issue #621). A skin nobody could render
+  // has no figure, and folding it in as one would put a number in the column a
+  // reader looks at for a block where nothing was compared.
+  const figures = checks.flatMap((check) => check.verdict === 'measured' ? [check.mae] : []);
+  const worst = figures.reduce<number | null>((max, figure) => max === null ? figure : Math.max(max, figure), null);
+  const agreed = figures.length === checks.length && new Set(figures).size === 1;
+  emit('');
+  emit(`  per skin  ${checks.length} block(s)`);
+  for (const check of checks) {
+    const { skin, verdict } = check;
+    if (verdict === 'no comparison') {
+      emit(`    ${String(skin).padEnd(20)} check exit=${check.status}  ⚠️ NOT MEASURED — no frame comparison`);
+      continue;
+    }
+    // 🔒 Never a pass and never an MAE of 0: a block that measured nothing
+    // says so in the column the figures would have been in.
+    if (verdict !== 'measured') {
+      emit(
+        `    ${String(skin).padEnd(20)} ` +
+          (verdict === 'not measured'
+            ? 'NOT MEASURED — neither side draws a frame under this skin'
+            : '⚠️ NOT MEASURED — a render did not do what it was for, and this skin is red for it'),
+      );
+      continue;
+    }
+    const { status, mae } = check;
+    emit(
+      `    ${String(skin).padEnd(20)} check exit=${status}  worst mean MAE ` +
+        `${mae.toFixed(4)}` +
+        `${status === 0 ? '' : '   ⚠️ this skin did not come back'}` +
+        // The mark compares figures, so it needs two of them: crowning the one
+        // skin that WAS measured "the worst" says nothing and reads as a loss.
+        `${!agreed && figures.length > 1 && mae === worst ? `   ⚠️ the worst of the ${figures.length} measured skins` : ''}`,
+    );
+  }
+  if (agreed) emit(`    ⤷ every skin came back at the same figure, so no skin is carrying a difference the others are not.`);
+}
+
+/** Clearing the output tree must leave the inputs available for every later step. */
+function outputConflict(opts: Options): string | null {
+  if (!existsSync(opts.out)) return null;
+  const contains = (dir: string, input: string): boolean => {
+    const path = relative(dir, input);
+    return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
+  };
+  const output = realDir(opts.out);
+  const inputs = [['--build', opts.build], opts.exported === null ? ['--editor', opts.editor] : ['--exported', opts.exported]];
+  for (const [flag, input] of inputs) {
+    // The entry itself may be a link in --out, or it may lead into --out.
+    if (existsSync(input) && (contains(opts.out, input) || contains(output, realDir(input)))) {
+      return `clearing --out ${opts.out} would remove ${flag} ${input}. Choose an output directory separate from the inputs.`;
     }
   }
   return null;
@@ -1425,6 +1612,7 @@ async function main(): Promise<void> {
   // tool as a `SyntaxError` stack. Step 3's candidate is written from these
   // bytes, so what is measured is what was parsed.
   let exportedBytes: Buffer | null = null;
+  let exportedSkeleton: Record<string, unknown> | null = null;
   if (opts.exported !== null) {
     if (!existsSync(opts.exported)) fail(`no such export: ${opts.exported}`);
     const got = readSkeletonObject(
@@ -1435,8 +1623,11 @@ async function main(): Promise<void> {
     );
     if ('refusal' in got) return fail(got.refusal);
     exportedBytes = got.bytes;
+    exportedSkeleton = got.skeleton;
   }
 
+  const conflict = outputConflict(opts);
+  if (conflict) return fail(conflict);
   rmSync(opts.out, { recursive: true, force: true });
   mkdirSync(join(opts.out, 'export'), { recursive: true });
   mkdirSync(join(opts.out, 'export-cand'), { recursive: true });
@@ -1529,14 +1720,22 @@ async function main(): Promise<void> {
     exportedJson = join(opts.out, 'export', written[0]);
     // 🔒 The version line checked against what the trip measured, once there is
     // an export to read (issue #1199): the editor's own `skeleton.spine`.
-    const agreement = versionAgreement(editorRead, opts.editorVersion, declaredSpineVersion(exportedJson));
+    const editorOut = readSkeletonObject(
+      exportedJson,
+      "the editor's JSON export",
+      'Steps 3-6 need one skeleton JSON object to measure.',
+    );
+    if ('refusal' in editorOut) return fail(editorOut.refusal);
+    exportedBytes = editorOut.bytes;
+    exportedSkeleton = editorOut.skeleton;
+    const agreement = versionAgreement(editorRead, opts.editorVersion, declaredSpineVersion(exportedSkeleton));
     emit(agreement.line);
     versionDisagrees = agreement.fail;
   }
 
   // The candidate: the export beside the build's atlas and pages, which were
-  // read before step 1 (see `readBuildAtlas`). An `--exported` file is written
-  // from the bytes parsed there; the editor's own export is copied from disk.
+  // read before step 1 (see `readBuildAtlas`). Stage the bytes the skeleton
+  // reader already parsed so every later step sees the same export.
   const cand = join(opts.out, 'export-cand');
   if (exportedBytes !== null) writeFileSync(join(cand, 'skeleton.json'), exportedBytes);
   else copyFileSync(exportedJson, join(cand, 'skeleton.json'));
@@ -1555,13 +1754,31 @@ async function main(): Promise<void> {
   emit('');
   emit('## 4 diff  (export against the build)');
   const diffJson = join(opts.out, 'diff.json');
-  const diff = run(rigc.cmd, [...rigc.prefix, 'diff', join(cand, 'skeleton.json'), source, '--json', diffJson], 600);
+  const candidateSkeleton = join(cand, 'skeleton.json');
+  const diff = run(rigc.cmd, [...rigc.prefix, 'diff', candidateSkeleton, source, '--json', diffJson], 600);
   emit(`  exit=${diff.status}`);
   for (const line of verdictLines(diff.stdout)) emit(`  ${line}`);
   // Read the numbers out of the REPORT rather than off stdout: the measures
   // that moved are the answer to "what did the editor change", and scraping a
   // console layout for them would break the first time that layout is tidied.
-  for (const line of diffSummaryLines(diffJson)) emit(`  ${line}`);
+  const diffReport = readDiffReport(diffJson);
+  const diffRan = diff.status === 0 && !diff.timedOut;
+  if (!diffRan) for (const line of rigcSaid('diff', diff)) emit(line);
+  for (const line of summarizeDiff(diffReport)) emit(`  ${line}`);
+  const diffMeasured = diffReport.data !== null && diffReport.data.sections.length > 0;
+  if (diffRan && !diffMeasured) emit('  FAIL  no diff measures were read for this trip');
+
+  let before: ReturnType<typeof skeletonFacts>;
+  let after: ReturnType<typeof skeletonFacts>;
+  try {
+    before = skeletonFacts(read.skeleton, source);
+    // Keep the figures on the same bytes staged for the gate.
+    const candidate = exportedSkeleton ?? (JSON.parse(readFileSync(candidateSkeleton, 'utf8')) as Record<string, unknown>);
+    after = skeletonFacts(candidate, candidateSkeleton);
+  } catch (error) {
+    if (error instanceof FieldError) return fail(error.message);
+    throw error;
+  }
 
   // Report the changed meaning without skipping any later per-skin figures.
   let clipFailures: string[];
@@ -1583,9 +1800,11 @@ async function main(): Promise<void> {
   // and fails the run; enumerating the export's skins alone would quietly stop
   // looking for it, and enumerating the build's alone rendered a skin that was
   // not there and reported two unrelated refusals for it.
-  const buildSkins = skinsDeclaredBy(source);
-  const roster = skinRoster(buildSkins, skinsDeclaredBy(join(cand, 'skeleton.json')));
-  const skinsFigure = diffFigure(diffJson, 'attachments.skins') ?? '(no `attachments.skins` measure in the diff report)';
+  const roster = skinRoster(before.skins, after.skins);
+  const measure = diffReport.data?.sections.find(({ id }) => id === 'attachments.skins');
+  const skinsFigure = measure === undefined
+    ? '(no `attachments.skins` measure in the diff report)'
+    : `${measure.matched}/${measure.total} (${measure.ratio.toFixed(3)})`;
   for (const [side, lost] of [
     ['lost by the export: the build declares it and the export does not', roster.lostByExport],
     ['added by the export: the export declares it and the build does not', roster.addedByExport],
@@ -1598,105 +1817,11 @@ async function main(): Promise<void> {
     }
   }
   const rosterClean = roster.lostByExport.length === 0 && roster.addedByExport.length === 0;
-  // The no-skin block is for a skeleton pair that declares no skin on EITHER
-  // side; a build whose every skin the export dropped has nothing left to
-  // render, and that is said above rather than drawn here with no skin set.
-  const blocks = buildSkins.length > 0 && roster.both.length === 0 ? [] : skinBlocks(roster.both, opts.out, opts.fps);
-  const checks: Array<{ skin: string | null; verdict: BlockVerdict; status: number | null; mae: number | null }> = [];
-  for (const block of blocks) {
-    emit('');
-    emit(block.heading);
-    const args = ['--fps', String(opts.fps), ...block.args];
-    const drawBuild = run(rigc.cmd, [...rigc.prefix, 'render', '--candidate', opts.build, ...args, '--out', block.buildFrames], 900);
-    const drawExport = run(rigc.cmd, [...rigc.prefix, 'render', '--candidate', cand, ...args, '--out', block.exportFrames], 900);
-    // 🚨 Both renderers are quoted the moment either did not do what it was for
-    // (issue #621) — the rule steps 1 and 2 have followed since #541, and step 5
-    // was the one step that did not.
-    for (const [what, ran] of [
-      ['render (the build)', drawBuild],
-      ['render (the export)', drawExport],
-    ] as const) {
-      if (ran.status !== 0 || ran.timedOut) for (const line of rigcSaid(what, ran)) emit(line);
-    }
-    const buildBlank = nothingToDraw(drawBuild);
-    const exportBlank = nothingToDraw(drawExport);
-    const buildDrew = drawBuild.status === 0 && !drawBuild.timedOut;
-    const exportDrew = drawExport.status === 0 && !drawExport.timedOut;
-
-    if (buildBlank && exportBlank) {
-      emit(`  SKIP  ${NOTHING_MEASURED}`);
-      checks.push({ skin: block.skin, verdict: 'not measured', status: null, mae: null });
-      continue;
-    }
-    // 🔒 One side only, and it stays red. "Nothing to draw" is an honest answer
-    // about a RIG; about one side of a round trip it is the loss the trip exists
-    // to find, so the SKIP above is guarded by `&&` and never by `||`.
-    if ((buildBlank && exportDrew) || (exportBlank && buildDrew)) {
-      const blank = buildBlank ? 'the build' : 'the export';
-      const drawn = buildBlank ? 'the export' : 'the build';
-      emit(
-        `  FAIL  ${blank} has nothing to draw and ${drawn} draws — one side drawing where the other does not IS ` +
-          'the divergence this step measures, so it is a failure and never a SKIP',
-      );
-      checks.push({ skin: block.skin, verdict: 'no frames', status: null, mae: null });
-      continue;
-    }
-    if (!buildDrew || !exportDrew) {
-      emit(
-        '  FAIL  a render did not do what it was for, so there is no frame set to compare — `check` is not run, ' +
-          'because with a frame set missing its message would name the directory rather than the refusal above',
-      );
-      checks.push({ skin: block.skin, verdict: 'no frames', status: null, mae: null });
-      continue;
-    }
-    const check = run(
-      rigc.cmd,
-      [...rigc.prefix, 'check', '--candidate', cand, '--frames', block.buildFrames, ...block.args, '--json', block.checkJson],
-      900,
-    );
-    emit(`  exit=${check.status}`);
-    if (check.status !== 0 || check.timedOut) for (const line of rigcSaid('check', check)) emit(line);
-    for (const line of verdictLines(check.stdout)) emit(`  ${line}`);
-    for (const line of checkFigures(block.checkJson)) emit(`  ${line}`);
-    checks.push({ skin: block.skin, verdict: 'measured', status: check.status, mae: worstMeanMae(block.checkJson) });
-  }
-  // The roll-up, so a loss in one skin of many is a line somebody reads rather
-  // than a row buried in the block above it. The mark is on the LARGEST figure
-  // and only where the skins disagree: `check` has no pass mark to compare
-  // against and this tool does not get to invent one, but "these skins did not
-  // come back the same" is a fact the run itself produced.
-  if (blocks.length > 1) {
-    // ⚠️ Off the MEASURED blocks only (issue #621). A skin nobody could render
-    // has no figure, and folding it in as one would put a number in the column a
-    // reader looks at for a block where nothing was compared.
-    const figures = checks.filter((c) => c.verdict === 'measured').map((c) => c.mae).filter((v): v is number => v !== null);
-    const worst = figures.length === 0 ? null : Math.max(...figures);
-    const agreed = figures.length === checks.length && new Set(figures).size === 1;
-    emit('');
-    emit(`  per skin  ${checks.length} block(s)`);
-    for (const { skin, verdict, status, mae } of checks) {
-      // 🔒 Never a pass and never an MAE of 0: a block that measured nothing
-      // says so in the column the figures would have been in.
-      if (verdict !== 'measured') {
-        emit(
-          `    ${String(skin).padEnd(20)} ` +
-            (verdict === 'not measured'
-              ? 'NOT MEASURED — neither side draws a frame under this skin'
-              : '⚠️ NOT MEASURED — a render did not do what it was for, and this skin is red for it'),
-        );
-        continue;
-      }
-      emit(
-        `    ${String(skin).padEnd(20)} check exit=${status}  worst mean MAE ` +
-          `${mae === null ? '(no report)' : mae.toFixed(4)}` +
-          `${status === 0 ? '' : '   ⚠️ this skin did not come back'}` +
-          // The mark compares figures, so it needs two of them: crowning the one
-          // skin that WAS measured "the worst" says nothing and reads as a loss.
-          `${!agreed && figures.length > 1 && mae !== null && mae === worst ? `   ⚠️ the worst of the ${figures.length} measured skins` : ''}`,
-      );
-    }
-    if (agreed) emit(`    ⤷ every skin came back at the same figure, so no skin is carrying a difference the others are not.`);
-  }
+  // A roster with no common skin gets the implicit block only if both sides
+  // declared none. Otherwise the lost or added skins above explain the gap.
+  const blocks = roster.both.length > 0 || rosterClean ? skinBlocks(roster.both, opts.out, opts.fps) : [];
+  const checks = blocks.map((block) => measureSkin(block, opts, cand, rigc, emit));
+  emitSkinRollup(checks, emit);
   // 🔒 `not measured` is the one verdict that does not fail the run: nothing was
   // compared, and a round trip that ends red on a correct rig is the shape #608
   // removed from `build` (issue #621).
@@ -1704,19 +1829,18 @@ async function main(): Promise<void> {
 
   emit('');
   emit('## 6 what the editor rewrote');
-  const rows = shapeDiff(shapeOf(source), shapeOf(join(cand, 'skeleton.json')));
+  const rows = shapeDiff(before.shape, after.shape);
   if (rows.length === 0) emit('  nothing at this resolution: same version, counts, animations and timeline kinds');
   for (const row of rows) emit(`  ${row}`);
 
   keepLog();
   emit('');
   emit(`log: ${logPath}`);
-  // The verdict is the gate's and EVERY skin's check, not this tool's opinion of
-  // them: one skin coming back wrong is the whole run coming back wrong, which
-  // is the half a single un-skinned check could not say.
+  // The gate must pass and the diff and every required skin check must produce comparisons.
+  // Their figures have no threshold here.
   // A version line that disagrees with the export is red too (issue #1199): the
   // report would otherwise name an editor the trip did not run on, green.
-  process.exit(gate.status === 0 && checksClean && rosterClean && !versionDisagrees && clipFailures.length === 0 ? 0 : 1);
+  process.exit(gate.status === 0 && diffRan && diffMeasured && checksClean && rosterClean && !versionDisagrees && clipFailures.length === 0 ? 0 : 1);
 }
 
 // ⭐ Guarded so `shapeOf`, `shapeDiff`, `skinsDeclaredBy` and `skinBlocks` can be

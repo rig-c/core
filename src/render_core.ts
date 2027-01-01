@@ -2,7 +2,7 @@
 import type {
   PoseOptions,
   SlotSubset,
-} from './render_shared.ts';
+} from './render_shared/pose.ts';
 import { SlotSubsetError, subsetOver as resolveSubset, type SubsetRoster } from './render_core/subset.ts';
 
 export { keptPieceArrays, type PieceArrays } from './render_core/arrays.ts';

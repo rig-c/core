@@ -3,7 +3,8 @@ import type { RawPose } from '../core/raw.ts';
 import { lookupSkins } from '../core/skins.ts';
 import { regionCorners, worldVertices } from '../core/vertices.ts';
 import type { CoreWorld } from '../core/world.ts';
-import type { AttachmentPose, AttachmentRest } from '../render_shared.ts';
+import type { AttachmentPose } from '../render_shared/pose.ts';
+import type { AttachmentRest } from '../render_shared/poser.ts';
 
 /** The runtime's own triangulation of a region's quad — `src/render.ts`'s `QUAD_TRIANGLES`. */
 const QUAD_TRIANGLES: readonly number[] = [0, 1, 2, 2, 3, 0];

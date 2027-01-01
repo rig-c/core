@@ -243,9 +243,9 @@ export function tarballFor(
     const shipped = run('tar', ['-xzOf', second, `package/${TYPE_LEAK_MODULE}`], work);
     const shippedText = shipped.stdout.replace(/\r\n/g, '\n');
     if (!succeeded(shipped) || shippedText.includes(TYPE_LEAK_IMPORT) || !shippedText.includes(TYPE_LEAK_PLANTED)) {
-      faults.push(`SMOKE_PLANT_APPLIED: the packed ${TYPE_LEAK_MODULE} still imports its renderer types from ./render_shared.ts, or not from ./render.ts as the plant "${plant}" writes it, so nothing was planted`);
+      faults.push(`SMOKE_PLANT_APPLIED: the packed ${TYPE_LEAK_MODULE} still imports its renderer types from ./render_shared/pose.ts, or not from ./render.ts as the plant "${plant}" writes it, so nothing was planted`);
     } else {
-      evidence = `the packed ${TYPE_LEAK_MODULE} imports its renderer types from ./render.ts instead of ./render_shared.ts`;
+      evidence = `the packed ${TYPE_LEAK_MODULE} imports its renderer types from ./render.ts instead of ./render_shared/pose.ts`;
     }
   } else if (plant === 'drop-exports' || plant === 'add-export-pattern') {
     const shipped = run('tar', ['-xzOf', second, 'package/package.json'], work);

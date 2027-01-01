@@ -6,6 +6,7 @@ import { readModel, underNoSkin, underSkin } from '../../src/core/index.ts';
 import { physicsClockStep } from '../../src/core/raw.ts';
 import { openTrack } from '../../src/core/track.ts';
 import { compileRuntime, RuntimeInputError, RuntimePose, W_C, type RuntimeAnimation } from '../../src/runtime/index.ts';
+import { physicsTimelines } from '../../src/runtime/pose/physics-state.ts';
 import { probeModel, runtimePoserCases } from '../../tools/runtime_poser_cases.ts';
 import { runtimeStage1Cases } from '../../tools/runtime_stage1_cases.ts';
 import { runtimeStage2Cases } from '../../tools/runtime_stage2_cases.ts';
@@ -16,6 +17,7 @@ import { harnessTemp } from '../support/harness-temp.ts';
 import { probeDetail, reportCase } from '../support/report.ts';
 import { ROOT } from '../support/root.ts';
 import { seededRandom } from '../support/seeded-draws.ts';
+import { runtimePoseInputCases } from './runtime-poser/input-boundary.ts';
 
 function mixedPhysicsScene(): { probes: string[]; detail: string } {
   const scene = [true, false].map((physics) => {
@@ -53,7 +55,12 @@ function mixedPhysicsScene(): { probes: string[]; detail: string } {
         r.inertia = c.setup.inertia; r.strength = c.setup.strength; r.damping = c.setup.damping;
         r.massInverse = c.setup.massInverse; r.wind = c.setup.wind; r.gravity = c.setup.gravity; r.mix = c.setup.mix;
       }
-      if (anim !== null) this['physicsTimelines'](anim.physics, t, 1, false, true, resets);
+      if (anim !== null) {
+        physicsTimelines(
+          anim.physics, cs, this['physicsRecords'], this['physicsStates'], this['cursors'],
+          t, 1, false, true, resets ? this['physicsLast'] : undefined, this.physicsTime,
+        );
+      }
       if (resets) this['physicsLast'] = t;
     };
     return { physics, pose, baseline };
@@ -525,6 +532,7 @@ function runRuntimePoserSuite(): number {
   say('RP68_RUNTIME_REFUSES_UNUSABLE_PHYSICS_SETUP', setupFaults,
     'issue #1956: valid setup keeps both reciprocals, and the reader preserves the three invalid reciprocals for A23 while compileRuntime refuses each by name before stepping');
   runtimeLoadBoundaryCases(say);
+  runtimePoseInputCases(say);
   const mixed = mixedPhysicsScene();
   say('RP59_MIXED_PHYSICS_SCENE_MATCHES_MAIN_THROUGH_STEP_AND_SEEK', mixed.probes, mixed.detail);
   const root = ROOT;

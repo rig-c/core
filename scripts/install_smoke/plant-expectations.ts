@@ -115,6 +115,6 @@ export const PLANTED: Record<Exclude<Plant, 'none'>, { names: string[]; steps: s
     names: ['SMOKE_ENTRIES_STATE_WHAT_THEY_NEED', ...TYPE_LEAK_ENTRIES.map((entry) => `${NAME}${entry.slice(1)}`)],
     steps: ['exports-without-runtime'],
     alone: true,
-    what: `the packed \`${TYPE_LEAK_MODULE}\` type import pointed back at \`./render.ts\` instead of \`./render_shared.ts\` (issues #1679, #1683): Bun erases type imports at run time so every runtime probe and build passes, and \`tsc\` without ${RUNTIME} has to go red at \`exports-without-runtime\` alone, naming ${TYPE_LEAK_ENTRIES.map((entry) => `\`${NAME}${entry.slice(1)}\``).join(', ')}`,
+    what: `the packed \`${TYPE_LEAK_MODULE}\` type import pointed back at \`./render.ts\` instead of \`./render_shared/pose.ts\` (issues #1679, #1683): Bun erases type imports at run time so every runtime probe and build passes, and \`tsc\` without ${RUNTIME} has to go red at \`exports-without-runtime\` alone, naming ${TYPE_LEAK_ENTRIES.map((entry) => `\`${NAME}${entry.slice(1)}\``).join(', ')}`,
   },
 };

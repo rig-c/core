@@ -2,6 +2,7 @@ import { writeProbeRig } from '../../support/probe-rig.ts';
 import { probeDetail } from '../../support/report.ts';
 import { ROOT } from '../../support/root.ts';
 import { runCli } from '../../support/run-cli.ts';
+import { trackedFiles } from '../../support/tracked-paths.ts';
 import {
   PROTOCOL_FPS,
   loadPosable,
@@ -29,9 +30,8 @@ const SEAM_GENERIC = ['sampleAnimation', 'sampleSetupPose', 'sampleAll', 'framin
 /**
  * Which of `SEAM_GENERIC` names an identifier render.ts imports from
  * spine-core (read off `importing`, `src/render.ts`), read off `text` — since
- * issue #1052 `src/render_shared.ts`, where the samplers moved and which links
- * nothing of the runtime; a function the text no longer declares is a fault
- * too, so a rename cannot empty the scan.
+ * issue #1052 the shared renderer, including the implementations behind
+ * its facade. A missing or ambiguous body must not empty the scan.
  */
 function seamLeaks(importing: string, text: string): { names: string[]; faults: string[] } {
   // Match the local binding, including aliases from a second named import.
@@ -41,11 +41,12 @@ function seamLeaks(importing: string, text: string): { names: string[]; faults: 
     .filter((name) => /^\w+$/.test(name));
   const faults: string[] = [];
   for (const fn of SEAM_GENERIC) {
-    const at = text.search(new RegExp(`\\nfunction ${fn}\\(|\\nexport function ${fn}\\(`));
-    if (at < 0) {
-      faults.push(`render_shared.ts declares no function ${fn}`);
+    const matches = [...text.matchAll(new RegExp(`^(?:export )?function ${fn}\\(`, 'gm'))];
+    if (matches.length !== 1) {
+      faults.push(`shared renderer declares ${matches.length} functions named ${fn}, expected one`);
       continue;
     }
+    const at = matches[0].index;
     const end = text.indexOf('\n}\n', at);
     const body = text.slice(at, end < 0 ? text.length : end).split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line)).join('\n');
     const hit = names.filter((name) => new RegExp(`\\b${name}\\b`).test(body));
@@ -122,7 +123,9 @@ export function runSeamCases(say: (name: string, ok: boolean, detail: string, wh
   );
 
   const renderText = readFileSync(join(ROOT, 'src', 'render.ts'), 'utf8');
-  const sharedText = readFileSync(join(ROOT, 'src', 'render_shared.ts'), 'utf8');
+  const sharedText = trackedFiles(ROOT)
+    .filter((file) => file === 'src/render_shared.ts' || (file.startsWith('src/render_shared/') && file.endsWith('.ts')))
+    .map((file) => readFileSync(join(ROOT, file), 'utf8')).join('\n');
   const cleanScan = seamLeaks(renderText, sharedText);
   const plantedScan = seamLeaks(
     renderText,

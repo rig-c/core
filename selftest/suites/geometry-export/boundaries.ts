@@ -1,4 +1,4 @@
-import { GeometryError, geometryFileOf, geometryText, projector, regionTrim, sampleAnimation, unionBounds, viewportFor, type Frame, type PoseSource, type Quad } from '../../../src/render_shared.ts';
+import { GeometryError, geometryFileOf, geometryText, projector, regionTrim, sampleAnimation, unionBounds, viewportFor, type AttachmentPose, type Frame, type PoseSource, type Quad } from '../../../src/render_shared.ts';
 import { Plate } from '../../../tools/plate.ts';
 import { probeDetail } from '../../support/report.ts';
 
@@ -38,4 +38,26 @@ export function geometryBoundaries(source: PoseSource, name: string, say: (name:
   const ok = probes.length === 0;
   say('GY1984_GEOMETRY_AND_PROJECTION_BOUNDARIES', ok, probeDetail(ok, probes, `${refusals} exact refusals, ${frames.length} clean frames and a degenerate region`),
     'An invalid sampling clock or projection can lose a coordinate before a pixel is drawn. JSON silently writes non-finite numbers as null.');
+
+  const colorProbeStart = probes.length;
+  const earlierRefusals = refusals;
+  const firstAttachment = first.attachments?.[0];
+  if (firstAttachment === undefined) probes.push('the fixture frame has no attachment whose color can be planted');
+  else {
+    const where = `animation ${JSON.stringify(name)} frame 0 at 4 fps (t=0.0000s): slot ${JSON.stringify(firstAttachment.slot)} attachment ${JSON.stringify(firstAttachment.attachment)}`;
+    refuses(() => make([{ ...first, attachments: [{ ...firstAttachment, color: [1, Infinity, 1, 1] }] }]),
+      `${where} color[1] is Infinity, expected a finite RGBA channel`);
+  }
+  const attachment: AttachmentPose = { slot: '__proto__', attachment: 'constructor', vertices: [1, 2], color: [1, 1, 1, 1] };
+  const setupWith = (color: AttachmentPose['color']) => ({ ...file, setup: { ...file.setup, attachments: [{ ...attachment, color }] } });
+  const setupWhere = 'the setup pose: slot "__proto__" attachment "constructor"';
+  refuses(() => geometryText(setupWith([NaN, 1, 1, 1])), `${setupWhere} color[0] is NaN, expected a finite RGBA channel`);
+  refuses(() => geometryText(setupWith(new Array<number>(4) as AttachmentPose['color'])), `${setupWhere} color[0] is undefined, expected a finite RGBA channel`);
+  refuses(() => geometryText(setupWith([] as unknown as AttachmentPose['color'])), `${setupWhere} has 0 color channels, expected four RGBA channels`);
+  const text = geometryText(setupWith([0, 0.5, 0.25, 1]));
+  if (!text.includes('"color":[0,0.5,0.25,1]')) probes.push('the finite straight RGBA tint did not round-trip');
+  const colorProbes = probes.slice(colorProbeStart);
+  const colorOk = colorProbes.length === 0;
+  say('GY2013_GEOMETRY_COLOR_CHANNELS_ARE_FINITE', colorOk, probeDetail(colorOk, colorProbes, `${refusals - earlierRefusals} exact refusals and a straight RGBA tint preserved`),
+    'JSON silently replaces non-finite or sparse attachment color channels with null.');
 }

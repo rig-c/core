@@ -2,7 +2,8 @@ import type { ClipShape, ShapeClipper } from '../core/clipping.ts';
 import { CoreInputError } from '../core/index.ts';
 import type { RawDrawn, RawPose } from '../core/raw.ts';
 import type { DrawnRegion } from '../core/uvs.ts';
-import type { DrawOptions, Piece, PieceTexture } from '../render_shared.ts';
+import type { Piece, PieceTexture } from '../render_shared/pose.ts';
+import type { DrawOptions } from '../render_shared/poser.ts';
 import { checkUvs } from './arrays.ts';
 import type { CoreInput, TextureRegion } from './pages.ts';
 

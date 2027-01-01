@@ -78,14 +78,14 @@ export const FORK_ERROR_MODULE = 'src/rig.ts';
 
 /**
  * What `type-leak-render-core` does to the packed `src/render_core.ts`: the
- * type import of renderer types from `./render_shared.ts` pointed back at
+ * type import of renderer types from `./render_shared/pose.ts` pointed back at
  * `./render.ts` as #1679 had it (issue #1683). Bun erases type imports at run
  * time so every runtime probe and build passes, and `tsc` without the runtime
  * has to go red at `exports-without-runtime` alone, naming
  * `rig-c/render-shared`, `rig-c/passthrough` and `rig-c/seam`.
  */
 export const TYPE_LEAK_MODULE = 'src/render_core.ts';
-export const TYPE_LEAK_IMPORT = "  SlotSubset,\n} from './render_shared.ts';";
+export const TYPE_LEAK_IMPORT = "  SlotSubset,\n} from './render_shared/pose.ts';";
 export const TYPE_LEAK_PLANTED = "  SlotSubset,\n} from './render.ts';";
 export const TYPE_LEAK_ENTRIES = ['./render-shared', './passthrough', './seam'] as const;
 

@@ -1,4 +1,4 @@
-import type { PoseOptions, SlotSubset } from '../render_shared.ts';
+import type { PoseOptions, SlotSubset } from '../render_shared/pose.ts';
 
 /**
  * Why a slot subset cannot be drawn — a `--slot`/`--hide` naming no slot, a slot

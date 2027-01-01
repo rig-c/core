@@ -16,6 +16,7 @@ import { validateModel, type ModelReport } from '../../../src/assertions/model/i
 import { a49PackedFootprintsDoNotOverlap } from '../../../src/assertions/bodies/a49.ts';
 import { regionFootprints } from '../../../src/assertions/footprints.ts';
 import { packedFootprintFindings } from './footprints.ts';
+import { checkFootprintBoundaries } from './footprint-boundaries.ts';
 import type { PackerContext } from './context.ts';
 import type { checkRenderer } from './renderer.ts';
 import type { checkBounds } from './bounds.ts';
@@ -27,6 +28,7 @@ export function checkGallery(
   { verdictOf }: ReturnType<typeof checkBounds>,
   { withFootprints }: ReturnType<typeof checkPolygon>,
 ): void {
+  checkFootprintBoundaries(say);
   // --- PK87..PK91: the gate reads footprints (issue #1099, A49) -----------
   //
   // A49 replaced A06's tiling clause: two regions on one page are refused

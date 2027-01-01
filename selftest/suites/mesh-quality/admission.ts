@@ -1,7 +1,7 @@
 import { type MqPt, mqFrame } from '../../support/mesh-quality-probes.ts';
 import { probeDetail } from '../../support/report.ts';
 import {
-  measureMeshQuality, writeMeshQualityReport, type MeshMeasureInput, type MotionAmplitude,
+  measureMeshQuality, MeshReductionError, writeMeshQualityReport, type MeshMeasureInput, type MotionAmplitude,
   type NamedLine, type RefinementRegion, type SourceMesh,
 } from '../../../src/mesh.ts';
 import { mqInput, mqMesh, mqRow, mqRows } from './geometry.ts';
@@ -124,5 +124,47 @@ export function runAdmission({ noTargets, refusalOf, say }: ReturnType<typeof qu
     regionProbes.length === 0,
     probeDetail(regionProbes.length === 0, regionProbes, 'the sparse polygon and the overflowing bound refused, and the wide finite bound passed and serialized at its value'),
     'A grade must produce a finite bound on every held edge so the report can retain the bound that was tested.',
+  );
+
+  const protection = {
+    hull: true, vertices: [0], edges: [[0, 1]] as [number, number][],
+    regionBoundaries: ['__proto__'], weightJump: null, influences: ['constructor'],
+  };
+  const protectionCases: Array<[Partial<typeof protection>, string]> = [
+    [{ vertices: [NaN] }, 'vertices[0] is NaN; required a finite number'],
+    [{ vertices: [-Infinity] }, 'vertices[0] is -Infinity; required a finite number'],
+    [{ vertices: hole([0], 0) }, 'vertices[0] is undefined; required a finite number'],
+    [{ edges: [[0, Infinity]] }, 'edges[0][1] is Infinity; required a finite number'],
+    [{ edges: [hole([0, 1], 1) as [number, number]] }, 'edges[0][1] is undefined; required a finite number'],
+    [{ edges: hole(protection.edges, 0) }, 'edges[0] is undefined; required a pair of finite numbers'],
+    [{ edges: [null] as unknown as typeof protection.edges }, 'edges[0] is null; required a pair of finite numbers'],
+    [{ edges: [[0, 1, 2]] as unknown as typeof protection.edges }, 'edges[0] is [0,1,2]; required a pair of finite numbers'],
+    [{ edges: [{ 0: 1, 1: 2 }] as unknown as typeof protection.edges }, 'edges[0] is {"0":1,"1":2}; required a pair of finite numbers'],
+    [{ regionBoundaries: hole(protection.regionBoundaries, 0) }, 'regionBoundaries[0] is undefined; required a string'],
+    [{ influences: hole(protection.influences, 0) }, 'influences[0] is undefined; required a string'],
+  ];
+  const reportWith = (patch: Partial<typeof protection>) => measureMeshQuality({ ...input, protect: { ...protection, ...patch } });
+  const protectionProbes: string[] = [];
+  const code = 'MESH_QUALITY_REPORT_INVALID_PROTECTION';
+  for (const [patch, detail] of protectionCases) {
+    const report = reportWith(patch);
+    const expected = `${code}: effective.protect.${detail}`;
+    try {
+      writeMeshQualityReport(report);
+      protectionProbes.push(`wrote the report; expected ${expected}`);
+    } catch (err) {
+      if (!(err instanceof MeshReductionError) || err.code !== code || err.message !== expected) {
+        protectionProbes.push(`${String(err)}; expected ${expected}`);
+      }
+    }
+  }
+  const echoed: unknown = JSON.parse(writeMeshQualityReport(reportWith({}))).effective.protect;
+  if (JSON.stringify(echoed) !== JSON.stringify(protection)) protectionProbes.push('the valid protection declaration was not echoed');
+  const held = protectionProbes.length === 0;
+  say(
+    'MQ215_REPORT_PROTECTION_LISTS_CANNOT_TURN_ENTRIES_INTO_NULL',
+    held,
+    probeDetail(held, protectionProbes, `${protectionCases.length} unusable protections refused by field and the valid declaration echoed`),
+    'Measurements echo protection, so its vertex indices, edge indices and names must keep their values when serialized.',
   );
 }

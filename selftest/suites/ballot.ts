@@ -22,6 +22,7 @@ import { atlasPageNames } from '../../src/render.ts';
 import type { RGBA } from '../../tools/plate.ts';
 import { writeFileSync, mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runBallotPageAssets } from './ballot/page-assets.ts';
 
 /**
  * The A/B ballot and its ledger (issue #151).
@@ -567,7 +568,7 @@ function runBallotSuite(): number {
     reread.length === 3 && JSON.stringify(reread) === JSON.stringify(afterAgain),
     `read ${reread.length} line(s) with attempts [${reread.map(line => line.attempt).join(', ')}]`,
     'the swapped ballot between two attempts must survive ledger validation');
-  return bad;
+  return bad + runBallotPageAssets();
 }
 
 export { runBallotSuite };

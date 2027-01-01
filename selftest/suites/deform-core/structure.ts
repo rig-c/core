@@ -7,6 +7,7 @@ import { deformPosers, type DeformSurvey, surveyOfBuild, surveyOfModel } from '.
 import { type SurveyStructure, type SurveyDeformTimeline, type SurveyAnimation, modelStructure } from '../../../src/deformstructure.ts';
 import { canonicalJson, structureLines, structureCensus } from '../../../tools/survey_hashes.ts';
 import { rmSync } from 'node:fs';
+import { runFacadeControls } from './facades.ts';
 import { type DmTexts, dmPair, dmRandomSpec } from './fixtures.ts';
 
 export function runStructureControls(
@@ -259,4 +260,5 @@ export function runStructureControls(
   }
 
   for (const d of integerNamed?.dirs ?? []) rmSync(d, { recursive: true, force: true });
+  runFacadeControls(say);
 }

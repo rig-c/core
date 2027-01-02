@@ -3,7 +3,7 @@ import { writeBundlePlist, runRoundtrip, reportBlock } from './stubs.ts';
 import { writeStubEditor } from '../../support/stub-editor.ts';
 import { spawnSync } from 'node:child_process';
 import { ROOT } from '../../support/root.ts';
-import { existsSync, writeFileSync, mkdirSync, readFileSync, copyFileSync } from 'node:fs';
+import { existsSync, writeFileSync, mkdirSync, readFileSync, copyFileSync, cpSync } from 'node:fs';
 import { writeProbePng } from '../../support/probe-rig.ts';
 import { STATIC_MOTION } from '../../support/static-motion.ts';
 import { runCli } from '../../support/run-cli.ts';
@@ -180,6 +180,7 @@ export function skeletonReader(
     // ERT83, ERT86 and ERT89 all import this sibling of their planted tool directories.
     mkdirSync(join(root, 'src'), { recursive: true });
     copyFileSync(join(ROOT, 'src', 'written_path.ts'), join(root, 'src', 'written_path.ts'));
+    cpSync(join(ROOT, 'tools', 'editor_roundtrip'), join(dirname(plantedTool), 'editor_roundtrip'), { recursive: true });
     writeFileSync(
       plantedTool,
       original.replace(anchor, "const read = { skeleton: JSON.parse(readFileSync(source, 'utf8')) as Record<string, unknown> };"),
@@ -402,6 +403,7 @@ export function skeletonReader(
     const lateAnchored = lateAnchors.every((a) => a.count === 1);
     const latePlanted = join(root, 'planted-late', 'editor_roundtrip.ts');
     mkdirSync(dirname(latePlanted), { recursive: true });
+    cpSync(join(ROOT, 'tools', 'editor_roundtrip'), join(dirname(latePlanted), 'editor_roundtrip'), { recursive: true });
     writeFileSync(latePlanted, latePlants.reduce((text, [anchor, plant]) => text.replace(anchor, plant), original));
     const latePlantVerdicts = lateAnchored
       ? lateBuilds.map(({ input, dir, extra }) => ({ input, why: lateReading(runLate(latePlanted, dir, extra), input.named(dir), input.says) }))
@@ -593,6 +595,7 @@ export function skeletonReader(
     const pinAnchored = pinAnchors.every((a) => a.count === 1);
     const pinPlanted = join(root, 'planted-pin', 'editor_roundtrip.ts');
     mkdirSync(dirname(pinPlanted), { recursive: true });
+    cpSync(join(ROOT, 'tools', 'editor_roundtrip'), join(dirname(pinPlanted), 'editor_roundtrip'), { recursive: true });
     writeFileSync(pinPlanted, pinPlants.reduce((text, [anchor, plant]) => text.replace(anchor, plant), original));
     const plantedRun = pinAnchored && twoVersions !== null ? pinTrip(pinPlanted, twoVersions, PINNED_V) : null;
     const plantedWhy = plantedRun === null ? null : pinnedReading(plantedRun);

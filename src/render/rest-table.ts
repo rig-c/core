@@ -1,4 +1,11 @@
 import type { AttachmentPose, AttachmentRest } from '../render_shared.ts';
+import { QUAD_TRIANGLES } from './piece-assembly.ts';
+
+interface RestMeshLike {
+  readonly triangles: ArrayLike<number>;
+  readonly hullLength: number;
+  readonly regionUVs: ArrayLike<number>;
+}
 
 /** Collect rest geometry once per (slot, attachment), in first-appearance order. */
 export function restTable(
@@ -24,4 +31,40 @@ export function restTable(
     }
   }
   return out;
+}
+
+/** Refuse a missing or non-clipping setup clip attachment with its coordinates. */
+export function requireClipAttachment<ClipT>(
+  skin: string,
+  slotName: string,
+  attachmentName: string,
+  slot: unknown,
+  clip: ClipT | null,
+): ClipT {
+  if (slot === undefined || clip === null) {
+    throw new Error(
+      `setup clip skin ${JSON.stringify(skin)} slot ${JSON.stringify(slotName)} attachment ${JSON.stringify(attachmentName)} did not resolve`,
+    );
+  }
+  return clip;
+}
+
+/** Build one `AttachmentRest` entry from an already-posed mesh or region. */
+export function restEntryOf(
+  slot: string,
+  attachment: string,
+  vertices: number[],
+  mesh: RestMeshLike | null,
+): AttachmentRest {
+  return mesh !== null
+    ? {
+        slot,
+        attachment,
+        kind: 'mesh',
+        vertices,
+        triangles: Array.from(mesh.triangles),
+        hull: mesh.hullLength / 2,
+        uvs: Array.from(mesh.regionUVs),
+      }
+    : { slot, attachment, kind: 'region', vertices, triangles: [...QUAD_TRIANGLES] };
 }

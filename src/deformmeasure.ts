@@ -1,108 +1,20 @@
 /**
  * What a `deform` key does to the geometry, measured once.
  *
- * ⭐ **One survey, two consumers.** `A39_DEFORM_KEEPS_TRIANGLE_WINDING` reads the
- * reversals out of it and refuses a build; `explain`'s `DEFORM` block prints the
- * whole of it and refuses nothing. That split is issue
- * [#296](https://github.com/rig-c/core/issues/296)'s two halves —
- * [#314](https://github.com/rig-c/core/pull/314) landed the assertion and
- * [#316](https://github.com/rig-c/core/issues/316) the report — and the reason
- * they share this file rather than each posing the skeleton themselves is that
- * the report's `winding 32 of 32 kept` and A39's `8 of 32 reverse` are **the same
- * count**. Two derivations of one number drift, and the one that drifts silently
- * is the one nobody exits non-zero on.
+ * One survey, two consumers: `A39_DEFORM_KEEPS_TRIANGLE_WINDING` reads the
+ * reversals out of it and refuses a build; `explain`'s `DEFORM` block prints
+ * the whole of it and refuses nothing.
  *
- * ## The frame, and why it is the posed one
- *
- * Both sides of every comparison here are taken at the key's OWN time with the
- * animation applied: the deformed mesh against **the same posed bones with the
- * deform cleared**. Holding the bones at setup instead was tried in #314 and is
- * wrong in principle — a weighted mesh's offsets are authored in bone space
- * against the pose they land in, so setup bones measure a pose that never occurs.
- * Sharing the bones between the two sides is also what makes a MIRRORED slot bone
- * a non-event: a negative determinant flips every triangle on both sides and
- * cancels.
- *
- * ⇒ So every ratio on a key is *the deform's own contribution*, and the
- * denominator is 1.000 by construction rather than by measurement. A block that
- * printed `(setup 1.000)` beside it would be printing the definition.
- *
- * ## What is deliberately NOT here
- *
- * **Deformed coverage.** #296 asked for it and it does not exist: `coverage` is
- * rasterised from the attachment's **uvs** against the part's alpha
- * (`measureAuthoredMeshFit`, called from `src/compile.ts`), and a deform moves
- * positions and never uvs. The figure is therefore identical at every key of
- * every timeline, so a `coverage 100.00% (setup 100.00%)` line would be a
- * tautology dressed as a measurement. What actually moves — how much art each
- * drawn pixel now carries — is the stretch below, and `DR04` in `selftest.ts` is
- * the control that says the coverage figure cannot move.
- *
- * ## What the geometry is not enough to say (issue #401)
- *
- * A winding is a claim about **drawn** pixels: A39's own message says the mesh
- * "draws its texture backwards there", and that sentence is false when the slot
- * draws nothing at that time. So each key also carries `draw` — the attachment
- * the slot actually shows and the alpha it shows it at, both read off the same
- * posed skeleton the geometry came from. A key whose `draw.blank` is set is
- * measured and then **passed over by name**: a triangle that draws no pixels
- * cannot draw them backwards. It is per key and per time, never per slot —
- * `invariants.deformMayFold` is the per-slot instrument and it is a declaration,
- * not a measurement.
- *
- * ## And what a key is not enough to say either (issue #403)
- *
- * The keys are where the data is; they are not where the runtime is. Between two
- * of them it interpolates, so a deform inside its fold angle at every key can be
- * past it in between and no key-time measurement looks there. `scanDeformSpan`
- * closes that, and the derivation is in its own comment: the reversal condition
- * over a span has a **closed form** — a quadratic in the interpolation fraction —
- * so the time is solved for rather than searched, and the measurement taken there
- * is this file's ordinary one, at a time no key lands on.
- *
- * ## And WHICH frame, when the animation is never on a track (issue #407)
- *
- * Everything above says *at the key's own time*, and until #407 that meant one
- * thing: the animation played on track 0. An animation a **slider** applies is
- * never played that way — spine-core says so itself, in
- * `SkeletonData.findSliderAnimations`: *"Slider animations are designed to be
- * applied by slider constraints rather than on their own."* The slider picks the
- * time out of a bone property, so **the key's time and the applied time are the
- * same number by construction**; posing the animation on a track while its own
- * slider applies it at the neutral is a frame no playthrough contains, and it
- * reported a fold on a rig that is correct.
- *
- * ⇒ So a deform key is posed at the **reach** its animation actually has
- * (`DeformReach`): on a track when nothing applies it, and otherwise once per
- * slider, with that slider's own mapping inverted and its driving bone moved
- * until the runtime selects this key's time. Inverting the constraint away
- * instead was considered and refused for A39's own reason — a slider's animation
- * may carry bone tracks that move the very bones the offsets are authored
- * against, so dropping it reintroduces "setup bones measure a pose that never
- * occurs" one level up.
- *
- * ⚠️ **What the artifact cannot say, and this therefore does not:** whether a
- * slider's animation is ALSO played on a track somewhere. Nothing in skeleton
- * data records that, so a slider-applied animation is measured in its slider
- * frames only. Two sliders on one animation are two frames and both are measured
- * — one frame's pass never hides another's fold — but a consumer that plays a
- * slider animation on a track as well is outside what this can see.
- *
- * ## Where the halves live (issue #1025, cut 4c-3)
- *
- * Everything above that names no runtime class — the measurements, the
- * survey's interface to its posers, the core's poser and the survey off a
- * model document — is `./deformsurvey.ts`, moved there unchanged so that
- * A39's model-side supplier can reach the survey without reaching spine-core.
- * This file supplies the runtime classes and pose recipes. The survey reads
- * the parsed structure in `./deformmeasure/structure.ts` and the posed mesh
- * in `./deformmeasure/mesh-pose.ts`. The survey entries and re-exports stay here.
+ * Everything that names no runtime class lives in `./deformsurvey.ts` (issue
+ * #1025, cut 4c-3). This file supplies the runtime classes and registers the
+ * spine-core survey seam. Structure reading lives in `./deformmeasure/structure.ts`,
+ * mesh posing in `./deformmeasure/mesh-pose.ts`, and pose/dial recipes in
+ * `./deformmeasure/spine-poser.ts`.
  */
 import {
   AnimationState,
   AnimationStateData,
   AtlasAttachmentLoader,
-  type Bone,
   type CurveTimeline,
   DeformTimeline,
   FromProperty,
@@ -117,22 +29,16 @@ import {
   Skeleton,
   type SkeletonData,
   SkeletonJson,
-  type Skin,
   Slider,
   SliderData,
   TextureAtlas,
 } from '@esotericsoftware/spine-core';
-// #969: the core's side of the seam — the model document read.
 import { readModel } from './core/index.ts';
-// #1019: what the survey reads of the skeleton's structure, and the model document's reading of it.
 import { modelStructure, type SurveyStructure } from './deformstructure.ts';
-import { spinePose } from './deformmeasure/mesh-pose.ts';
-import { runtimeStructure, type RuntimeLinks } from './deformmeasure/structure.ts';
-// Issue #1025 (cut 4c-3): the half of the survey that names no runtime class.
+import { buildSpinePoser } from './deformmeasure/spine-poser.ts';
+import { runtimeStructure } from './deformmeasure/structure.ts';
 import { corePoser, surveyCombinationsWith, surveyWith, type CombinedSurveyPoser, type DeformSurvey, type DialField } from './deformsurvey.ts';
 import type { DeformSliderCombination } from './types.ts';
-// Issue #1052: the choice of reader and poser over a build is `./deformbuild.ts`'s, where an entry that links nothing of
-// the runtime can load it; this file's half of it — the survey through spine-core — is registered into the seam below.
 import type { DeformSurveyInput } from './deformbuild.ts';
 import { registerSpineSurvey, SpineRuntimeError, spineRuntimeSentence, SURVEY_RUNTIME_TAIL } from './spine_side.ts';
 
@@ -161,14 +67,9 @@ export type {
   SurveyPoser,
 } from './deformsurvey.ts';
 
-
 /**
  * Load an emitted pair through the real spine-core, without touching the pages.
- *
- * `TextureAtlas` needs only the atlas TEXT — the page sizes and region rectangles
- * are in it — so this runs on a build whose `--out` was never written, which is
- * what `explain` is. Reading the PNGs is `posableFromText`'s job and it needs
- * them because it rasterises.
+ * `TextureAtlas` needs only the atlas TEXT, so this runs without `--out`.
  */
 export function skeletonDataFromText(skeletonText: string, atlasText: string): SkeletonData {
   const atlas = new TextureAtlas(atlasText);
@@ -177,18 +78,8 @@ export function skeletonDataFromText(skeletonText: string, atlasText: string): S
 
 /**
  * Measure every deform key of every animation.
- *
- * `exempt` holds slot names to pass over — A39 hands it `invariants.deformMayFold`
- * so a declared fold is not measured at all. ⚠️ The **report** hands it an empty
- * set on purpose: an exempted slot is the one an author most wants figures for,
- * and a report that went quiet where the gate does would leave the only surface
- * that can say anything about a declared fold saying nothing.
- *
- * ⭐ Not the same thing as `draw.blank` on a key, and the difference is the whole
- * of issue #401: `exempt` is a **declaration** about a slot for all time and is
- * not measured, `draw.blank` is a **measurement** of one key at one time and
- * cannot be declared. A key that draws nothing is still surveyed and still
- * printed; what it is not is gated.
+ * `exempt` holds slot names to pass over (A39 hands `invariants.deformMayFold`;
+ * the report hands an empty set so declared folds still show figures).
  */
 export function surveyDeformKeys(data: SkeletonData, exempt: ReadonlySet<string> = new Set()): DeformSurvey {
   const side = runtimeSide(data);
@@ -201,20 +92,8 @@ export function surveySpineDeformCombinations(data: SkeletonData, combinations: 
 }
 
 /**
- * Which `BonePose` field spine-core's own reader is named for — off the ARTIFACT,
- * which is the second, independent answer the probe below is checked against
- * (issue #419).
- *
- * ⭐ This is an identity, not a dispatch table. `SliderData.property` is one of
- * six classes the parser built out of the rig spec's `property` field, so asking
- * which class it is asks the file what the author wrote; it says nothing about
- * *how* the value is computed, which is the part #407 was careful never to
- * transcribe and which the probe still measures.
- *
- * `null` for a reader this file does not know — unreachable against spine-core
- * 4.3, which has exactly these six, and deliberately not folded into a default:
- * a seventh reader in some later runtime must be **named** in the report, not
- * silently mapped to whatever the probe happened to find.
+ * Which `BonePose` field spine-core's own reader is named for, or `null` for
+ * an unknown reader so a later runtime cannot silently map to a guess.
  */
 function readerField(property: FromProperty): DialField | null {
   if (property instanceof FromRotate) return 'rotation';
@@ -227,125 +106,8 @@ function readerField(property: FromProperty): DialField | null {
 }
 
 /**
- * A fresh skeleton with `skin` worn, which is what every pose below starts from.
- *
- * ## Why a skin, and why this one
- *
- * A deform timeline is keyed on a `skin / slot / attachment` triple, so the mesh
- * it deforms belongs to exactly one skin — and a skeleton nobody dressed shows
- * only what `SkeletonData.defaultSkin` holds. Posing with no skin therefore read
- * a slot that showed **nothing** for every mesh an author had moved into a named
- * skin, and the whole survey then reported the rig as undrawn: `A39` went from
- * PASS to SKIP with a sentence that blamed the rig for what the measurement was
- * doing (issue #583). `placementOf` already recovers which skin holds a
- * timeline's attachment, so the pose can wear it.
- *
- * ## What `setSkin` changes, off the runtime rather than from memory
- *
- * `Skeleton.setSkinBySkin` (spine-core 4.3.13 `Skeleton.js:292-313`) puts the
- * skin's art into each slot's pose and calls `updateCache`, and `updateCache`
- * (`Skeleton.js:142-187`) is where the other two thirds live: a `skinRequired`
- * bone is `active` only if the worn skin lists it, and a `skinRequired`
- * constraint only if `skin.constraints` includes it. Both were measured on this
- * fixture before the repair and both were silent in their own way —
- *
- *  - a slider whose driving bone is skin-required reads a world property that
- *    **nothing moves** while the bone is inactive, so `planDial` found no
- *    responding field, returned `null`, and the animation was reported as
- *    *"played on a track"* — an animation only a slider ever applies;
- *  - a skin-required slider **constraint** is left out of the update cache, so
- *    `SliderPose.time` never leaves its setup value and every key came back as
- *    *"at a time no dial selects"*.
- *
- * Each pose below then calls `setupPose()`, which re-resolves every slot's setup
- * attachment through `Skeleton.getAttachment` — the worn skin first, then
- * `defaultSkin` (`Skeleton.js:335-346`) — so wearing the skin before the pose is
- * the whole of what is needed and nothing has to be re-attached afterwards.
- *
- * ⭐ It takes the `Skin` **object**, not its name. `placementOf` found it by
- * identity, and `findSkin` resolves a name to the FIRST skin that carries it —
- * so a round trip through the name would hand the runtime a different skin on a
- * skeleton that declares two of one name, and there would be nothing in the
- * output to say so. `src/render.ts`'s `skeletonUnderSkin` takes a name because
- * its name came from `--skin` on the command line and refusing an unknown one
- * **by name, with the names that would have worked** is the whole of its job;
- * here there is no name to refuse and no lookup that can fail.
- */
-function skeletonUnderSkin(data: SkeletonData, skin: Skin | null): Skeleton {
-  const skeleton = new Skeleton(data);
-  if (skin !== null) skeleton.setSkin(skin);
-  return skeleton;
-}
-
-/** The `Slider` on `skeleton` that `data` describes, or `null`. */
-function sliderOn(skeleton: Skeleton, data: SliderData): Slider | null {
-  for (const constraint of skeleton.constraints) {
-    if (constraint instanceof Slider && constraint.data === data) return constraint;
-  }
-  return null;
-}
-
-/**
- * The `offsets` argument every `FromProperty.value` takes.
- *
- * `Slider.offsets` is a private all-zero array — a slider has no per-property
- * offset the way a transform constraint does — so this is that constant, spelled
- * out because it cannot be imported.
- */
-const DIAL_ZERO_OFFSETS = [0, 0, 0, 0, 0, 0];
-
-/**
- * The skeleton of `data`, posed by `animation` at `time`.
- *
- * By the same route A10 steps an animation, and with a fresh state every call:
- * that is what lands the sample exactly ON `time` rather than one update short of
- * it, and it is why a probe between two keys is as trustworthy as a key.
- */
-function poseAt(data: SkeletonData, skin: Skin | null, animation: string, time: number): Skeleton {
-  const posed = skeletonUnderSkin(data, skin);
-  const state = new AnimationState(new AnimationStateData(data));
-  state.setAnimation(0, animation, false);
-  posed.setupPose();
-  posed.update(0);
-  posed.updateWorldTransform(Physics.reset);
-  state.update(time);
-  state.apply(posed);
-  posed.update(time);
-  posed.updateWorldTransform(Physics.update);
-  return posed;
-}
-
-/**
- * `CurveTimeline.curves`, which is `protected` and is read anyway.
- *
- * ⚠️ A deliberate reach into the runtime's own storage, in the one file whose
- * whole job is reading what the runtime will do. The public surface is
- * `getCurvePercent(time, frame)` — a fraction at a time — and the scan needs the
- * inverse and the reachable range, which no sequence of forward evaluations
- * gives exactly: the breakpoints of the polyline it interpolates over are
- * precisely what this array holds, and any other route to them would be sampling
- * with a spacing to defend. The alternative considered and rejected was
- * re-deriving the sampling from the four bezier handles in the emitted JSON,
- * which would be a **second** derivation of the runtime's own arithmetic — the
- * thing this file's opening paragraph forbids — and would then be checking
- * rigc's copy of spine-core's maths rather than spine-core's.
- *
- * ⚠️ That alternative is what the model document's reader does since issue
- * #1019, and the objection does not reach it, because it is not a copy written
- * here: it is the core's own deform curve (`bezierPolyline` with
- * `DEFORM_CURVE_END`, `./core/deform.ts`), the one the core POSES with, measured
- * against the runtime there. On a build the core poses, the pose and the span
- * scan read one derivation rather than two, and `DM12` (the gallery) and
- * `tools/survey_hashes.ts structure` (every corpus row) hold its points to this
- * array's. What spine-core's reader of the survey reads
- * is still this array.
- *
- * `A05` already gates the emitted curve arrays, and `DW18` is the control that
- * the reading here matches what the runtime does with them.
- *
- * Exported for `validate.ts`'s `curveChannelValues` (issue #752), which asks the
- * same array what values a constraint's `mix` timeline poses between its keys —
- * so the reach into protected storage stays one reach, in this file.
+ * `CurveTimeline.curves`, which is `protected` and read directly so span scans
+ * inspect the runtime's own polyline breakpoints (issue #752, `DW18`).
  */
 export function curveStorage(timeline: CurveTimeline): ArrayLike<number> {
   return (timeline as unknown as { curves: ArrayLike<number> }).curves;
@@ -353,80 +115,22 @@ export function curveStorage(timeline: CurveTimeline): ArrayLike<number> {
 
 function runtimeSide(data: SkeletonData): { structure: SurveyStructure; poser: CombinedSurveyPoser } {
   const { structure, links } = runtimeStructure(data, { MeshAttachment, DeformTimeline, SliderData, curveStorage, readerField });
-  return { structure, poser: spinePoser(data, links) };
-}
-
-/** The survey's poses through spine-core — the recipes the survey has always taken (`poseAt`; the dial below). */
-function spinePoser(
-  data: SkeletonData,
-  links: RuntimeLinks<MeshAttachment, SliderData>,
-): CombinedSurveyPoser {
   return {
-    track: (skin, animation, time) => spinePose(poseAt(data, links.skin(skin), animation, time), links, MeshAttachment),
-    combination: (skin, inputs) => {
-      const skeleton = skeletonUnderSkin(data, links.skin(skin));
-      skeleton.setupPose();
-      skeleton.update(0);
-      for (const { slider, field, value } of inputs) {
-        const instance = sliderOn(skeleton, links.slider(slider));
-        if (instance === null) throw new Error(`the skeleton has no slider "${slider.name}" to pose`);
-        if (field === null) instance.pose.time = value;
-        else {
-          if (instance.bone === null) throw new Error(`slider "${slider.name}" has no driving bone`);
-          instance.bone.pose[field] = value;
-        }
-      }
-      skeleton.updateWorldTransform(Physics.reset);
-      const applied = new Map<string, number>();
-      for (const instance of skeleton.constraints) {
-        if (!(instance instanceof Slider) || !instance.active || instance.bone?.active === false || instance.appliedPose.mix === 0) continue;
-        const { animation, loop, name } = instance.data;
-        const { time } = instance.appliedPose;
-        // A bone-driven, zero-duration loop has all its keys at zero. The
-        // runtime reaches those keys even when Slider.update produced NaN.
-        const sample = loop && animation.duration === 0 && instance.bone !== null ? 0 : time;
-        applied.set(name, loop && animation.duration !== 0 ? sample % animation.duration : sample);
-      }
-      return { pose: spinePose(skeleton, links, MeshAttachment), applied };
-    },
-    dial: (skin, handle) => {
-      const slider = links.slider(handle);
-      const skeleton = skeletonUnderSkin(data, links.skin(skin));
-      const instance = sliderOn(skeleton, slider);
-      if (instance === null) return null;
-      const bone = instance.bone;
-      return {
-        hasBone: bone !== null,
-        base: (field) => {
-          skeleton.setupPose();
-          return (bone as Bone).pose[field];
-        },
-        // `Slider.update`'s own reading, at its own point in the update: the
-        // setup pose, `update(0)`, the field (or the time) written, `Physics.reset`.
-        at: (field, candidate) => {
-          skeleton.setupPose();
-          skeleton.update(0);
-          if (field !== null && bone !== null) bone.pose[field] = candidate;
-          else instance.pose.time = candidate;
-          skeleton.updateWorldTransform(Physics.reset);
-          if (field === null || bone === null) return { read: candidate, applied: instance.appliedPose.time };
-          if (slider.local) bone.appliedPose.validateLocalTransform(skeleton);
-          return { read: slider.property.value(skeleton, bone.appliedPose, slider.local, DIAL_ZERO_OFFSETS), applied: instance.appliedPose.time };
-        },
-        pose: () => spinePose(skeleton, links, MeshAttachment),
-      };
-    },
+    structure,
+    poser: buildSpinePoser(data, links, {
+      createSkeleton: (d) => new Skeleton(d),
+      createState: (d) => new AnimationState(new AnimationStateData(d)),
+      isSlider: (c): c is Slider => c instanceof Slider,
+      meshConstructor: MeshAttachment,
+      physicsReset: Physics.reset,
+      physicsUpdate: Physics.update,
+    }),
   };
 }
 
 /**
- * Both readers and both posers over one build, for measurement:
- * `tools/survey_hashes.ts` holds every hook of the core's poser to
- * spine-core's at tolerance 0 over the runtime's structure (`hooks`), and the
- * model document's structure to the runtime's (`structure`); the selftest's
- * `DM` controls hold the same. `spine` and `core` both pose `structure`'s
- * handles; `model` is the model document's reading, which only `core` and the
- * model's own poser can pose.
+ * Both readers and both posers over one build, for measurement (`hooks` and
+ * `structure` censuses in `tools/survey_hashes.ts` and the `DM` controls).
  */
 export function deformPosers(input: DeformSurveyInput & { modelText: string }): { data: SkeletonData; structure: SurveyStructure; model: SurveyStructure; spine: CombinedSurveyPoser; core: CombinedSurveyPoser } {
   const data = skeletonDataFromText(input.skeletonText, input.atlasText);
@@ -435,13 +139,7 @@ export function deformPosers(input: DeformSurveyInput & { modelText: string }): 
   return { data, structure: side.structure, model: modelStructure(doc), spine: side.poser, core: corePoser(side.structure, doc) };
 }
 
-/**
- * Touch the runtime once, before the skeleton is parsed through it, and refuse
- * by name when it cannot be used (issue #1019) — the sentence `render` and
- * `check` give a run that needs the runtime and cannot use it
- * (`SpineRuntimeError`, issue #1014). A survey whose input the core poses
- * never comes here.
- */
+/** Touch the runtime once before parsing, and refuse by name when it cannot be used. */
 function requireSpineRuntime(label: string, why: string): void {
   try {
     // A property read on the class the parse starts from: no runtime code runs, and a runtime that cannot be used throws here.
@@ -452,14 +150,6 @@ function requireSpineRuntime(label: string, why: string): void {
   }
 }
 
-/**
- * The survey through spine-core — the half of `surveyOfBuild`
- * (`./deformbuild.ts`, moved there unchanged in issue #1052) that names the
- * runtime, registered into the seam when this file is loaded: it touches the
- * runtime once (`requireSpineRuntime`), then reads and poses the Spine
- * skeleton and names `why` as the survey's source. Every program that imports
- * this file surveys as before; one that does not refuses this half by name.
- */
 registerSpineSurvey({
   throughSpine: (label, why, input, exempt) => {
     requireSpineRuntime(label, why ?? '--poser spine');

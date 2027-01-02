@@ -1,3 +1,4 @@
+import type { EnvironmentChange } from '../environment.ts';
 import type { WorldTransform } from '../nonfinite.ts';
 import { inactiveBoneSnapshot, unposedBones } from '../render_core.ts';
 import type { BoneSnapshot } from '../render_shared.ts';
@@ -15,6 +16,22 @@ interface BoneReading extends Named {
     getWorldScaleX(): number;
     getWorldScaleY(): number;
   };
+}
+
+interface EnvironmentTarget {
+  windX: number;
+  windY: number;
+  gravityX: number;
+  gravityY: number;
+}
+
+/**
+ * Apply `render --environment`'s change for one frame (issue #1416), preserving
+ * any half left out.
+ */
+export function applyEnvironment(target: EnvironmentTarget, change: EnvironmentChange | undefined): void {
+  if (change?.wind !== undefined) [target.windX, target.windY] = change.wind;
+  if (change?.gravity !== undefined) [target.gravityX, target.gravityY] = change.gravity;
 }
 
 export function unposedIn(bones: readonly BoneReading[]): Set<string> {

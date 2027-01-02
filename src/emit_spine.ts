@@ -54,13 +54,15 @@
  */
 import { CompileError } from './errors.ts';
 import { emitConstraintFields } from './emit_spine/constraint-fields.ts';
-import { emitDrawOrderKey, emitIkKey, emitKeys } from './emit_spine/timeline-keys.ts';
+import { defineOwnKey } from './emit_spine/records.ts';
+import {
+  emitAttachmentTimelines, emitDrawOrderKey, emitIkKey, emitKeys, emitTargets,
+} from './emit_spine/timeline-keys.ts';
+import type { AnimationOrder, EditorOrder, SkeletonHeader, SkeletonOrder, SkeletonSource } from './emit_spine/types.ts';
 import { boneIndexOf, emitVertices } from './emit_spine/vertex-runs.ts';
 import { inEditorKeyOrder, PHYSICS_PARAMS, UNSTATED_REFERENCE_SCALE, withoutParserDefaults } from './keyorder.ts';
 import type {
   CompiledAnimation,
-  CompiledModel,
-  ModelAttachmentTimelines,
   ModelBone,
   ModelBoundingBoxAttachment,
   ModelClippingAttachment,
@@ -73,7 +75,6 @@ import type {
   ModelSequence,
   ModelSkin,
   ModelSlot,
-  ModelTimelines,
   ModelVertexAttachment,
   SkinTable,
   SkinTableEntry,
@@ -98,6 +99,8 @@ import type {
   SpineSlot,
   SpineTimelineKey,
 } from './types.ts';
+
+export type { AnimationOrder, EditorOrder, SkeletonHeader, SkeletonOrder, SkeletonSource };
 
 /**
  * One `SpineBone` per model bone, in the model's order — which is the order a
@@ -220,6 +223,8 @@ export function emitVertexAttachment(att: ModelVertexAttachment, indexOf: (bone:
       return emitClipping(att, indexOf);
     case 'path':
       return emitPath(att, indexOf);
+    default:
+      throw new Error(`internal: unknown vertex attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`);
   }
 }
 
@@ -306,42 +311,27 @@ export function emitAttachment(att: SkinTableEntry, ownSlot: string, indexOf: (b
       return emitRegion(att);
     case 'linkedmesh':
       return emitLinkedMesh(att, ownSlot);
-    default:
+    case 'mesh':
+    case 'boundingbox':
+    case 'clipping':
+    case 'path':
       return emitVertexAttachment(att, indexOf);
+    default:
+      throw new Error(`internal: slot "${ownSlot}" carries unknown attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`);
   }
 }
 
-/**
- * One skin's slot -> placeholder table as the skeleton file carries it: every
- * record emitted, slots and placeholders in the table's own order. The
- * editor's slot-key order is applied by `emitSkins`.
- */
 export function emitSkinAttachments(table: SkinTable, indexOf: (bone: string) => number): Record<string, Record<string, SpineAttachment>> {
   // Slot and placeholder names are data, including __proto__.
-  return Object.fromEntries(Object.entries(table).map(([slot, perSlot]) => {
-    const entries = Object.entries(perSlot);
-    if (entries.length === 1) {
-      const [placeholder, entry] = entries[0];
-      const emitted = Object.fromEntries([[placeholder, emitAttachment(entry, slot, indexOf)]]);
-      return [slot, emitted] as const;
+  const out: Record<string, Record<string, SpineAttachment>> = {};
+  for (const [slot, perSlot] of Object.entries(table)) {
+    const emitted: Record<string, SpineAttachment> = {};
+    for (const [placeholder, entry] of Object.entries(perSlot)) {
+      defineOwnKey(emitted, placeholder, emitAttachment(entry, slot, indexOf));
     }
-    const emitted = Object.fromEntries(entries.map(
-      ([placeholder, entry]) => [placeholder, emitAttachment(entry, slot, indexOf)] as const,
-    ));
-    return [slot, emitted] as const;
-  }));
-}
-
-/**
- * The editor's orders for the two name-keyed collections a skin array carries:
- * the skins themselves (`default` pinned first, the rest by the editor's
- * comparator, refusing a pair it could key differently) and a skin's slot keys.
- * `compile.ts`'s `editorSkinOrder` and `editorSlotKeyOrder` — see the header's
- * 🔸 for why they are passed rather than defined here.
- */
-export interface EditorOrder {
-  skins: <T extends { name: string }>(skins: readonly T[]) => T[];
-  slotKeys: <T>(attachments: Record<string, T>) => Record<string, T>;
+    defineOwnKey(out, slot, emitted);
+  }
+  return out;
 }
 
 /**
@@ -430,7 +420,8 @@ export function emitConstraints(constraints: readonly ModelConstraint[]): SpineC
  * it is non-empty.
  */
 export function emitEvents(events: ReadonlyMap<string, ModelEvent>): Record<string, SpineEvent> {
-  return Object.fromEntries(Array.from(events, ([name, def]) => {
+  const out: Record<string, SpineEvent> = {};
+  for (const [name, def] of events) {
     const entry: SpineEvent = {};
     if (def.int !== undefined) entry.int = def.int;
     if (def.float !== undefined) entry.float = def.float;
@@ -438,160 +429,82 @@ export function emitEvents(events: ReadonlyMap<string, ModelEvent>): Record<stri
     if (def.audio !== undefined) entry.audio = def.audio;
     if (def.volume !== undefined) entry.volume = def.volume;
     if (def.balance !== undefined) entry.balance = def.balance;
-    return [name, entry] as const;
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// animations (issue #921, cut 1e)
-// ---------------------------------------------------------------------------
-
-/**
- * The order `animations` is keyed in, over the model's names — `compile.ts`'s
- * `editorAnimationOrder`, which refuses by name every pair the editor could key
- * two ways (`refuseNamesTheEditorCouldKeyDifferently`). Passed in, for the
- * reason the header's 🔸 gives.
- */
-export type AnimationOrder = (names: readonly string[]) => string[];
-
-/** One target's timelines, in the model's order. */
-function emitTimelines(timelines: ModelTimelines): Record<string, SpineTimelineKey[]> {
-  return Object.fromEntries(Array.from(timelines, ([name, keys]) => [name, emitKeys(keys)] as const));
-}
-
-/** target -> timelines, in the model's order; `rename` spells a target the format names otherwise. */
-function emitTargets(
-  targets: ReadonlyMap<string, ModelTimelines>,
-  rename: (target: string) => string = (target) => target,
-): Record<string, Record<string, SpineTimelineKey[]>> {
-  return Object.fromEntries(Array.from(targets, ([target, timelines]) => [rename(target), emitTimelines(timelines)] as const));
-}
-
-/** An attachment's timelines: `deform` then `sequence`, each only when the model holds it. */
-function emitAttachmentTimelines(timelines: ModelAttachmentTimelines): Record<string, SpineTimelineKey[]> {
-  const out: Record<string, SpineTimelineKey[]> = {};
-  if (timelines.deform !== undefined) out.deform = emitKeys(timelines.deform);
-  if (timelines.sequence !== undefined) out.sequence = emitKeys(timelines.sequence);
+    defineOwnKey(out, name, entry);
+  }
   return out;
 }
 
-/**
- * One animation as Spine 4.3's `animations.<name>` object.
- *
- * The groups in `readAnimation`'s own reading order —
- *
- *   `slots, bones, ik, transform, path, physics, slider, attachments, drawOrder, events`
- *
- * — each only when the model holds something for it, so an animation that keys
- * one kind of thing is an object of one group, as it always was. (The
- * `animation` row of the key-order table lists eight of the ten; `path` and
- * `slider` hold the positions written here.)
- *
- * ✂️ Spellings and omissions that are Spine's: the physics timeline that names
- * no constraint (the model's `EVERY_GLOBAL_PHYSICS` target) is written under the
- * empty name, which is what `readAnimation` resolves as "every global
- * constraint", in the position the model holds it; an ik key's flags at their
- * per-key default are left out (`emitIkKey`); draw-order moves are sorted into
- * setup order (`emitDrawOrderKey`). Every key is a fresh object.
- */
 export function emitAnimation(animation: CompiledAnimation, slotIndex: ReadonlyMap<string, number>): SpineAnimation {
   const out: SpineAnimation = {};
   if (animation.slots.size) out.slots = emitTargets(animation.slots);
   if (animation.bones.size) out.bones = emitTargets(animation.bones);
   const { ik, transform, path, physics, slider } = animation.constraints;
-  if (ik.size) out.ik = Object.fromEntries(Array.from(ik, ([name, keys]) => [name, keys.map(emitIkKey)] as const));
-  if (transform.size) out.transform = Object.fromEntries(Array.from(transform, ([name, keys]) => [name, emitKeys(keys)] as const));
+  if (ik.size) {
+    const emittedIk: Record<string, SpineTimelineKey[]> = {};
+    for (const [name, keys] of ik) defineOwnKey(emittedIk, name, keys.map(emitIkKey));
+    out.ik = emittedIk;
+  }
+  if (transform.size) {
+    const emittedTransform: Record<string, SpineTimelineKey[]> = {};
+    for (const [name, keys] of transform) defineOwnKey(emittedTransform, name, emitKeys(keys));
+    out.transform = emittedTransform;
+  }
   if (path.size) out.path = emitTargets(path);
-  if (physics.size) out.physics = emitTargets(physics, (target) => (target === EVERY_GLOBAL_PHYSICS ? '' : target));
+  if (physics.size) {
+    out.physics = emitTargets(
+      physics,
+      (target) => (target === EVERY_GLOBAL_PHYSICS ? '' : target),
+      'physics timeline',
+    );
+  }
   if (slider.size) out.slider = emitTargets(slider);
   if (animation.attachments.size) {
-    out.attachments = Object.fromEntries(Array.from(animation.attachments, ([skin, bySlot]) => {
-      const slots = Object.fromEntries(Array.from(bySlot, ([slot, byAttachment]) => {
-        const attachments = Object.fromEntries(Array.from(byAttachment,
-          ([attachment, timelines]) => [attachment, emitAttachmentTimelines(timelines)] as const,
-        ));
-        return [slot, attachments] as const;
-      }));
-      return [skin, slots] as const;
-    }));
+    const emittedAttachments: Record<string, Record<string, Record<string, Record<string, SpineTimelineKey[]>>>> = {};
+    for (const [skin, bySlot] of animation.attachments) {
+      const slots: Record<string, Record<string, Record<string, SpineTimelineKey[]>>> = {};
+      for (const [slot, byAttachment] of bySlot) {
+        const attachments: Record<string, Record<string, SpineTimelineKey[]>> = {};
+        for (const [attachment, timelines] of byAttachment) {
+          defineOwnKey(attachments, attachment, emitAttachmentTimelines(timelines));
+        }
+        defineOwnKey(slots, slot, attachments);
+      }
+      defineOwnKey(emittedAttachments, skin, slots);
+    }
+    out.attachments = emittedAttachments;
   }
   if (animation.drawOrder.length) out.drawOrder = animation.drawOrder.map((key) => emitDrawOrderKey(key, slotIndex));
   if (animation.events.length) out.events = emitKeys(animation.events);
   return out;
 }
 
-/**
- * The `animations` object: the model's names keyed in `order`'s order — the
- * editor's, which raises the refusal for a pair it could key two ways before
- * anything is written — each written by `emitAnimation`. `slots` is the model's
- * slot array, the draw order a draw-order move's index counts in.
- */
 export function emitAnimations(
   animations: ReadonlyMap<string, CompiledAnimation>,
   slots: readonly ModelSlot[],
   order: AnimationOrder,
 ): Record<string, SpineAnimation> {
   const names = order([...animations.keys()]);
-  const slotIndex = new Map(slots.map((slot, i) => [slot.name, i] as const));
+  const slotIndex = new Map<string, number>();
+  for (let i = 0; i < slots.length; i++) {
+    const name = slots[i].name;
+    const prior = slotIndex.get(name);
+    if (prior !== undefined) {
+      throw new Error(`internal: slot "${name}" appears at both slots[${prior}] and slots[${i}]`);
+    }
+    slotIndex.set(name, i);
+  }
   // Define own keys even when an animation is named __proto__, as in the duration table.
-  return Object.fromEntries(names.map((name) => {
+  const out: Record<string, SpineAnimation> = {};
+  for (const name of names) {
+    if (Object.hasOwn(out, name)) {
+      throw new Error(`internal: the animation order returned "${name}" more than once`);
+    }
     const animation = animations.get(name);
     if (animation === undefined) throw new CompileError(`internal: the animation order named "${name}", which is not in the model`, 'CE_EMIT_INTERNAL_ANIMATION_UNKNOWN');
-    return [name, emitAnimation(animation, slotIndex)] as const;
-  }));
+    defineOwnKey(out, name, emitAnimation(animation, slotIndex));
+  }
+  return out;
 }
-
-// ---------------------------------------------------------------------------
-// the skeleton: the emitter's one entry (issue #922, cut 1f)
-// ---------------------------------------------------------------------------
-
-/**
- * What the emitter adds that the model does not hold: the skeleton header.
- * Each field is the assembly's, passed by name — none is a value a posing core
- * reads off the rig.
- *
- *   - `spine` — the spine-core line the file is written for (`SPINE_VERSION`
- *     in `compile.ts`).
- *   - `fps`, `images`, `audio` — the rig spec's header bookkeeping as
- *     stated, `images` spelled relative to `--out` (`skeletonImagesPath`);
- *     each only when present.
- *
- *   - `bounds` — the setup-pose bounding box, `x`, `y`, `width`, `height`,
- *     which is what the format says the header's four are (issue #907):
- *     computed by `compile` with rigc's core over the model
- *     (`headerBoundsOf`), each on the 1e-6 grid at float32 (`headerBoxNumber`), or `null` for no box — a rig that
- *     declares no stage (issue #578), a setup pose that draws nothing, a
- *     region with no atlas rectangle, or a setup pose the core leaves out
- *     (that function's header). Four fields or none.
- *
- * `referenceScale` is not here: wind and gravity act over it, so a posing
- * core reads it, and the model holds it (`CompiledModel.referenceScale`,
- * issue #958). The emitter writes the model's value into the header, where
- * `withoutParserDefaults` drops it at the parser's 100.
- *
- * ⚠️ Nor is the stage (`CompiledModel.stage`, issue #1026) — and since issue
- * #907 the header does not carry it at all. Until then the emitter copied the
- * stage into the four box fields, so a reader that took the header for what
- * the format says it is — the box around the figure at rest, for scaling and
- * layout — got the crop the art was painted in. The stage stays the model's:
- * the document states it, and everything that measures against it reads it
- * there.
- */
-export interface SkeletonHeader {
-  spine: string;
-  fps?: number;
-  images?: string;
-  audio?: string | null;
-  bounds: { x: number; y: number; width: number; height: number } | null;
-}
-
-/** The editor's orders the emitter applies, passed for the reason the header's 🔸 gives. */
-export interface SkeletonOrder extends EditorOrder {
-  animations: AnimationOrder;
-}
-
-/** The model fields a skeleton is written from. */
-export type SkeletonSource = Pick<CompiledModel, 'referenceScale' | 'bones' | 'slots' | 'skins' | 'constraints' | 'events' | 'animations'>;
 
 /**
  * The Spine 4.3 skeleton of a compiled model: the emitter's one entry, and
@@ -637,7 +550,7 @@ export function emitSkeleton(model: SkeletonSource, header: SkeletonHeader, orde
   if (header.images !== undefined) head.images = header.images;
   if (header.audio !== undefined) head.audio = header.audio;
 
-  const events = emitEvents(model.events);
+  const events = model.events.size > 0 ? emitEvents(model.events) : null;
   // A weighted vertex's bone index is its bone's position in the array
   // `emitBones` writes; the skin tables bind by name and are encoded here.
   const indexOf = boneIndexOf(model.bones);
@@ -646,7 +559,7 @@ export function emitSkeleton(model: SkeletonSource, header: SkeletonHeader, orde
     bones: emitBones(model.bones),
     slots: emitSlots(model.slots),
     skins: emitSkins(model.skins, indexOf, { skins: order.skins, slotKeys: order.slotKeys }),
-    ...(Object.keys(events).length ? { events } : {}),
+    ...(events !== null ? { events } : {}),
     animations: emitAnimations(model.animations, model.slots, order.animations),
   };
   if (model.constraints.length) skeleton.constraints = emitConstraints(model.constraints);

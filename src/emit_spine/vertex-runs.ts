@@ -9,7 +9,15 @@ import type { ModelBone, ModelVertices } from '../model.ts';
  * something it cannot find rather than a check an author can reach.
  */
 export function boneIndexOf(bones: readonly ModelBone[]): (bone: string) => number {
-  const index = new Map(bones.map((bone, i) => [bone.name, i] as const));
+  const index = new Map<string, number>();
+  for (let i = 0; i < bones.length; i++) {
+    const name = bones[i].name;
+    const prior = index.get(name);
+    if (prior !== undefined) {
+      throw new Error(`internal: bone "${name}" appears at both bones[${prior}] and bones[${i}]`);
+    }
+    index.set(name, i);
+  }
   return (bone) => {
     const at = index.get(bone);
     if (at === undefined) throw new CompileError(`internal: a weighted vertex binds bone "${bone}", which is not in the model's bone list`, 'CE_EMIT_INTERNAL_WEIGHT_BONE_UNKNOWN');

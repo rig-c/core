@@ -2,9 +2,10 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compile, CompileError } from '../../../src/compile.ts';
 import { constraintBuilders, type ConstraintContext } from '../../../src/compile/constraints.ts';
-import { emitAnimation } from '../../../src/emit_spine.ts';
+import { boneIndexOf, emitAnimation, emitAnimations, emitAttachment, emitConstraint } from '../../../src/emit_spine.ts';
 import { inEditorKeyOrder } from '../../../src/keyorder.ts';
-import { modelDocument, type SkinTable } from '../../../src/model.ts';
+import { modelDocument, type ModelConstraint, type SkinTable } from '../../../src/model.ts';
+import { EVERY_GLOBAL_PHYSICS } from '../../../src/motion.ts';
 import { probeDetail } from '../../support/report.ts';
 import type { Say } from './compilation.ts';
 
@@ -76,4 +77,52 @@ export function checkConstraintBoundaries(say: Say, work: string): void {
   say('MD14_CONSTRAINT_AND_DRAW_ORDER_FIELDS_SURVIVE_THE_FILE_REPRESENTATION', problems.length === 0,
     probeDetail(problems.length === 0, problems, 'zero and rounded-zero scales, a missing bone, overflow and malformed moves refused by name'),
     'a hole in an array becomes null and a scale rounded to zero can never drive its slider');
+
+  const emitFaults: string[] = [];
+  const expectEmit = (run: () => unknown, detail: string): void => {
+    try {
+      run();
+      emitFaults.push(`accepted input requiring "${detail}"`);
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.includes(detail)) emitFaults.push(String(err));
+    }
+  };
+  for (const kind of ['__proto__', 'constructor', 'bogus']) {
+    expectEmit(
+      () => emitConstraint({ kind, name: 'bad' } as unknown as ModelConstraint),
+      `unknown kind "${kind}"`,
+    );
+  }
+  const physicsKeys = new Map([['mix', [{ time: 0, value: 0.5 }]]]);
+  expectEmit(
+    () => emitAnimation(
+      {
+        ...animation,
+        constraints: {
+          ...animation.constraints,
+          physics: new Map([[EVERY_GLOBAL_PHYSICS, physicsKeys], ['', physicsKeys]]),
+        },
+      },
+      new Map(),
+    ),
+    'physics timeline',
+  );
+  expectEmit(
+    () => emitAnimations(new Map([['pose', animation]]), [], () => ['pose', 'pose']),
+    'more than once',
+  );
+  expectEmit(
+    () => boneIndexOf([{ name: 'root' }, { name: 'root' }]),
+    'bones[0] and bones[1]',
+  );
+  expectEmit(
+    () => emitAttachment({ kind: 'bogus' } as unknown as SkinTable[string][string], 'slot0', () => 0),
+    'unknown attachment kind "bogus"',
+  );
+  say(
+    'MD15_EMITTER_GUARDS_PROTOTYPE_KINDS_COLLISIONS_AND_DUPLICATES',
+    emitFaults.length === 0,
+    probeDetail(emitFaults.length === 0, emitFaults, 'prototype/unknown constraint kinds, physics wildcard collision, duplicate order/bone names, and unknown attachment kinds refused by name'),
+    'unchecked emitter lookups turned internal faults into raw TypeError or silent overwrites',
+  );
 }

@@ -13,7 +13,10 @@ import {
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validate as validateOverSpine, VALIDATE_PROFILES } from '../../../src/validate.ts';
-import { verdictLines, verdictMain, type VerdictRow, documentedCoreRefusal } from '../../../tools/verdict_gate.ts';
+import {
+  askedAnimations, documentedCoreRefusal, modelGivenOf, modelGivenOfBuild, verdictLines, verdictMain,
+  verdictRow, type VerdictRow,
+} from '../../../tools/verdict_gate.ts';
 import { galleryRecipes, recipesText } from '../../../tools/emit_hashes.ts';
 import type { SupplierFixture, IntegerNamedBuilds, LinkedMeshBuild } from './fixture-builds.ts';
 
@@ -167,5 +170,33 @@ export function checkVerdictInstrument(say: Say, root: string, codes: readonly s
     probeDetail(held, probes, `\`tools/verdict_gate.ts\` over the gallery's recipes: ${cells} line set(s) identical — ${last}; a differing cell is DIFFERING and exit 1, a run that compared nothing exit 2`),
     'the card\'s first population is every corpus row, and the private rigs are run by naming their recipes; the gallery rows are the ones ' +
       'a fresh clone and CI can build, so they are the rows a control can hold',
+  );
+
+  // VF25: boundary hardening in verdict_gate (trailing slash, non-finite stage, bad JSON inputs)
+  const bProbes: string[] = [];
+  const trailingDir = join(harnessTemp(), 'rigc-vf25-missing-out/');
+  const missingRow = verdictRow('vf25-trailing', trailingDir);
+  if (missingRow.refused === null || !missingRow.refused.includes('skeleton.json, skeleton.atlas, skeleton.model.json')) {
+    bProbes.push(`trailing slash missing refusal=${JSON.stringify(missingRow.refused)}`);
+  }
+  const infGiven = modelGivenOfBuild('{"skeleton":{"width":1e999,"height":10}}', '');
+  if (infGiven.stage?.width !== undefined || infGiven.stage?.height !== 10) {
+    bProbes.push(`non-finite stage width leaked: ${JSON.stringify(infGiven.stage)}`);
+  }
+  if (modelGivenOf('{"spec":"rigc-compiled/2"}', '{not json', '') !== undefined) {
+    bProbes.push('malformed skeletonText threw or returned non-undefined from modelGivenOf');
+  }
+  const badAnims = askedAnimations('{not json');
+  if (!badAnims.includes('idle')) bProbes.push(`askedAnimations malformed JSON returned ${JSON.stringify(badAnims)}`);
+  const nullAnims = askedAnimations('{"animations":[null,{"name":"walk"}]}');
+  if (!nullAnims.includes('walk') || !nullAnims.includes('idle')) {
+    bProbes.push(`askedAnimations null entry returned ${JSON.stringify(nullAnims)}`);
+  }
+  const bHeld = bProbes.length === 0;
+  say(
+    'VF25_VERDICT_GATE_GUARDS_TRAILING_SLASHES_NONFINITE_STAGE_AND_MALFORMED_JSON',
+    bHeld,
+    probeDetail(bHeld, bProbes, 'trailing-slash missing names intact, non-finite stage omitted, malformed skeleton/animation JSON handled without throwing'),
+    'path slicing and unguarded JSON reads corrupted refusal names or bypassed parse reporting',
   );
 }

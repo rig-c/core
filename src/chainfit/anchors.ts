@@ -61,6 +61,21 @@ export function validateAnchorReport(path: string, parsed: unknown): PoseReport 
         'expected a unique basename among placed parts',
       );
     }
+    const refusal: unknown = part.refusal;
+    if (refusal !== null) {
+      if (typeof refusal !== 'object' || Array.isArray(refusal)) {
+        const actual = refusal === undefined ? 'undefined' : JSON.stringify(refusal);
+        throw new ChainFitError(
+          `${where}.refusal is ${actual}; expected null or a { reason, detail } object for placed part ${JSON.stringify(part.part)}`,
+        );
+      }
+      const rec = refusal as Record<string, unknown>;
+      if (typeof rec.reason !== 'string' || !rec.reason || typeof rec.detail !== 'string') {
+        throw new ChainFitError(
+          `${where}.refusal is ${JSON.stringify(refusal)}; expected null or a { reason, detail } object with string fields for placed part ${JSON.stringify(part.part)}`,
+        );
+      }
+    }
     placed.set(key, i);
   }
   return report;

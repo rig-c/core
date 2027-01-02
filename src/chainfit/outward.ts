@@ -74,6 +74,8 @@ export function fitChains(
         const bare = bareTargets();
         if (bare.some((t) => t.weight > 0)) {
           const wasVisible = frozenHere.visible;
+          const prevFrozenHere = frozenHere;
+          const seedFrozen = boneTargets.map((st) => st.frozen);
           const relocation = search(bare);
           if (relocation.length > 0) {
             put(relocation[0]);
@@ -92,7 +94,10 @@ export function fitChains(
               }
             } else {
               restoreSeed();
-              frozenHere = freezeHere();
+              boneTargets.forEach((st, i) => {
+                st.frozen = seedFrozen[i];
+              });
+              frozenHere = prevFrozenHere;
             }
           }
         }

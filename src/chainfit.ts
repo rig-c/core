@@ -82,100 +82,40 @@
  * (CCW, y up) because they are timeline values: what a `rotate` key would carry.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { Plate, readPlate } from '../tools/plate.ts';
-import {
-  AMBIGUITY_ABSOLUTE, AMBIGUITY_RELATIVE, estimatePose, levelOf, materialPlate, type PoseReport, readBackground, roundTo,
-} from './pose.ts';
+import { levelOf, materialPlate, readBackground, roundTo } from './pose.ts';
 import type { SpineBone, SpineRegionAttachment, SpineSkeletonJson } from './types.ts';
-import { type Anchors, chooseAnchors, validateAnchorReport } from './chainfit/anchors.ts';
-import { reportCaveats } from './chainfit/caveats.ts';
 import {
-  AMBIGUITY_HINGE_DEG, CHAINFIT_SPEC, ChainFitError, type ChainFitOptions, type ChainFitPlacement, type ChainFitReport,
-  DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN,
+  ChainFitError, type ChainFitOptions, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN,
 } from './chainfit/contract.ts';
-import { finishPart } from './chainfit/finish.ts';
+import { requireFiniteFields } from './chainfit/finite.ts';
 import type { AttachmentGeometry, DrawnSlot, Rig } from './chainfit/geometry.ts';
+import { loadParts, resolveSkeletonPath, selectAnchors } from './chainfit/inputs.ts';
 import { seedWalk } from './chainfit/inward.ts';
 import { formatLines } from './chainfit/lines.ts';
-import type { Sweep } from './chainfit/objective.ts';
 import { searchSettings } from './chainfit/options.ts';
 import { fitChains } from './chainfit/outward.ts';
-import { initialPart, type PartState, withPartImage } from './chainfit/parts.ts';
+import { assembleChainFitReport } from './chainfit/report.ts';
 import { INWARD_MIN_DETERMINANTS } from './chainfit/similarity.ts';
+import { hingeLadder, hingeSweep } from './chainfit/sweep.ts';
 import { OCCLUDER_ALPHA } from './chainfit/visibility.ts';
 import {
-  HINGE_STEP, type HingeCandidate, hingeLadder as ladder, hingeLadderStep, hingeMinima, hingeWalkPhrase,
-  searchHingeClause, STRETCH_STEPS, stretchLadder,
+  HINGE_STEP, hingeLadderStep, hingeWalkPhrase, searchHingeClause, STRETCH_STEPS,
 } from './chainfit/search.ts';
 
 export * from './chainfit/contract.ts';
-export { INWARD_MIN_DETERMINANTS, OCCLUDER_ALPHA, HINGE_STEP, STRETCH_STEPS, hingeLadderStep, hingeWalkPhrase, searchHingeClause };
-
-/** The public ladder and the fit accept the same windows, including a single pinned angle. */
-export function hingeLadder(minDeg: number, maxDeg: number): number[] {
-  const span = maxDeg - minDeg;
-  if (!Number.isFinite(minDeg) || !Number.isFinite(maxDeg) || span < 0 || span > 360) {
-    throw new ChainFitError(
-      `hinge window [${minDeg}, ${maxDeg}]: expected finite endpoints with 0 <= max - min <= 360 degrees`,
-    );
-  }
-  // A positive interval below the ladder's step-count tolerance still has two endpoints.
-  if (span > 0 && span / HINGE_STEP <= 1e-9) return [minDeg, maxDeg];
-  return ladder(minDeg, maxDeg);
-}
-
-/** Basins each stretch rung sends to the polish, and how many survive to it in all. */
-const MINIMA_PER_RUNG = 6;
-const POLISH_CANDIDATES = 12;
-
-// search.ts reads the public report type from this entry. Keep that dependency
-// here, and give the fitter a sweep over the exact rungs the report describes.
-function hingeSweep(min: number, max: number, hinges: number[]): Sweep {
-  const wraps = max - min >= 360 - 1e-9;
-  return {
-    min, max, wraps, stepCeiling: HINGE_STEP,
-    seeds(bounds, score) {
-      const seeds: HingeCandidate[] = [];
-      for (const stretch of stretchLadder(bounds)) {
-        const rung = hinges.map((hingeDeg) => ({ hingeDeg, stretch, residual: score(hingeDeg, stretch) }));
-        seeds.push(...hingeMinima(rung, wraps).slice(0, MINIMA_PER_RUNG));
-      }
-      return seeds.sort((a, b) => a.residual - b.residual).slice(0, POLISH_CANDIDATES);
-    },
-  };
-}
+export {
+  hingeLadder, HINGE_STEP, hingeLadderStep, hingeWalkPhrase, INWARD_MIN_DETERMINANTS, OCCLUDER_ALPHA,
+  searchHingeClause, STRETCH_STEPS,
+};
 
 // ---------------------------------------------------------------------------
 // the candidate, as much of it as a chain fit needs
 // ---------------------------------------------------------------------------
 
-/** A directory or a `skeleton.json` path, the way every other command takes a candidate. */
-function resolveSkeletonPath(target: string): string {
-  const abs = resolve(target);
-  if (!existsSync(abs)) throw new ChainFitError(`nothing at ${abs}`);
-  if (statSync(abs).isDirectory()) return join(abs, 'skeleton.json');
-  if (!abs.endsWith('.json')) throw new ChainFitError(`${abs} is neither a directory nor a .json skeleton`);
-  return abs;
-}
-
-// JSON.parse accepts exponents such as 1e999. Only an omitted field can take a setup default.
-function requireFiniteFields<T extends object>(where: string, source: T, fields: readonly (keyof T)[]): void {
-  for (const field of fields) {
-    const value = source[field];
-    if (value !== undefined && !Number.isFinite(value)) {
-      throw new ChainFitError(`${where}.${String(field)} is ${String(value)}; expected a finite number`);
-    }
-  }
-}
-
-function requireFinitePlacement(where: string, placement: ChainFitPlacement): void {
-  for (const [field, value] of Object.entries(placement)) {
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new ChainFitError(`${where}.${field} is ${value}; expected a finite number`);
-    }
-  }
-  requireFiniteFields(`${where}.bbox`, placement.bbox, ['x', 'y', 'width', 'height']);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** Read the skeleton file, or refuse by name. */
@@ -187,14 +127,55 @@ function readSkeleton(path: string): SpineSkeletonJson {
   } catch (err) {
     throw new ChainFitError(`cannot parse ${path} as JSON: ${(err as Error).message}`);
   }
-  const skel = parsed as SpineSkeletonJson;
-  if (!Array.isArray(skel?.bones) || !Array.isArray(skel?.slots) || !Array.isArray(skel?.skins)) {
+  if (!isPlainObject(parsed)) {
+    throw new ChainFitError(`${path} is not Spine skeleton data — expected a JSON object`);
+  }
+  const skel = parsed as unknown as SpineSkeletonJson;
+  if (!Array.isArray(skel.bones) || !Array.isArray(skel.slots) || !Array.isArray(skel.skins)) {
     throw new ChainFitError(
       `${path} is not Spine skeleton data — a chain fit needs its bones, its slots in draw order and its skins`,
     );
   }
+  const seenBones = new Map<string, number>();
   for (const [i, bone] of skel.bones.entries()) {
     if (bone === null) throw new ChainFitError(`${path} bones[${i}] is null; expected a bone object`);
+    if (!isPlainObject(bone)) {
+      throw new ChainFitError(
+        `${path} bones[${i}] is ${Array.isArray(bone) ? 'array' : typeof bone}; expected a bone object`,
+      );
+    }
+    if (typeof bone.name !== 'string' || bone.name.length === 0) {
+      throw new ChainFitError(`${path} bones[${i}].name is ${JSON.stringify(bone.name)}; expected a bone name`);
+    }
+    const prior = seenBones.get(bone.name);
+    if (prior !== undefined) {
+      throw new ChainFitError(
+        `${path} bones[${i}].name "${bone.name}" duplicates bones[${prior}]; expected unique bone names`,
+      );
+    }
+    seenBones.set(bone.name, i);
+  }
+  for (const [i, slot] of skel.slots.entries()) {
+    if (!isPlainObject(slot)) {
+      throw new ChainFitError(`${path} slots[${i}] is ${slot === null ? 'null' : typeof slot}; expected a slot object`);
+    }
+    if (typeof slot.name !== 'string' || typeof slot.bone !== 'string') {
+      throw new ChainFitError(`${path} slots[${i}] must carry string name and bone fields`);
+    }
+  }
+  for (const [i, skin] of skel.skins.entries()) {
+    if (!isPlainObject(skin)) {
+      throw new ChainFitError(`${path} skins[${i}] is ${skin === null ? 'null' : typeof skin}; expected a skin object`);
+    }
+    if (typeof skin.name !== 'string') {
+      throw new ChainFitError(`${path} skins[${i}].name is ${JSON.stringify(skin.name)}; expected a skin name`);
+    }
+  }
+  if (skel.constraints !== undefined && !Array.isArray(skel.constraints)) {
+    throw new ChainFitError(`${path} constraints is not an array; expected an array when present`);
+  }
+  if (skel.animations !== undefined && !isPlainObject(skel.animations)) {
+    throw new ChainFitError(`${path} animations is not an object; expected an animation map when present`);
   }
   return skel;
 }
@@ -246,11 +227,16 @@ function resolveAttachment(
     if (slots == null || !Object.hasOwn(slots, slot)) continue;
     const attachments = slots[slot];
     if (attachments == null || !Object.hasOwn(attachments, attachment)) continue;
-    const raw = attachments[attachment];
+    const raw: unknown = attachments[attachment];
+    if (!isPlainObject(raw)) {
+      throw new ChainFitError(
+        `slot "${slot}" attachment "${attachment}" is ${raw === null ? 'null' : typeof raw}; expected an attachment object`,
+      );
+    }
     // A region attachment is the one member of the union with no `type`, which is
     // also how the parser reads it, so this is the format's own discriminator
     // rather than a convention chosen here.
-    const kind: string = 'type' in raw ? raw.type : 'region';
+    const kind: string = typeof raw.type === 'string' ? raw.type : 'region';
     if (kind !== 'region') {
       return {
         unsupported: `attachment "${attachment}" is a ${kind}, and only a region attachment has a rigid placement`,
@@ -292,71 +278,27 @@ function resolveAttachment(
 /** Which local properties the candidate's own animations key, per bone. */
 function keyedProperties(skel: SpineSkeletonJson): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
-  for (const animation of Object.values(skel.animations ?? {})) {
-    for (const [bone, timelines] of Object.entries(animation.bones ?? {})) {
+  for (const [animName, animation] of Object.entries(skel.animations ?? {})) {
+    if (!isPlainObject(animation)) {
+      throw new ChainFitError(`animation "${animName}" is not an object; expected an animation object`);
+    }
+    const bones = animation.bones;
+    if (bones === undefined) continue;
+    if (!isPlainObject(bones)) {
+      throw new ChainFitError(`animation "${animName}".bones is not an object; expected a bone timeline map`);
+    }
+    for (const [bone, timelines] of Object.entries(bones)) {
+      if (!isPlainObject(timelines)) {
+        throw new ChainFitError(
+          `animation "${animName}".bones["${bone}"] is not an object; expected a timeline map`,
+        );
+      }
       const set = out.get(bone) ?? new Set<string>();
       for (const name of Object.keys(timelines)) set.add(name);
       out.set(bone, set);
     }
   }
   return out;
-}
-
-/** A part PNG, or the reason it is not one. */
-function loadPart(path: string, cache: Map<string, Plate | null>): Plate | string {
-  if (cache.has(path)) {
-    const held = cache.get(path) ?? null;
-    return held === null ? `cannot read ${path}` : held;
-  }
-  if (!existsSync(path)) {
-    cache.set(path, null);
-    return `${path} is not there — --images must hold one PNG per attachment image name the candidate uses`;
-  }
-  try {
-    const plate = readPlate(path);
-    cache.set(path, plate);
-    return plate;
-  } catch (err) {
-    cache.set(path, null);
-    return `cannot decode ${path}: ${(err as Error).message}`;
-  }
-}
-
-function loadParts(drawn: DrawnSlot[], imagesDir: string, rig: Rig): PartState[] {
-  const plateCache = new Map<string, Plate | null>();
-  return drawn.map((slot) => {
-    const path = join(imagesDir, `${slot.image}.png`);
-    const state = initialPart(slot, path, rig);
-    // Unsupported slots never read or populate the image cache.
-    return state.blocked === null ? withPartImage(state, loadPart(path, plateCache)) : state;
-  });
-}
-
-function readAnchorFile(path: string): PoseReport {
-  if (!existsSync(path)) throw new ChainFitError(`no anchor report at ${path}`);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (err) {
-    throw new ChainFitError(`cannot parse the anchor report ${path} as JSON: ${(err as Error).message}`);
-  }
-  return validateAnchorReport(path, parsed);
-}
-
-function selectAnchors(
-  states: PartState[], options: ChainFitOptions, imagesDir: string, framePath: string,
-  criterion: { maxResidual: number; maxUnexplained: number },
-): Anchors {
-  const anchorSource: 'pose' | 'file' = options.anchorPath === undefined ? 'pose' : 'file';
-  const partPaths = [...new Set(states.filter((s) => s.plate !== null).map((s) => s.path))].sort();
-  const anchorReport =
-    options.anchorPath === undefined
-      ? // ⭐ The internal anchor pass IS `pose`, over exactly the parts this
-        // candidate draws — not a second estimator with the same job. `--anchor`
-        // is the same call made earlier and saved.
-        estimatePose({ imagesDir, framePath, parts: partPaths, scale: options.scale, rotation: options.rotation })
-      : readAnchorFile(options.anchorPath);
-  return chooseAnchors(states, anchorSource, anchorReport, criterion);
 }
 
 export function estimateChainFit(options: ChainFitOptions): ChainFitReport {
@@ -444,79 +386,37 @@ export function estimateChainFit(options: ChainFitOptions): ChainFitReport {
   const sweep = hingeSweep(hingeMin, hingeMax, hinges);
   const shareAtFit = fitChains(rig, states, anchors, walk, frame, level, material.plate, sweep, settings);
 
-  // --- the report ----------------------------------------------------------
-  const determined = boneOrder.filter((name) => walk.inwardBones.has(name));
-  const report: ChainFitReport = {
-    spec: CHAINFIT_SPEC,
-    space:
-      'frame pixels, y down, origin top-left. (x, y) is where the part image\'s own centre lands; rotationDeg is ' +
-      'screen degrees, positive clockwise; scale is frame pixels per part pixel. Reconstruct a part pixel p as ' +
-      'centre + scale * R(rotationDeg) * (p - (width/2, height/2)) — the same contract a rigc-pose report ' +
-      'carries. hingeDeg and localRotationDeg are SPINE degrees (CCW, y up) instead, because they are timeline ' +
-      'values: what a rotate key would carry. src/transform.ts converts between the two (screenToSpineDegrees, ' +
-      'cropToSpineY).',
-    candidate: {
-      skeleton: skeletonPath,
-      skins: skel.skins.map((s) => s.name),
-      bones: skel.bones.length,
-      slots: skel.slots.length,
-      drawn: drawn.length,
-      drawOrder: drawn.map((d) => d.slot),
-    },
-    images: imagesDir,
-    frame: { path: framePath, width: frame.width, height: frame.height, background },
-    anchor: {
-      source: anchors.anchorSource,
-      path: options.anchorPath === undefined ? null : resolve(options.anchorPath),
-      criterion: { ...criterion, requireUnambiguous: true },
-      anchored: [...anchors.anchorForBone.values()].map((a) => basename(a.state.path)).sort(),
-    },
-    inward: {
-      determined,
-      criterion: {
-        minDeterminants: INWARD_MIN_DETERMINANTS,
-        minLeverPx,
-        determinantsMustBeAnchored: true,
-      },
-    },
-    search: {
-      hinge: { minDeg: hingeMin, maxDeg: hingeMax, stepDeg: hingeStep, steps: hinges.length },
-      stretch: {
-        ratio: stretchRatio,
-        steps: STRETCH_STEPS,
-        freeFrom: stretchEverywhere
-          ? 'every bone, because --stretch was named'
-          : "the candidate's own bone `scale` timelines",
-      },
-      minVisible,
-      maxResidual,
-      ambiguity: { absolute: AMBIGUITY_ABSOLUTE, relative: AMBIGUITY_RELATIVE, hingeDeg: AMBIGUITY_HINGE_DEG },
-      passes,
-      occluderAlpha: OCCLUDER_ALPHA,
-    },
-    caveats: reportCaveats({
-      undrawn, blockedSlots, states, determined,
-      hasDrawOrder: Object.values(skel.animations ?? {}).some((a) => Array.isArray(a.drawOrder) && a.drawOrder.length > 0),
-      constraints: skel.constraints ?? [],
-    }),
-    parts: [],
-  };
-
-  const ctx = {
-    ...rig, ...walk, ...anchors, shareAtFit, level, material: material.plate,
-    hinge: report.search.hinge, walkPhrase: hingeWalkPhrase(hingeStep),
-    stretchRatio, minVisible, maxResidual,
-  };
-  for (const state of states) {
-    const part = finishPart(state, ctx);
-    const where = `slot "${part.slot}"`;
-    if (part.placement !== null) requireFinitePlacement(`${where} placement`, part.placement);
-    for (const [i, alternate] of part.alternates.entries()) {
-      requireFinitePlacement(`${where} alternates[${i}]`, alternate);
-    }
-    report.parts.push(part);
-  }
-  return report;
+  return assembleChainFitReport({
+    skeletonPath,
+    skinNames: skel.skins.map((s) => s.name),
+    boneCount: skel.bones.length,
+    slotCount: skel.slots.length,
+    drawOrder: drawn.map((d) => d.slot),
+    undrawn,
+    blockedSlots,
+    hasDrawOrder: Object.values(skel.animations ?? {}).some((a) => Array.isArray(a.drawOrder) && a.drawOrder.length > 0),
+    constraints: skel.constraints ?? [],
+    imagesDir,
+    framePath,
+    frame,
+    background,
+    options,
+    rig,
+    states,
+    anchors,
+    walk,
+    shareAtFit,
+    level,
+    material: material.plate,
+    hinge: { minDeg: hingeMin, maxDeg: hingeMax, stepDeg: hingeStep, steps: hinges.length },
+    stretchRatio,
+    stretchEverywhere,
+    minVisible,
+    maxResidual,
+    passes,
+    minLeverPx,
+    criterion,
+  });
 }
 
 export function chainFitLines(report: ChainFitReport): string[] {

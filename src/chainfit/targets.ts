@@ -29,13 +29,18 @@ export function targetSampler(states: PartState[], frame: Plate) {
    * exactly the later-drawn parts at each snapshot, and one frame-sized array is
    * all it costs however many parts there are.
    */
+  const cover = new Uint8Array(frame.width * frame.height);
   const coversFor = (indices: number[]): Map<number, Uint8Array> => {
     const out = new Map<number, Uint8Array>();
     if (indices.length === 0) return out;
     const wanted = new Set(indices);
     const lowest = Math.min(...indices);
-    const cover = new Uint8Array(frame.width * frame.height);
+    cover.fill(0);
     for (let i = states.length - 1; i >= lowest; i--) {
+      if (i === lowest) {
+        out.set(i, cover);
+        break;
+      }
       if (wanted.has(i)) out.set(i, cover.slice());
       const state = states[i];
       if (state.plate === null || state.place === null) continue;

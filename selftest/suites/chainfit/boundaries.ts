@@ -228,4 +228,62 @@ export function runBoundaries(
       'finite inputs can overflow report arithmetic, and JSON would silently replace the result with null',
     );
   }
+  {
+    const faults: string[] = [];
+    for (const refusal of [undefined, 'bad', {}, { reason: '', detail: 'x' }, { reason: 'no-match', detail: 1 }]) {
+      writeAnchorParts([{ ...anchorRow, refusal }]);
+      expectRefusal(faults, pinned, `${anchorPath} parts[0].refusal is`);
+    }
+    const ok = faults.length === 0;
+    say(
+      'CF32_PLACED_ANCHORS_REQUIRE_A_VALID_REFUSAL_SHAPE',
+      ok,
+      probeDetail(ok, faults, 'missing and malformed refusal values refused on placed anchor rows'),
+      'a corrupted anchor file must not silently demote a placed part to ineligible via a failed null check',
+    );
+  }
+  {
+    const faults: string[] = [];
+    writeFileSync(skeletonPath, JSON.stringify({
+      ...skel,
+      bones: [skel.bones[0], { ...skel.bones[0] }],
+    }));
+    expectRefusal(faults, fitCandidate, `duplicates bones[0]`);
+    writeFileSync(skeletonPath, JSON.stringify({ ...skel, bones: ['root', ...skel.bones.slice(1)] }));
+    expectRefusal(faults, fitCandidate, `${skeletonPath} bones[0] is string; expected a bone object`);
+    writeFileSync(skeletonPath, JSON.stringify({
+      ...skel,
+      slots: [{ name: 'trunk', bone: 'trunk', attachment: 'trunk' }],
+      skins: [{ name: 'default', attachments: { trunk: { trunk: null } } }],
+    }));
+    expectRefusal(faults, fitCandidate, 'slot "trunk" attachment "trunk" is null; expected an attachment object');
+    const ok = faults.length === 0;
+    say(
+      'CF33_DUPLICATE_BONES_AND_MALFORMED_CONTAINERS_ARE_REFUSED',
+      ok,
+      probeDetail(ok, faults, 'duplicate bone name, non-object bone, and null attachment entry refused by ChainFitError'),
+      'skeleton shape faults must fail by name instead of overwriting map entries or throwing raw TypeError',
+    );
+  }
+  {
+    const faults: string[] = [];
+    writeFileSync(skeletonPath, JSON.stringify({ ...skel, slots: [{ name: 'trunk', bone: 'trunk', attachment: 'trunk' }] }));
+    expectRefusal(
+      faults,
+      () => estimateChainFit({
+        candidatePath: skeletonPath,
+        imagesDir: fixture.dir,
+        framePath: fixture.setupPath,
+        hinge: { minDeg: 0, maxDeg: 0 },
+      }),
+      'no drawn slot produced a usable part image',
+    );
+    const ok = faults.length === 0;
+    say(
+      'CF34_ALL_UNUSABLE_PARTS_REFUSE_WITH_CHAINFIT_ERROR',
+      ok,
+      probeDetail(ok, faults, 'internal anchor pass refuses with ChainFitError when no drawn slot yields a plate'),
+      'falling through to estimatePose surfaced PoseError with the wrong command prefix',
+    );
+  }
 }

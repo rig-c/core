@@ -1,36 +1,18 @@
 #!/usr/bin/env bun
 import {
   RunTally,
-  SHARDS_BASE_PATH,
-  type ShardsBase,
-  readShardsBase,
-  shardPlan,
-  shardsBaseText,
   selftestSource,
-  shardDocument,
-  mergedTallyDocument,
-  shardVerdict,
-  readShardDocuments,
-  mergeRefusals,
-  MergeReplay,
-  originDurationFaults,
-  replayFaults,
-  mergedRunLine,
-  mergedCeilingFaults,
-  childrenFiguresText,
-  writtenChildren,
-  childrenFiguresOf,
-  mergedChildrenBase,
   onlyRefusal,
   partialVerdict,
+  shardVerdict,
 } from './selftest/harness/run-tally.ts';
 import { checkTallyMemory } from './selftest/harness/tally-memory.ts';
 import { checkTallyShards } from './selftest/harness/tally-shards.ts';
 import { checkTallyTemp } from './selftest/harness/tally-temp.ts';
-import { allocateUnitWork, type ParallelUnit, type UnitResult } from './selftest/harness/unit-probe.ts';
+import { type ParallelUnit, type UnitResult } from './selftest/harness/unit-probe.ts';
 import { checkTallyCases } from './selftest/harness/tally-controls.ts';
 import { runPackerSuite, type AnchorRow, type AnchorUnitSpec } from './selftest/suites/packer.ts';
-import { meshCompareUnitWork, runMeshCompareSuite } from './selftest/suites/mesh-compare.ts';
+import { runMeshCompareSuite } from './selftest/suites/mesh-compare.ts';
 import { runDiffSuite } from './selftest/suites/diff.ts';
 import { runPartialRunSuite } from './selftest/suites/partial-run.ts';
 import { runRenderHashesSuite } from './selftest/suites/render-hashes.ts';
@@ -47,33 +29,16 @@ import { runMeshOutlineSuite } from './selftest/suites/mesh-outline.ts';
 import { runMeshSuite } from './selftest/suites/mesh-rasteriser.ts';
 import { runSegmentsMeshSuite } from './selftest/suites/segments-mesh.ts';
 import { checkVerdictSuppliers } from './selftest/harness/verdict-suppliers.ts';
-import { VERDICT_GUTTER, gutterWord, caseName, tallyFaults } from './selftest/harness/tally-cases.ts';
-import {
-  megabytes,
-  heaviestLines,
-  heaviestHeading,
-  rssGrowthLines,
-  rssGrowthHeading,
-  heapGrowthLines,
-  heapGrowthHeading,
-  MEMORY_BASE_PATH,
-  type MemoryBaseEntry,
-  memoryRuntimeName,
-  memoryRowOf,
-  readMemoryBase,
-  memoryBaseText,
-  highWaterOf,
-  childrenHighWaterOf,
-  childrenCeiling,
-  memoryCeiling,
-} from './selftest/harness/tally-resources.ts';
+import { tallyFaults } from './selftest/harness/tally-cases.ts';
+import { runUnitProcess } from './selftest/harness/unit-dispatch.ts';
+import { installSuiteConsoleHook, prepareMergeRun, prepareShardRun, sweepStaleRunTemp } from './selftest/harness/run-setup.ts';
+import { applyMemoryCeilingAndBases, collectFloorFaults, printFailureReport, printRunReport, writeMergedDocument, writeShardDocument } from './selftest/harness/run-outcome.ts';
 import { runIngestSuite } from './selftest/suites/ingest.ts';
 import { runPoseOracleSuite } from './selftest/suites/pose-oracle.ts';
 import { runGenerationSuite } from './selftest/suites/generation.ts';
 import { reportCase } from './selftest/support/report.ts';
-import { SYSTEM_TEMP, configureHarnessTemp } from './selftest/support/harness-temp.ts';
-import { STALE_ROOT_AGE_HOURS, sweepStaleRoots } from './selftest/support/stale-roots.ts';
-import { SUPPLIERS, initializeSupplierJournal } from './selftest/support/supplier-journal.ts';
+import { configureHarnessTemp } from './selftest/support/harness-temp.ts';
+import { initializeSupplierJournal } from './selftest/support/supplier-journal.ts';
 import { initializeSeededDraws } from './selftest/support/seeded-draws.ts';
 import { runSeededRandomSuite } from './selftest/suites/seeded-random.ts';
 import { MUTANTS, ARTICULATED_MUTANTS, CONTAINED_MUTANTS } from './selftest/harness/fixture-mutants.ts';
@@ -102,10 +67,7 @@ import { runRuntimePoserSuite } from './selftest/suites/runtime-poser.ts';
 import { runParallaxSuite } from './selftest_parallax.ts';
 import { runExtremesSuite } from './selftest_extremes.ts';
 import { runTextureScaleSuite } from './selftest_texture_scale.ts';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { selftestPopulationFaults } from './scripts/selftest_population.ts';
 import { type Fixture } from './fixtures/public.ts';
 import { initializeCoreSuite, runCoreSuite } from './selftest/suites/core.ts';
 import { runDeformCoreSuite } from './selftest/suites/deform-core.ts';
@@ -163,7 +125,7 @@ import {
   inParallel as runParallel, maxRssScale, PROCESS_RESOURCE_USAGE, UNIT_DRIVER, CALIBRATION_BYTES, spawnMaxRssScale,
 } from './selftest/harness/parallel.ts';
 import {
-  type SelftestUnitSpec, selftestUnitWork, inUnits as runAnchorUnits, unitValues, coreUnitWork, coreUnitWorker,
+  selftestUnitWork, inUnits as runAnchorUnits, unitValues,
   findTallySuiteFunction,
   LATER_KINDS,
   LATER_WORDS,
@@ -266,14 +228,7 @@ configureHarnessTemp(KEEP_TEMP, tmpdir());
 // is the same text whatever `tmpdir()` held (`TY28`, `TY33`); silent when
 // nothing was stale.
 if (UNIT === null) {
-  const swept = sweepStaleRoots(SYSTEM_TEMP, Date.now(), STALE_ROOT_AGE_HOURS * 3600 * 1000);
-  if (swept.removed.length > 0) {
-    console.error(
-      `selftest: removed ${swept.removed.length} rigc-selftest- root(s) untouched for more than ${STALE_ROOT_AGE_HOURS} h from ${SYSTEM_TEMP}, ` +
-        `${(swept.bytes / 1048576).toFixed(1)} MB of files, left by runs killed by a signal`,
-    );
-  }
-  for (const failure of swept.failed) console.error(`selftest: could not remove a stale rigc-selftest- root, ${failure}`);
+  sweepStaleRunTemp();
 }
 
 initializeLegacyFixtures();
@@ -332,21 +287,7 @@ function main(): void {
   // `--unit` (issue #1128): this process is one of `inUnits`' units — it runs the
   // one unit its spec names, writes the value, and runs no suite.
   if (UNIT !== null) {
-    const spec = JSON.parse(readFileSync(UNIT.input, 'utf8')) as SelftestUnitSpec;
-    writeFileSync(
-      UNIT.output,
-      JSON.stringify(
-        spec.kind === 'core'
-          ? coreUnitWork(spec.input)
-          : spec.kind === 'core-worker'
-            ? coreUnitWorker(spec)
-            : spec.kind === 'mesh-compare'
-              ? meshCompareUnitWork(spec.unit, { JOBS, unitValues, runStates })
-              : spec.kind === 'ty40-allocate'
-                ? allocateUnitWork(spec)
-                : selftestUnitWork(spec),
-      ),
-    );
+    runUnitProcess(UNIT, JOBS);
     return;
   }
   let breaks = 0;
@@ -366,43 +307,9 @@ function main(): void {
   // 🧩 Issue #1116: a shard records each suite's share of the run state; a merge
   // reads the shards' documents, refuses a set that is not one run, and replays.
   const source = SHARD !== null || MERGE !== null ? selftestSource() : '';
-  if (SHARD !== null) {
-    tally.shard = SHARD;
-    tally.states = runStates();
-    // Issue #1128: dealt longest-first over the tracked durations base; a suite it lacks, round-robin.
-    tally.plan = shardPlan(readShardsBase(import.meta.dir), SHARD.n);
-  }
-  if (MERGE !== null) {
-    const read = readShardDocuments(MERGE);
-    const refusals = [...read.refusals, ...(read.refusals.length === 0 ? mergeRefusals(read.given, source) : [])];
-    if (refusals.length > 0) {
-      console.error(`rigc selftest: --merge refused ${MERGE.length} document(s) — they are not one run's shards:`);
-      for (const refusal of refusals) console.error(`  ${refusal}`);
-      process.exit(2);
-    }
-    const replay = new MergeReplay(read.given, true);
-    tally.replay = replay;
-    tally.states = runStates();
-    for (const doc of replay.docs) tally.absorbOutside(doc.outside);
-    replay.docs.forEach((doc, from) => {
-      const fails = doc.run.reduce((sum, record) => sum + record.block.fails, 0);
-      const cases = doc.run.reduce((sum, record) => sum + record.block.controls, 0);
-      console.log(
-        `merge: ${replay.label(from)} — ${basename(replay.files[from])}: ${doc.run.length} suite(s) run over ${cases} case line(s), ` +
-          `${fails} FAIL, wall ${doc.wallSeconds.toFixed(1)} s, final rss ${doc.finalRss} MB, high-water ${doc.highWater} MB, exit ${doc.exit} (${doc.platform}, bun ${doc.bun})`,
-      );
-    });
-  }
-  const printLine = console.log;
-  console.log = (...args: unknown[]): void => {
-    const line = args.map((arg) => (typeof arg === 'string' ? arg : String(arg))).join(' ');
-    tally.observe(line);
-    // The supplier check attributes what it found to the case the call was made for: the next case line printed.
-    const word = gutterWord(line);
-    const name = word !== null && VERDICT_GUTTER.includes(word) ? caseName(line) : null;
-    if (name !== null) SUPPLIERS.caseLine(name);
-    printLine(...args);
-  };
+  if (SHARD !== null) prepareShardRun(tally, import.meta.dir, SHARD);
+  if (MERGE !== null) prepareMergeRun(tally, MERGE, source);
+  const restoreConsole = installSuiteConsoleHook(tally);
   for (const suite of SUITES) {
     tally.of(suite.name, () => runSuite(suite));
     for (const mutant of suite.mutants) {
@@ -514,30 +421,13 @@ function main(): void {
   const cuts = tally.of('registered-cut', () => runCutsSuite(CUTS), { ran: (value) => value.cuts > 0, failures: (value) => value.failures });
   // Last, because it reads what the supplier check saw across every suite before it (issue #1025).
   tally.of('verdict-suppliers', runVerdictSuppliersSuite, { whole: true });
-  console.log = printLine;
+  restoreConsole();
   if (tally.replay !== null && tally.registered.length !== tally.replay.registered.length) {
     tally.replay.refuse(`this merge registers ${tally.registered.length} suite(s) and the shards registered ${tally.replay.registered.length}`);
   }
-  // A shard's document, written on every way a shard ends: a merge reads its
-  // floor faults and its exit, so a shard that cannot account for itself still
-  // says so to the merge rather than leaving a hole the merge would name as missing.
-  const writeShard = (exit: number, faults: readonly string[], wall: number): void => {
-    if (tally.shard === null || TALLY_OUT === null) return;
-    const doc = shardDocument(tally, tally.shard, source, wall, megabytes(process.memoryUsage().rss), faults, exit, JOBS);
-    mkdirSync(dirname(TALLY_OUT), { recursive: true });
-    writeFileSync(TALLY_OUT, `${JSON.stringify(doc)}\n`);
-    console.log(`selftest: wrote ${TALLY_OUT}: shard ${tally.shard.i}/${tally.shard.n}, ${doc.run.length} suite(s) run, exit ${exit}`);
-  };
-  // The merged run's document (issue #1249), written on every way a merge that
-  // read its documents ends, with the exit it ends on: the publish reads the
-  // exit, so a red merge says so in the file rather than leaving no file.
-  const writeMerged = (exit: number): void => {
-    if (tally.replay === null || TALLY_OUT === null) return;
-    const doc = mergedTallyDocument(tally, tally.replay, source, exit);
-    mkdirSync(dirname(TALLY_OUT), { recursive: true });
-    writeFileSync(TALLY_OUT, `${JSON.stringify(doc, null, 1)}\n`);
-    console.log(`selftest: wrote ${TALLY_OUT}: the merge of ${doc.shards.length} shard(s) at ${String(doc.commit)}, ${doc.suites.length} suite(s) over ${doc.cases} case line(s), exit ${exit}`);
-  };
+  const writeShard = (exit: number, faults: readonly string[], wall: number): void =>
+    writeShardDocument(tally, TALLY_OUT, source, JOBS, exit, faults, wall);
+  const writeMerged = (exit: number): void => writeMergedDocument(tally, TALLY_OUT, source, exit);
 
   // A name `--only` gave that no `tally.of` above registers (issue #937). Read
   // off the calls that just ran rather than off a list kept beside them.
@@ -547,27 +437,8 @@ function main(): void {
     process.exit(refused.code);
   }
   console.log('');
-  // 🔒 The derivation before anything read off it. Every clause below is a way
-  // this run could stop covering what its summary says it covers while still
-  // printing green: a suite that ran and measured nothing, a suite call nobody
-  // wrapped, a section opened twice or not at all, a gutter word the scan does
-  // not recognise, a scan that matched nothing. `runRunTallySuite` plants each.
   const wallSeconds = performance.now() / 1000;
-  const floorFaults = [
-    ...tallyFaults(tally.everyBlock, tally.gutter, tally.total, tally.parts),
-    // Per process on a merge (issue #1116): each shard's suites against its own wall.
-    ...originDurationFaults(tally, wallSeconds),
-    ...(tally.replay === null ? [] : replayFaults(tally.replay)),
-  ];
-  if (SHARD === null && tally.skipped.length === 0) {
-    // A full verdict accounts for the runner's actual registration and every
-    // harness source it claims. A shard leaves this check to its merge.
-    try {
-      floorFaults.push(...selftestPopulationFaults(import.meta.dir, tally.registered));
-    } catch (error) {
-      floorFaults.push(error instanceof Error ? error.message : String(error));
-    }
-  }
+  const floorFaults = collectFloorFaults(tally, import.meta.dir, SHARD, wallSeconds);
   if (floorFaults.length > 0) {
     console.error('rigc selftest: this run cannot account for itself — that is not a pass, it is an empty gate');
     for (const fault of floorFaults) console.error(`  ${fault}`);
@@ -575,35 +446,7 @@ function main(): void {
     writeMerged(2);
     process.exit(2);
   }
-  // ⏱️ Where the time went (issue #1116), before the verdict line so a red or
-  // partial run carries it too. The overhead is the run's wall time less every
-  // suite's own: module load, fixture generation and the harness between calls.
-  const timedSum = [...tally.seconds.values()].reduce((sum, s) => sum + s, 0);
-  // 🧮 Read once: the figure the run line prints is the figure the ceiling holds.
-  const finalRss = megabytes(process.memoryUsage().rss);
-  console.log(heaviestHeading(tally.seconds));
-  for (const line of heaviestLines(tally.seconds)) console.log(line);
-  console.log(rssGrowthHeading(tally.rss));
-  for (const line of rssGrowthLines(tally.rss)) console.log(line);
-  console.log(heapGrowthHeading(tally.rss));
-  for (const line of heapGrowthLines(tally.rss)) console.log(line);
-  console.log(
-    tally.replay !== null
-      ? mergedRunLine(tally, tally.replay, wallSeconds, finalRss)
-      : `the run: ${wallSeconds.toFixed(1)} s of wall time, ${timedSum.toFixed(1)} s of it inside the ${tally.seconds.size} ` +
-          `suite(s) timed and ${(wallSeconds - timedSum).toFixed(1)} s of harness overhead outside every suite; ` +
-          `the process ended at rss ${finalRss} MB`,
-  );
-  // 🔒 The verdict, off the same blocks the floor above just reconciled against
-  // the log (issue #533). There is no second sum to keep in step with this one:
-  // a suite is counted where it is wrapped, or it is not counted at all, and
-  // the number it is counted for has just been held to the FAIL lines it
-  // printed. Before this it was a `bad +=` at every call site — one chance per
-  // suite to drop that suite's failures into a green run, none of them
-  // checkable, because a sum that is too low is a sum that still adds up.
-  // ⚠️ A run with `--only` that skipped anything leaves here, before the summary
-  // reads a single value a suite handed back — which is what makes the skipped
-  // suites' missing values safe (see `RunTally.of`) — and never with exit 0.
+  printRunReport(tally, wallSeconds);
   const partial = partialVerdict(tally) ?? shardVerdict(tally);
   if (partial !== null) {
     writeShard(partial.code, [], wallSeconds);
@@ -612,100 +455,19 @@ function main(): void {
   }
   const bad = tally.failures;
   if (bad > 0) {
-    // A merge names each red where it was found: the shard and its FAIL lines,
-    // which that shard's log carries with their detail (issue #1116).
-    const replay = tally.replay;
-    if (replay !== null) {
-      for (const block of tally.blocks) {
-        const from = tally.origin.get(block.key) ?? -1;
-        if (from === -1 || block.fails === 0) continue;
-        const record = replay.docs[from].run.find((r) => r.block.key === block.key);
-        console.error(`rigc selftest: ${replay.label(from)}'s suite "${block.key}" failed:`);
-        for (const line of record?.failLines ?? []) console.error(`  ${line.trim()}`);
-      }
-    }
-    console.error(`rigc selftest: ${bad} control(s) failed`);
+    printFailureReport(tally, bad);
     writeMerged(1);
     process.exit(1);
   }
-  // 🧮 The memory ceiling (issue #1121), on the full run only — a partial run
-  // has left above. Held after the tables so a red run has the RSS table that
-  // names the suite on screen; written instead of held when `--memory-base`
-  // asks for this run to become the base. No base for the platform is `TY26`'s
-  // SKIP, printed in the run, and never a pass.
-  const memoryBase = readMemoryBase(import.meta.dir);
-  if (WRITE_MEMORY_BASE) {
-    // Issue #1143: both numbers, off the run's own columns — the children's
-    // only when the run measured a child, which `--jobs 1` does not.
-    // Issue #1166: the parent's half as measured; the children's figures, one
-    // per suite, written against the tracked entry's as `--memory-base-children` does.
-    const children = childrenHighWaterOf(tally.rss);
-    // Issue #1490: against this runtime's row — the platform's and this Bun line's — and written as that row, every other kept.
-    const write = writtenChildren(memoryRowOf(memoryBase, process.platform, Bun.version)?.children, childrenFiguresOf(tally.rss), JOBS, RESET_CHILDREN_BASE);
-    if (typeof write === 'string') {
-      console.error(`rigc selftest: --memory-base refused: ${write}, so nothing is written`);
-      process.exit(2);
-    }
-    const entry: MemoryBaseEntry = { highWater: highWaterOf(tally.rss), suites: tally.blocks.length, bun: Bun.version };
-    if (write.children !== undefined) entry.children = write.children;
-    writeFileSync(join(import.meta.dir, MEMORY_BASE_PATH), memoryBaseText(memoryBase, process.platform, entry));
-    console.log(
-      `selftest: wrote ${MEMORY_BASE_PATH}'s ${memoryRuntimeName(process.platform, Bun.version)} row: high-water rss ${entry.highWater} MB over ${tally.blocks.length} suite(s), bun ${Bun.version}; ` +
-        `children's figures ${write.said}` +
-        (children === null
-          ? write.children === undefined
-            ? ', so the entry holds no children\'s figures and TY40 stays a SKIP'
-            : ''
-          : ` — this run's largest child was "${children.unit}", suite "${children.suite}"`),
-    );
-  } else if (tally.replay !== null) {
-    // Every shard is a process with its own high-water (issue #1116).
-    const merged = mergedCeilingFaults(tally, tally.replay, memoryBase);
-    if (merged.faults.length > 0) {
-      for (const fault of merged.faults) console.error(`rigc selftest: ${fault}`);
-      writeMerged(1);
-      process.exit(1);
-    }
-    console.log(`the memory ceiling, per process: ${merged.held.join('; ')}`);
-    // Issue #1144: decided before either file is written, so a refused children's write leaves both unwritten.
-    const childrenWrite = WRITE_CHILDREN_BASE === null ? null : mergedChildrenBase(tally, tally.replay, memoryBase, process.platform, JOBS, RESET_CHILDREN_BASE);
-    if (typeof childrenWrite === 'string') {
-      console.error(`rigc selftest: --memory-base-children refused: ${childrenWrite}`);
-      writeMerged(2);
-      process.exit(2);
-    }
-    // Issue #1128: the next deal's durations, off this merged run's own seconds — written, never typed.
-    if (WRITE_SHARDS_BASE !== null) {
-      const text = shardsBaseText(tally);
-      const file = WRITE_SHARDS_BASE === '' ? join(import.meta.dir, SHARDS_BASE_PATH) : WRITE_SHARDS_BASE;
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, text);
-      console.log(`selftest: wrote ${WRITE_SHARDS_BASE === '' ? SHARDS_BASE_PATH : file}: ${(JSON.parse(text) as ShardsBase).suites.length} suite(s) the shards ran, off this merge's ${tally.replay.docs.length} shard document(s)`);
-    }
-    // Issue #1144: the children's half of this platform's memory base, off the shards' documents — written, never typed.
-    if (WRITE_CHILDREN_BASE !== null && childrenWrite !== null) {
-      const write = childrenWrite;
-      const file = WRITE_CHILDREN_BASE === '' ? join(import.meta.dir, MEMORY_BASE_PATH) : WRITE_CHILDREN_BASE;
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, write.text);
-      console.log(
-        `selftest: wrote ${WRITE_CHILDREN_BASE === '' ? MEMORY_BASE_PATH : file}'s ${memoryRuntimeName(process.platform, Bun.version)} row: children's figures ${write.said} — this run's, ` +
-          `${childrenFiguresText(write.run)}, each a suite's largest child over this merge's ${tally.replay.docs.length} shard document(s) and its own suites ` +
-          `(the run's largest child: ${write.from}), written against ${MEMORY_BASE_PATH}'s; ` +
-          `the parent's high-water, ${write.entry.highWater} MB, is left as the one-process run wrote it`,
-      );
-    }
-  } else {
-    // Issue #1490: held to this runtime's row; with none, both read 'no base' and `TY26`/`TY40` printed the HOLE.
-    const row = memoryRowOf(memoryBase, process.platform, Bun.version);
-    const runtime = memoryRuntimeName(process.platform, Bun.version);
-    const ceiling = memoryCeiling(tally.rss, row, runtime);
-    const childCeiling = childrenCeiling(tally.rss, row, runtime);
-    if (ceiling.verdict === 'over' || childCeiling.verdict === 'over') {
-      for (const fault of [...ceiling.faults, ...childCeiling.faults]) console.error(`rigc selftest: ${fault}`);
-      process.exit(1);
-    }
-  }
+  applyMemoryCeilingAndBases(tally, {
+    runnerDir: import.meta.dir,
+    jobs: JOBS,
+    writeMemoryBase: WRITE_MEMORY_BASE,
+    writeShardsBase: WRITE_SHARDS_BASE,
+    writeChildrenBase: WRITE_CHILDREN_BASE,
+    resetChildrenBase: RESET_CHILDREN_BASE,
+    writeMerged,
+  });
   /**
    * How many cases a suite took — or one phase of one, as `diff/identity` —
    * asked of the run rather than remembered.

@@ -5,10 +5,33 @@ import { probeDetail } from '../../../support/report.ts';
 import { type CurrencyContext } from '../context.ts';
 import { BUN_YAML, readYaml, reportYamlHole } from '../yaml.ts';
 import { type FakeRegistryResult, smokeWith } from './fake-registry.ts';
-import { type WfJob, type Workflow } from './types.ts';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+interface WfStep {
+  name?: string;
+  id?: string;
+  uses?: string;
+  run?: string;
+  if?: string;
+  env?: Record<string, string>;
+  'continue-on-error'?: boolean;
+}
+interface WfJob {
+  if?: string;
+  needs?: string | string[];
+  outputs?: Record<string, string>;
+  'timeout-minutes'?: number;
+  steps?: WfStep[];
+}
+interface Workflow {
+  on?: {
+    push?: { tags?: string[]; branches?: string[] };
+    workflow_dispatch?: { inputs?: Record<string, { required?: boolean }> };
+  };
+  jobs?: Record<string, WfJob>;
+}
 
 export function checkReleaseWorkflows(
   { say, root, packageName }: CurrencyContext,

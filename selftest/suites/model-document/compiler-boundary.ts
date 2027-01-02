@@ -6,7 +6,7 @@ import { trackedFiles } from '../../support/tracked-paths.ts';
 import { ROOT } from '../../support/root.ts';
 import type { Say } from './compilation.ts';
 
-/** The Spine type names `src/types.ts` exports — every `export interface` or `export type` spelled `Spine` + a capital. */
+/** The Spine type names `src/types/spine.ts` exports — every `export interface` or `export type` spelled `Spine` + a capital. */
 function spineTypeNames(typesText: string): string[] {
   return [...typesText.matchAll(/^export (?:interface|type) (Spine[A-Z]\w*)/gm)].map((m) => m[1]).sort();
 }
@@ -69,7 +69,7 @@ export function checkCompilerBoundary(say: Say): void {
   {
     const probes: string[] = [];
     const root = ROOT;
-    const typesText = readFileSync(join(root, 'src', 'types.ts'), 'utf8');
+    const typesText = readFileSync(join(root, 'src', 'types', 'spine.ts'), 'utf8');
     const sources = new Map<string, string>();
     for (const path of trackedFiles(root)) {
       if (path === COMPILE_ENTRY || (path.startsWith('src/compile/') && path.endsWith('.ts'))) {
@@ -112,7 +112,7 @@ export function checkCompilerBoundary(say: Say): void {
     say(
       'MD02_COMPILE_NAMES_NO_SPINE_SHAPE_AND_ASSEMBLES_WITH_ONE_EMITTER_CALL',
       ok,
-      probeDetail(ok, probes, `\`src/compile.ts\` and its ${sources.size - 1} tracked submodule(s), comments aside, name none of the ${names.length} \`Spine*\` types \`src/types.ts\` exports (the allowed set is empty — the entry it imports, \`emitSkeleton\`, is not one of them) and only the entry calls \`emitSkeleton\`, once; its ${bare} bare \`Spine[A-Z]\` run(s) are coordinate helpers, not types; \`emitSkeleton\` calls ${EMIT_SKELETON_CALLS.join(', ')} once each; each of ${plants.length + modulePlants.length} plants raises exactly its own problem`),
+      probeDetail(ok, probes, `\`src/compile.ts\` and its ${sources.size - 1} tracked submodule(s), comments aside, name none of the ${names.length} \`Spine*\` types \`src/types/spine.ts\` exports (the allowed set is empty — the entry it imports, \`emitSkeleton\`, is not one of them) and only the entry calls \`emitSkeleton\`, once; its ${bare} bare \`Spine[A-Z]\` run(s) are coordinate helpers, not types; \`emitSkeleton\` calls ${EMIT_SKELETON_CALLS.join(', ')} once each; each of ${plants.length + modulePlants.length} plants raises exactly its own problem`),
       'issue #379, made a control by #922: CLAUDE.md requires `compile.ts` to stay independent of the runtime so the compiler and the gate do not check each other\'s assumptions, and step 1 of #380 makes the stronger half checkable — the compiler builds the model and names no Spine shape; one call hands it to the emitter',
     );
   }
@@ -121,13 +121,13 @@ export function checkCompilerBoundary(say: Say): void {
   {
     const probes: string[] = [];
     const root = ROOT;
-    const names = spineTypeNames(readFileSync(join(root, 'src', 'types.ts'), 'utf8'));
+    const names = spineTypeNames(readFileSync(join(root, 'src', 'types', 'spine.ts'), 'utf8'));
     // Measured on the tree #922 landed on, and held: the emitter writes Spine data, and chainfit reads a
-    // skeleton file as Spine data. `src/types.ts` declares them and is not an importer.
+    // skeleton file as Spine data. `src/types.ts` and `src/types/spine.ts` declare/re-export them and are not importers.
     const EXPECTED = ['src/chainfit.ts', 'src/emit_spine.ts'];
     // A facade must not hide a shape import. Scan every tracked implementation
     // and plant once in each directory, even when the directory is new.
-    const modules = trackedFiles(root).filter((rel) => rel.startsWith('src/') && rel.endsWith('.ts') && rel !== 'src/types.ts');
+    const modules = trackedFiles(root).filter((rel) => rel.startsWith('src/') && rel.endsWith('.ts') && rel !== 'src/types.ts' && rel !== 'src/types/spine.ts');
     const texts = new Map(modules.map((rel) => [rel, readFileSync(join(root, rel), 'utf8')] as const));
     const importers = (population: ReadonlyMap<string, string>): string[] => [...population].filter(([, text]) => spineNamesIn(text, names).length > 0).map(([rel]) => rel).sort();
     const found = importers(texts);
@@ -151,7 +151,7 @@ export function checkCompilerBoundary(say: Say): void {
     say(
       'MD03_THE_MODULES_NAMING_A_SPINE_TYPE_ARE_THE_EMITTER_AND_THE_ONE_READER_MEASURED',
       ok,
-      probeDetail(ok, probes, `${modules.length} tracked top-level and extracted module(s) besides types.ts; the ones naming any of ${names.length} Spine types are [${found.join(', ')}] — emit_spine.ts writes Spine data, chainfit.ts reads a skeleton file as it; model.ts and a member of each extracted directory naming one join the set, a comment naming one does not`),
+      probeDetail(ok, probes, `${modules.length} tracked top-level and extracted module(s) besides types.ts and types/spine.ts; the ones naming any of ${names.length} Spine types are [${found.join(', ')}] — emit_spine.ts writes Spine data, chainfit.ts reads a skeleton file as it; model.ts and a member of each extracted directory naming one join the set, a comment naming one does not`),
       'issue #922\'s second half: the model is to be read by a core that is not Spine\'s, so which modules speak Spine is a set to hold rather than a sentence — measured, it is not the six the brief listed; validate, render, deformmeasure, ingest and diff read Spine data through spine-core or as plain JSON and name none of these types',
     );
   }

@@ -26,8 +26,19 @@ const BONE_KINDS: Record<string, ReadonlyArray<readonly [number, 0 | 1]>> = {
   sheary: [[L_SHEAR_Y, 0]],
 };
 
+const BONE_KIND_ARRAYS: ReadonlyMap<string, { fields: Int32Array; multiply: Uint8Array }> = new Map(
+  Object.entries(BONE_KINDS).map(([kind, spec]) => [
+    kind,
+    { fields: Int32Array.from(spec, (s) => s[0]), multiply: Uint8Array.from(spec, (s) => s[1]) },
+  ]),
+);
+
 /** The light (`0 .. 3`) and dark (`4 .. 6`) colour channels each colour timeline sets, in its curve's channel order (`COLOUR_CHANNELS` in `src/core/animation.ts` and `src/core/constraints_slider.ts`). */
 const COLOUR_CHANNELS: Record<string, readonly number[]> = { rgba: [0, 1, 2, 3], rgb: [0, 1, 2], alpha: [3], rgba2: [0, 1, 2, 3, 4, 5, 6], rgb2: [0, 1, 2, 4, 5, 6] };
+
+const COLOUR_CHANNEL_ARRAYS: ReadonlyMap<string, Int32Array> = new Map(
+  Object.entries(COLOUR_CHANNELS).map(([kind, channels]) => [kind, Int32Array.from(channels)]),
+);
 
 /**
  * One animation compiled, its constructs not yet posed noted against it. The
@@ -100,8 +111,8 @@ export function compileAnimation(
         }
         continue;
       }
-      const spec = BONE_KINDS[t.kind];
-      keyed.push({ bone, curve: keyedCurve(t.keys, spec.length, `bone "${target.name}" ${t.kind}`), cursor: cursors++, fields: Int32Array.from(spec.map((s) => s[0])), multiply: Uint8Array.from(spec.map((s) => s[1])) });
+      const spec = BONE_KIND_ARRAYS.get(t.kind)!;
+      keyed.push({ bone, curve: keyedCurve(t.keys, spec.fields.length, `bone "${target.name}" ${t.kind}`), cursor: cursors++, fields: spec.fields, multiply: spec.multiply });
     }
     return keyed;
   };
@@ -129,8 +140,8 @@ export function compileAnimation(
             const ids = Int32Array.from(t.keys.map((k) => resolve(si, k.name ?? null)));
             return { slot: si, curve, cursor: cursors++, attachments: ids, channels: null };
           }
-          const channels = COLOUR_CHANNELS[t.kind];
-          return { slot: si, curve: keyedCurve(t.keys, channels.length, where), cursor: cursors++, attachments: null, channels: Int32Array.from(channels) };
+          const channels = COLOUR_CHANNEL_ARRAYS.get(t.kind)!;
+          return { slot: si, curve: keyedCurve(t.keys, channels.length, where), cursor: cursors++, attachments: null, channels };
         });
         slotsByTarget.set(target, keyed);
       }
@@ -176,7 +187,10 @@ export function compileAnimation(
     targets: Int32Array.from(constraints.filter((c): c is RuntimePhysics => c.kind === 'physics' && c.applied && (t.name === '*' ? t.kind === 'reset' || c.setup.global[t.kind] : c.name === t.name)).map(c => c.index)),
   }));
   const deforms: RuntimeDeformTimeline[] = deform.map(a => {
-    const g = doc.skins.find(s => s.name === a.skin)?.attachments[a.slot]?.[a.attachment]?.geometry;
+    const skin = doc.skins.find((s) => s.name === a.skin);
+    const bySlot = skin !== undefined && Object.hasOwn(skin.attachments, a.slot) ? skin.attachments[a.slot] : undefined;
+    const record = bySlot !== undefined && Object.hasOwn(bySlot, a.attachment) ? bySlot[a.attachment] : undefined;
+    const g = record?.geometry;
     if (g === undefined || g.kind === 'region' || g.kind === 'linkedmesh') throw new RuntimeInputError(`deform "${a.skin}/${a.slot}/${a.attachment}" has no vertex geometry (readModel refuses it first)`);
     const keys = a.deform!;
     const identity = `${a.skin}/${a.slot}/${a.attachment}`;

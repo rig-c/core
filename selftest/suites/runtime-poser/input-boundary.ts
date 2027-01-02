@@ -1,4 +1,6 @@
 import { readModel, underNoSkin } from '../../../src/core/index.ts';
+import { RuntimeClipBuffer, RuntimeClipper } from '../../../src/runtime/clipping.ts';
+import { compileCurve, keyAt } from '../../../src/runtime/curves.ts';
 import { compileRuntime, RuntimeInputError, RuntimePose, type RuntimePoseOptions, W_X } from '../../../src/runtime/index.ts';
 import { probeModel } from '../../../tools/runtime_poser_cases.ts';
 
@@ -148,4 +150,28 @@ export function runtimePoseInputCases(say: Say): void {
   }
   say('RP77_RUNTIME_REFUSES_A_COLD_STEP_BEFORE_EXPOSING_ITS_RESET_FRAME', coldFaults,
     'a NaN clock result leaves setup world, all three clocks and the event list intact; the valid retry matches a clean first step and delivers the zero-time event once');
+
+  const boundaryFaults: string[] = [];
+  const clipper = new RuntimeClipper(4);
+  clipper.prepare(new Float64Array([0, 0, 10, 0, 10, 10, 0, 10]), 0, 8, true, false);
+  const clipOut = new RuntimeClipBuffer(4, 1);
+  clipper.clip(new Float64Array([0, 0, 2, 0, 0, 2]), 0, new Int32Array(0), new Float64Array([0, 0, 1, 0, 0, 1]), clipOut);
+  if (clipOut.clipped !== false || clipOut.triangleCount !== 0) {
+    boundaryFaults.push(`empty inverse clip reported clipped=${clipOut.clipped}, triangles=${clipOut.triangleCount}`);
+  }
+  clipper.clip(new Float64Array([0, 0, 2, 0, 0, 2]), 0, new Int32Array([0, 1]), new Float64Array([0, 0, 1, 0, 0, 1]), clipOut);
+  if (clipOut.triangleCount !== 0 || clipOut.clipped !== false) {
+    boundaryFaults.push(`partial triangle index array produced triangles=${clipOut.triangleCount}, clipped=${clipOut.clipped}`);
+  }
+  const curve = compileCurve([
+    { time: 0, values: [1], curve: 'linear', stated: { time: 0, values: [1] } },
+    { time: 1, values: [2], curve: 'linear', stated: { time: 1, values: [2] } },
+  ], 1);
+  const cursors = new Int32Array([-5]);
+  const key = keyAt(curve, cursors, 0, 0.5);
+  if (key !== 0 || cursors[0] !== 0) {
+    boundaryFaults.push(`keyAt with corrupted cursor -5 returned key=${key}, cursor=${cursors[0]}`);
+  }
+  say('RP78_RUNTIME_CLIPPING_PARITY_AND_CURSOR_LOWER_CLAMP', boundaryFaults,
+    'empty inverse clip matches oracle clipped=false, incomplete triangle tuples are skipped, and keyAt recovers from cursor < -1');
 }

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { probeDetail } from '../../support/report.ts';
 import { compileModel, CompileError, f32 } from '../../../src/compile.ts';
 import { MODEL_DOCUMENT_FILE } from '../../../src/model.ts';
+import { ordered, plain } from '../../../src/model/values.ts';
 import { type Recipe, treeRecipes, runRecipe } from '../../../tools/emit_hashes.ts';
 import { f32 as entryF32 } from '../../../src/core/entry.ts';
 import { ROOT } from '../../support/root.ts';
@@ -221,5 +222,25 @@ export function checkFloat32(say: Say, work: string): void {
     say('MD12_BROWSER_F32_MATCHES_COMPILER_AT_TIES_AND_FLOAT32_LIMITS', ok,
       probeDetail(ok, faults, `${rows.length} public/compiler f32 readings match literal expectations; ${compiled} compiled bone coordinates match; ${refused} overflowing rig inputs refused by name`),
       'issue #1795: a browser writer can share the compiler decimal rule, including exact ties, signed zero, subnormals, and the finite-to-infinite boundary');
+  }
+  {
+    const faults: string[] = [];
+    const parsedProto = JSON.parse('{"__proto__":{"polluted":true},"a":1}') as Record<string, unknown>;
+    const plainOut = plain(parsedProto, 'proto') as Record<string, unknown>;
+    if (!Object.hasOwn(plainOut, '__proto__') || Object.getPrototypeOf(plainOut) !== Object.prototype || 'polluted' in plainOut) {
+      faults.push(`plain() lost own __proto__ or mutated prototype: ${JSON.stringify(plainOut)}`);
+    }
+    const inherited = Object.create({ marker: 42 }) as Record<string, unknown>;
+    const orderedOut = ordered(inherited, ['marker'], 'inherited');
+    if (Object.hasOwn(orderedOut, 'marker')) {
+      faults.push(`ordered() copied inherited field: ${JSON.stringify(orderedOut)}`);
+    }
+    const ok = faults.length === 0;
+    say(
+      'MD16_MODEL_VALUES_PRESERVE_OWN_PROTO_AND_IGNORE_INHERITED_KEYS',
+      ok,
+      probeDetail(ok, faults, 'plain() keeps own __proto__ without mutating prototype; ordered() ignores inherited properties'),
+      'plain object assignment to __proto__ corrupts the output prototype and drops the data key',
+    );
   }
 }

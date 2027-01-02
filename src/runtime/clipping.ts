@@ -202,8 +202,8 @@ export class RuntimeClipper {
     for (let i = 1; i + 1 < count; i++) { const at = out.triangleCount * 3; out.triangles[at] = base; out.triangles[at + 1] = base + i; out.triangles[at + 2] = base + i + 1; out.sources[out.triangleCount++] = source; }
   }
   clip(vertices: Float64Array, offset: number, triangles: Int32Array, uvs: Float64Array, out: RuntimeClipBuffer): void {
-    out.vertexCount = 0; out.triangleCount = 0; out.clipped = this.inverse;
-    for (let k = 0; k < triangles.length; k += 3) {
+    out.vertexCount = 0; out.triangleCount = 0; out.clipped = false;
+    for (let k = 0; k + 2 < triangles.length; k += 3) {
       for (let j = 0; j < 3; j++) { const n = triangles[k + j] * 2; this.tri[j * 2] = vertices[offset + n]; this.tri[j * 2 + 1] = vertices[offset + n + 1]; this.uv[j * 2] = Math.fround(uvs[n]); this.uv[j * 2 + 1] = Math.fround(uvs[n + 1]); }
       if (!this.inverse) for (let r = 0; r < this.regionsCount; r++) {
         let input = this.a, output = this.b, count = 3, cut = false; for (let i = 0; i < 6; i++) input[i] = this.tri[i];
@@ -211,6 +211,7 @@ export class RuntimeClipper {
         for (let e = 0; e < n && count > 0; e++) { const p = base + e * 2, q = base + ((e + 1) % n) * 2; count = this.half(input, count, this.regions[p], this.regions[p + 1], this.regions[q], this.regions[q + 1], output); cut ||= this.cut; const swap = input; input = output; output = swap; }
         out.clipped ||= cut; this.emit(input, count, cut, k / 3, out);
       } else {
+        out.clipped = true;
         let input = this.a, output = this.b, count = 3, cutSoFar = false; for (let i = 0; i < 6; i++) input[i] = this.tri[i];
         const n = this.regionSizes[0];
         for (let e = 0; e < n && count > 0; e++) { const p = e * 2, q = ((e + 1) % n) * 2, px = this.regions[p], py = this.regions[p + 1], qx = this.regions[q], qy = this.regions[q + 1];

@@ -75,8 +75,15 @@ export function compileSlots(
         for (let k = 0; k < 8; k += 2) {
           const px = corners[k];
           const py = corners[k + 1];
-          local[k] = px * cos + x - py * sin;
-          local[k + 1] = py * cos + y + px * sin;
+          const lx = px * cos + x - py * sin;
+          const ly = py * cos + y + px * sin;
+          if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
+            throw new RuntimeInputError(
+              `slot "${slot.name}" region "${row.name}": corner ${k / 2} is non-finite (${lx}, ${ly})`,
+            );
+          }
+          local[k] = lx;
+          local[k + 1] = ly;
         }
         made = vertexAttachment(at, DRAW_REGION, local, 8);
       }
@@ -90,9 +97,18 @@ export function compileSlots(
     // A bounding box, a refused record admitted by a plant: the row's name and path, and nothing drawn.
     if (made === null) made = vertexAttachment(at, DRAW_NONE, new Float64Array(0), 0);
     if (hasClipping) {
-      if (g?.kind === 'region') made = { ...made, clipTopology: { triangles: new Int32Array([0, 1, 2, 2, 3, 0]), uvs: new Float64Array([0, 1, 0, 0, 1, 0, 1, 1]) } };
+      if (g?.kind === 'region') made = { ...made, clipTopology: { triangles: REGION_CLIP_TRIANGLES, uvs: REGION_CLIP_UVS } };
       else if (g?.kind === 'mesh' || g?.kind === 'linkedmesh') {
-        const mesh = g.kind === 'mesh' ? g : doc.skins.find(s => s.name === g.skin)?.attachments[g.slot]?.[g.source]?.geometry;
+        let mesh: Extract<typeof g, { kind: 'mesh' }> | undefined;
+        if (g.kind === 'mesh') {
+          mesh = g;
+        } else {
+          const skin = doc.skins.find((s) => s.name === g.skin);
+          const bySlot = skin !== undefined && Object.hasOwn(skin.attachments, g.slot) ? skin.attachments[g.slot] : undefined;
+          const record = bySlot !== undefined && Object.hasOwn(bySlot, g.source) ? bySlot[g.source] : undefined;
+          const geom = record?.geometry;
+          mesh = geom?.kind === 'mesh' ? geom : undefined;
+        }
         if (mesh?.kind !== 'mesh') throw new RuntimeInputError('clipping topology: linked source is not a mesh (readModel refuses it first)');
         made = { ...made, clipTopology: { triangles: Int32Array.from(mesh.triangles), uvs: Float64Array.from(mesh.uvs) } };
       }
@@ -104,14 +120,13 @@ export function compileSlots(
   };
   const slots: RuntimeSlot[] = doc.slots.map((slot, si) => {
     const bone = indexOf(slot.bone);
-    const light = slot.color === undefined ? [1, 1, 1, 1] : readColour(slot.color);
     return {
       name: slot.name,
       bone,
       // A slot on a bone the view leaves inactive is not animated (`slotTimelinesApply` in src/core/skins.ts).
       live: active.has(slot.bone),
       setupAttachment: resolve(si, slot.setup, null),
-      light: Float64Array.from(light),
+      light: slot.color === undefined ? WHITE_RGBA : Float64Array.from(readColour(slot.color)),
       dark: slot.dark === undefined ? null : Float64Array.from(readColour(slot.dark).slice(0, 3)),
       blend: readBlend(slot),
     };
@@ -129,6 +144,9 @@ type AttachmentHead = { timeline: string | null; deformOffset: number; slot: num
 
 const NO_INTS = new Int32Array(0);
 const NO_NUMBERS = new Float64Array(0);
+const WHITE_RGBA = new Float64Array([1, 1, 1, 1]);
+const REGION_CLIP_TRIANGLES = new Int32Array([0, 1, 2, 2, 3, 0]);
+const REGION_CLIP_UVS = new Float64Array([0, 1, 0, 0, 1, 0, 1, 1]);
 
 function vertexAttachment(at: AttachmentHead, draw: number, local: Float64Array, count: number): RuntimeAttachment {
   return { ...at, draw, local, count, deformCount: draw === DRAW_MESH ? count : 0, bindingCounts: NO_INTS, bindingBones: NO_INTS, bindingX: NO_NUMBERS, bindingY: NO_NUMBERS, bindingWeights: NO_NUMBERS };

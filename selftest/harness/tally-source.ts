@@ -47,6 +47,9 @@ import ts from 'typescript-api';
 export const SUMMARY_START = 'const n = (key: string)' + ': number => tally.countOf(key);';
 /** Safe whole, because the source spells the newline `\n` as two characters and this is one. */
 export const SUMMARY_END = '\nmain();';
+/** The extracted module holding the green summary (`TY10`, `TY13`), and the anchor closing it (spelled in two pieces so it does not match itself). */
+export const SUMMARY_FILE = 'selftest/harness/run-summary.ts';
+export const SUMMARY_FILE_END = '\n// end' + ' summary';
 
 /** One run of text the summary emits literally, and where that run ends in the region. */
 interface SummaryChunk {
@@ -300,7 +303,12 @@ export interface ConstantScan {
 }
 
 /** A read follows its declaration through imports and ignores comments, prose and shadowed names. */
-export function summaryOnlyConstants(bindings: ReturnType<typeof tallyHarnessBindings>, from: number, to: number): ConstantScan {
+export function summaryOnlyConstants(
+  bindings: ReturnType<typeof tallyHarnessBindings>,
+  from: number,
+  to: number,
+  summaryTree: ts.SourceFile | undefined = bindings.runner,
+): ConstantScan {
   const declared = new Map<ts.Declaration, { name: string; numeric: boolean }>();
   for (const tree of bindings.trees) {
     for (const statement of tree.statements) {
@@ -328,22 +336,22 @@ export function summaryOnlyConstants(bindings: ReturnType<typeof tallyHarnessBin
     }
     ts.forEachChild(node, inSummary);
   };
-  if (bindings.runner !== undefined) ts.forEachChild(bindings.runner, inSummary);
+  if (summaryTree !== undefined) ts.forEachChild(summaryTree, inSummary);
 
   const onlySummary = new Set([...referenced].filter((one) => declared.get(one)?.numeric));
-  const outside = (node: ts.Node, runner: boolean): void => {
+  const outside = (node: ts.Node, inSummaryFile: boolean): void => {
     if (onlySummary.size === 0 || ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
-    if (runner && node.pos >= from && node.end <= to) return;
+    if (inSummaryFile && node.pos >= from && node.end <= to) return;
     if (ts.isIdentifier(node)) {
       const declaration = bindings.declarationOf(node);
       if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.name !== node) {
         onlySummary.delete(declaration);
       }
     }
-    ts.forEachChild(node, (child) => outside(child, runner));
+    ts.forEachChild(node, (child) => outside(child, inSummaryFile));
   };
   if (onlySummary.size > 0) {
-    for (const tree of bindings.trees) ts.forEachChild(tree, (node) => outside(node, tree === bindings.runner));
+    for (const tree of bindings.trees) ts.forEachChild(tree, (node) => outside(node, tree === summaryTree));
   }
 
   const names = (set: ReadonlySet<ts.Declaration>): string[] =>

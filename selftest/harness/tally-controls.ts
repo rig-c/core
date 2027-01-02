@@ -1,6 +1,6 @@
 import { readTallyHarnessSources } from '../support/harness-sources.ts';
 import type { RunTally } from './run-tally.ts';
-import { tallyHarnessBindings } from './tally-source.ts';
+import { SUMMARY_FILE, tallyHarnessBindings } from './tally-source.ts';
 import { checkControlNames } from './tally-controls/control-names.ts';
 import { checkCoreCorpus, type CoreCorpusControls } from './tally-controls/core-corpus.ts';
 import { checkCorpusCoverage } from './tally-controls/corpus-coverage.ts';
@@ -31,11 +31,12 @@ export function checkTallyCases(
   checkSuiteFloors(say);
   checkSuiteCounts(live, say);
 
-  const { source, from, to } = checkSummaryFigures(runnerDir, say);
+  const { from, to } = checkSummaryFigures(runnerDir, say);
   checkSuiteParts(live, say);
-  const harnessSources = readTallyHarnessSources(runnerDir, source);
+  const harnessSources = readTallyHarnessSources(runnerDir);
   const bindings = tallyHarnessBindings(harnessSources);
-  checkSummaryConstants(bindings, from, to, say);
+  const summaryTree = bindings.trees.find((tree) => tree.fileName.replaceAll('\\', '/').endsWith(`/${SUMMARY_FILE}`));
+  checkSummaryConstants(bindings, from, to, say, summaryTree);
   checkFailureReturns(live, say);
   checkControlNames(live, say);
 

@@ -87,7 +87,7 @@ import { Plate, readPlate } from '../tools/plate.ts';
 import { levelOf, materialPlate, readBackground, roundTo } from './pose.ts';
 import type { SpineBone, SpineRegionAttachment, SpineSkeletonJson } from './types.ts';
 import {
-  ChainFitError, type ChainFitOptions, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN,
+  ChainFitError, type ChainFitOptions, type ChainFitReport, DEFAULT_HINGE_MAX, DEFAULT_HINGE_MIN,
 } from './chainfit/contract.ts';
 import { requireFiniteFields } from './chainfit/finite.ts';
 import type { AttachmentGeometry, DrawnSlot, Rig } from './chainfit/geometry.ts';
@@ -242,7 +242,7 @@ function resolveAttachment(
         unsupported: `attachment "${attachment}" is a ${kind}, and only a region attachment has a rigid placement`,
       };
     }
-    const region = raw as SpineRegionAttachment;
+    const region = raw as unknown as SpineRegionAttachment;
     requireFiniteFields(`slot "${slot}" attachment "${attachment}"`, region, [
       'x', 'y', 'rotation', 'scaleX', 'scaleY', 'width', 'height',
     ]);

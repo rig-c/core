@@ -22,7 +22,7 @@ export interface ChainFitReportInputs {
   undrawn: string[];
   blockedSlots: { slot: string; why: string }[];
   hasDrawOrder: boolean;
-  constraints: readonly { type?: string }[];
+  constraints: { name: string; type: string }[];
   imagesDir: string;
   framePath: string;
   frame: Plate;

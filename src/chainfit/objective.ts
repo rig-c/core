@@ -1,6 +1,6 @@
 import type { Plate } from '../../tools/plate.ts';
 import { errBilinear, errNearest, type Level, type Samples } from '../pose.ts';
-import { type AttachmentGeometry, type BoneSetup, childPlace, partPlaceOf } from './geometry.ts';
+import { type AttachmentGeometry, type BoneSetup, childPlace } from './geometry.ts';
 import type { PartState } from './parts.ts';
 import { type BonePlace, DEG } from './similarity.ts';
 
@@ -39,16 +39,23 @@ export interface Target {
 function boneResidual(bp: BonePlace, targets: Target[], level: Level, plate: Plate, smooth: boolean): number {
   let acc = 0;
   let denom = 0;
+  const bpCos = Math.cos(bp.rotDeg * DEG);
+  const bpSin = Math.sin(bp.rotDeg * DEG);
   for (const target of targets) {
     if (target.weight <= 0) continue;
     const s = target.samples;
-    const pl = partPlaceOf(bp, target.geometry, target.plate.width);
-    const cos = Math.cos(pl.rotDeg * DEG) * pl.scale;
-    const sin = Math.sin(pl.rotDeg * DEG) * pl.scale;
+    const g = target.geometry;
+    const sv = -g.y;
+    const cx = bp.x + bp.unit * (bpCos * g.x - bpSin * sv);
+    const cy = bp.y + bp.unit * (bpSin * g.x + bpCos * sv);
+    const rotDeg = bp.rotDeg - g.rotation;
+    const scale = (bp.unit * g.scaleX * g.width) / target.plate.width;
+    const cos = Math.cos(rotDeg * DEG) * scale;
+    const sin = Math.sin(rotDeg * DEG) * scale;
     for (let i = 0; i < s.count; i++) {
       if (target.flags[i] === 0) continue;
-      const fx = pl.cx + s.u[i] * cos - s.v[i] * sin;
-      const fy = pl.cy + s.u[i] * sin + s.v[i] * cos;
+      const fx = cx + s.u[i] * cos - s.v[i] * sin;
+      const fy = cy + s.u[i] * sin + s.v[i] * cos;
       acc +=
         s.w[i] *
         (smooth
@@ -99,6 +106,7 @@ function polishHinge(
     if (dh <= 0.02 && ds <= 0.002) break;
     let best = cur;
     const probe = (hingeDeg: number, stretch: number): void => {
+      if (hingeDeg === cur.hingeDeg && stretch === cur.stretch) return;
       const residual = at(hingeDeg, stretch);
       if (residual < best.residual) best = { hingeDeg, stretch, residual };
     };

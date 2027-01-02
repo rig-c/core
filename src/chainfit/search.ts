@@ -1,4 +1,4 @@
-import type { ChainFitReport } from '../chainfit.ts';
+import type { ChainFitReport } from './contract.ts';
 import { roundTo } from '../pose.ts';
 
 /**

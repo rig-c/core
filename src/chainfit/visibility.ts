@@ -47,14 +47,16 @@ export function stampCover(into: Uint8Array, width: number, height: number, part
   const y0 = Math.max(0, Math.floor(pl.cy - reach));
   const y1 = Math.min(height - 1, Math.ceil(pl.cy + reach));
   for (let fy = y0; fy <= y1; fy++) {
+    const row = fy * width;
     for (let fx = x0; fx <= x1; fx++) {
+      if (into[row + fx] === 1) continue;
       const dx = fx + 0.5 - pl.cx;
       const dy = fy + 0.5 - pl.cy;
       const u = (dx * cos + dy * sin) / pl.scale + halfW;
       const v = (-dx * sin + dy * cos) / pl.scale + halfH;
       if (u < 0 || v < 0 || u >= part.width || v >= part.height) continue;
       if (part.data[(Math.floor(v) * part.width + Math.floor(u)) * 4 + 3] < OCCLUDER_ALPHA) continue;
-      into[fy * width + fx] = 1;
+      into[row + fx] = 1;
     }
   }
 }

@@ -1,180 +1,33 @@
 import { UNIT_PEAKS_TAKEN, type RunState } from './run-tally.ts';
-import { type AllocateUnitSpec } from './unit-probe.ts';
-import { anchorRowOf, type AnchorRow, type AnchorUnitSpec } from '../suites/packer.ts';
-import { type MeshCompareUnitSpec } from '../suites/mesh-compare.ts';
-import { type TallyHarnessSources } from '../support/harness-sources.ts';
 import { harnessTemp } from '../support/harness-temp.ts';
 import { SUPPLIERS, type SupplierMark, type SupplierDelta } from '../support/supplier-journal.ts';
 import { SEEDED_DRAWS } from '../support/seeded-draws.ts';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import ts from 'typescript-api';
-import { CORE_CONSTRAINT_KINDS } from '../../src/core/index.ts';
-import { ADMITTED_CONSTRAINT_KINDS } from '../../src/core/constraints.ts';
-import { runCoreSuite, type CorpusCaseVerdict } from '../suites/core.ts';
+import { runCoreSuite } from '../suites/core.ts';
 import { coreUnitLists, coreUnitNames, type CoreUnitChild, type CoreUnitInput, type CoreUnitName, type CoreUnitResult } from '../support/core-unit.ts';
-import { ROOT } from '../support/root.ts';
-import { inParallel, PROCESS_RESOURCE_USAGE, maxRssScale } from './parallel.ts';
+import { PROCESS_RESOURCE_USAGE, maxRssScale } from './parallel.ts';
+import { CORE_CORPUS_CASES } from './core-units/corpus-helpers.ts';
+import { sameLeaves, unitValues, type SelftestUnitSpec } from './core-units/unit-runner.ts';
 
-/** Find the unique declaration and its source, including a suite moved out of the runner. */
-export function findTallySuiteFunction(sources: TallyHarnessSources, name: string): ts.FunctionDeclaration | undefined {
-  let found: ts.FunctionDeclaration | undefined;
-  for (const [path, text] of sources) {
-    if (!text.includes(name)) continue;
-    const tree = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-    for (const statement of tree.statements) {
-      if (!ts.isFunctionDeclaration(statement) || statement.name?.text !== name || statement.body === undefined) continue;
-      if (found !== undefined) return undefined;
-      found = statement;
-    }
-  }
-  return found;
-}
-
-/** The work a unit process can be handed (issues #1128, #1133): its kind and its input, both values. */
-export type SelftestUnitSpec =
-  | AnchorUnitSpec
-  | AllocateUnitSpec
-  | { kind: 'core'; input: CoreUnitInput }
-  | { kind: 'core-worker'; dir: string; shared: CoreUnitInput; units: CoreUnitName[] }
-  | MeshCompareUnitSpec;
-
-/** A unit's work, run in whichever process holds it — the one function both paths call. */
-export function selftestUnitWork(spec: AnchorUnitSpec): AnchorRow {
-  if (spec.kind === 'anchor-row') return anchorRowOf(spec.set, spec.pageEdges);
-  throw new Error(`selftest --unit: unknown unit kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
-}
-
-/**
- * Run in-process JS units through `inParallel` (issue #1128): each spec is
- * written as JSON, a `bun selftest.ts --unit <spec> <out>` process runs
- * `selftestUnitWork` over it and writes its value as JSON, and the values come
- * back in the specs' order. `--jobs 1` runs every unit in this process instead
- * — the run as it was before the flag.
- *
- * ⚠️ A process rather than a `Worker`: a worker would load this file to reach
- * the runner's unit dispatch, and loading it runs `main`; a process is told by
- * `--unit` to run one unit instead. What crosses is JSON both ways, so the
- * input has to be values: no `-0`, `NaN` or `Infinity` (JSON spells them `0`,
- * `null`, `null`) — `PK105` holds a unit's answer equal to this process's on
- * the same rows, which is where such a value would show.
- */
-export function inUnits(specs: readonly AnchorUnitSpec[], jobs: number): AnchorRow[] {
-  if (jobs === 1) return specs.map((spec) => selftestUnitWork(spec));
-  return unitValues(specs, jobs) as AnchorRow[];
-}
-
-/** What the suite line calls a `--unit` process when it is the heaviest (issue #1143): the work it was handed, never the spec file's temp path. */
-function unitSpecLabel(spec: SelftestUnitSpec, k: number, of: number): string {
-  if (spec.kind === 'anchor-row') return `anchor row ${spec.set.name}/${spec.pageEdges}`;
-  if (spec.kind === 'core') return `core unit ${spec.input.unit}`;
-  if (spec.kind === 'core-worker') return `core worker ${k + 1} of ${of}`;
-  if (spec.kind === 'mesh-compare') return `mesh-compare unit ${spec.unit}`;
-  return spec.label;
-}
-
-/**
- * The process half of `inUnits` (issues #1128, #1133): each spec run by a
- * `bun selftest.ts --unit` process through `inParallel`, up to `jobs` at once
- * — one after another at `jobs` 1 — and the values they wrote, in the specs'
- * order, as JSON read them.
- */
-export function unitValues(specs: readonly SelftestUnitSpec[], jobs: number): unknown[] {
-  const dir = mkdtempSync(join(harnessTemp(), 'rigc-selftest-unit-specs-'));
-  try {
-    const files = specs.map((spec, k) => {
-      const input = join(dir, `unit-${k}.json`);
-      writeFileSync(input, JSON.stringify(spec));
-      return { input, output: join(dir, `unit-${k}.out.json`) };
-    });
-    const runs = inParallel(
-      files.map((f, k) => ({ argv: [process.execPath, 'selftest.ts', '--unit', f.input, f.output], cwd: ROOT, label: unitSpecLabel(specs[k], k, specs.length) })),
-      jobs,
-    );
-    return runs.map((run, k) => {
-      if (run.status !== 0 || !existsSync(files[k].output)) {
-        throw new Error(`selftest --unit: unit ${k} (${specs[k].kind}) exited ${String(run.status)} and wrote ${existsSync(files[k].output) ? 'its value' : 'nothing'}: ${run.stderr.trim().slice(0, 400)}`);
-      }
-      return JSON.parse(readFileSync(files[k].output, 'utf8')) as unknown;
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-/** The constraint kinds no cut of construct 5 poses yet — what a skipped row names. */
-export const LATER_KINDS: readonly string[] = CORE_CONSTRAINT_KINDS.filter((k) => !ADMITTED_CONSTRAINT_KINDS.includes(k));
-/** How a detail names what a skipped row declares: the later kinds, or that none is left (since issue #938's path cut, every kind is posed). */
-export const LATER_WORDS = LATER_KINDS.length === 0 ? 'a constraint of a later kind (none is left)' : `a ${LATER_KINDS.join(', ')} constraint`;
-
-/**
- * What a core-suite control holding a corpus floor prints (issue #1004).
- *
- * Two states used to print the same FAIL: a corpus that is on the machine and
- * reaches nothing — a fault of the tree, since a construct no row uses is never
- * a pass — and a corpus that is not on the machine at all, which is the run's
- * state and which every other corpus suite reports as a HOLE by name. So the
- * verdict reads WHO is absent: a HOLE only when the corpus is (`hole` is the
- * note `treeRecipes` wrote) and every unmet probe is a floor only a corpus row
- * can clear. A floor unmet with the corpus present is a FAIL, and so is any
- * other probe whatever the corpus — a gallery row that reads DIFF is a fault on
- * every machine.
- */
-export function corpusCaseVerdict(probes: readonly string[], floors: ReadonlySet<string>, hole: string | null): CorpusCaseVerdict {
-  if (probes.length === 0) return 'PASS';
-  return hole !== null && probes.every((probe) => floors.has(probe)) ? 'HOLE' : 'FAIL';
-}
-
-/** The lines a core control prints for a HOLE: a `SKIP` gutter, never PASS or FAIL, then each floor and the sentence every corpus suite prints. */
-export function corpusHoleLines(name: string, probes: readonly string[]): string[] {
-  return [
-    `  SKIP  ${name}: not measured — every probe it left unmet needs a corpus row, and the example corpus is not on this machine`,
-    ...probes.map((probe) => `          ${probe}`),
-    '          run `bun run fetch-examples` and re-run this suite.',
-    '          ⚠️ This is a HOLE in this run, not a pass — the gallery rows alone cannot reach what this control holds a corpus row to.',
-  ];
-}
-
-/**
- * Every core control that went through `sayCorpus` in this run, with its verdict and whether the core suite found
- * the corpus absent — what `TY22` reads of the run it is part of. Recorded rather than re-read off the disk, so
- * `TY22` builds no path under `examples/` and does not enrol its own suite as a corpus reader in `TY20`.
- */
-export const CORE_CORPUS_CASES: Array<{ name: string; verdict: CorpusCaseVerdict; absent: boolean }> = [];
-
-/** The functions that form the oracle's bone rows (`CO62`): `stepRows` rounds them, the two exports hand them out. */
-export const ROW_FORMING = new Set(['stepRows', 'posedBoneWorld', 'posedBoneRows']);
-/** The modules a walk — batch, scan or live — steps through past its timelines (`CO62`). */
-export const WALK_MODULES = new Set(['src/core/raw.ts', 'src/core/track.ts', 'src/core/tracks.ts']);
-/** The module the walk's bone poser lives in, and the sample's (`CO62`). */
-export const BONE_POSER_MODULE = 'src/core/animation.ts';
-
-/**
- * The phrasings issue #1015's sixteen used to say a routine here copies a
- * runtime routine. A participle after an article ("a transcribed name") is an
- * adjective on a noun, not a claim about code, and is left out.
- */
-export const TRANSCRIPTION_CLAIMS: ReadonlyArray<RegExp> = [
-  /(?<!\b(?:[Aa]n?|[Tt]he) )\b(?:[Tt]ranscrib(?:e|es|ed|ing)|TRANSCRIB(?:E|ES|ED|ING))\b/,
-  /\b[Aa] transcription of\b/,
-  /\bwritten (?:straight )?off\b/i,
-  /\bline for line\b/i,
-  /\bterm for term\b/i,
-  /\bmirrors\b[^.]*\bexactly\b/i,
-  /\bthe runtime's own predicate\b/i,
-];
-
-/** The seeded skeleton's one atlas page: a region per attachment, a frame per step of the series. */
-export const ADDITIVE_SEED_ATLAS = ['seed.png', 'size: 256, 256', 'filter: Linear, Linear', ...['ra', 'rb', 'mm', 'mw', 'rn', 'rc', 'sq_0', 'sq_1', 'sq_2', 'mm2', 'mk'].flatMap((name, i) => [name, `bounds: ${20 * i}, 0, 20, 20`]), ''].join('\n');
-
-// ---------------------------------------------------------------------------
-// no skin set (issue #1051) — CO29, CO30
-// ---------------------------------------------------------------------------
-
-// Its own statements, so the section lands as one hunk.
-
-/** The seeded no-skin skeletons' one atlas page: ten 20-pixel regions. */
-export const NOSKIN_SEED_ATLAS = ['noskin.png', 'size: 200, 20', 'filter: Linear, Linear', ...Array.from({ length: 10 }, (_v, i) => [`r${i}`, `bounds: ${20 * i}, 0, 20, 20`]).flat(), ''].join('\n');
+export {
+  ADDITIVE_SEED_ATLAS,
+  BONE_POSER_MODULE,
+  CORE_CORPUS_CASES,
+  LATER_KINDS,
+  LATER_WORDS,
+  NOSKIN_SEED_ATLAS,
+  ROW_FORMING,
+  TRANSCRIPTION_CLAIMS,
+  WALK_MODULES,
+  coreCorpusReading,
+  coreSuiteSourcePlant,
+  corpusCaseVerdict,
+  corpusControlOrder,
+  corpusHoleLines,
+  findTallySuiteFunction,
+} from './core-units/corpus-helpers.ts';
+export { inUnits, sameLeaves, selftestUnitWork, unitValues, type SelftestUnitSpec } from './core-units/unit-runner.ts';
 
 // ---------------------------------------------------------------------------
 // core's units (issue #1133) — the posing-heavy controls run up to --jobs at once
@@ -229,24 +82,6 @@ export function coreUnitWork(input: CoreUnitInput): CoreUnitResult {
   runCoreSuite(child);
   if (child.result === null) throw new Error(`selftest --unit: the core suite reached no unit named ${JSON.stringify(input.unit)}`);
   return child.result;
-}
-
-/**
- * Every leaf where `x` and `y` differ by `Object.is`, by path — PK105's
- * comparison, at module level so a batch can hold its input to the trip: a
- * value JSON flattens (`-0`, `NaN`, `±Infinity`, `undefined` in an array)
- * would reach the unit as another value and the unit would print a verdict
- * about another input.
- */
-export function sameLeaves(x: unknown, y: unknown, at: string, out: string[] = []): string[] {
-  if (typeof x === 'object' && x !== null && typeof y === 'object' && y !== null) {
-    const keys = [...new Set([...Object.keys(x), ...Object.keys(y)])].sort();
-    for (const key of keys) sameLeaves((x as Record<string, unknown>)[key], (y as Record<string, unknown>)[key], `${at}.${key}`, out);
-  } else if (!Object.is(x, y)) {
-    const spell = (v: unknown): string => (Object.is(v, -0) ? '-0' : String(v));
-    out.push(`${at}: ${spell(x)} against ${spell(y)}`);
-  }
-  return out;
 }
 
 /**
@@ -360,36 +195,6 @@ export function coreUnitWorker(spec: { dir: string; shared: CoreUnitInput; units
     ran.push({ unit: name, seconds: (performance.now() - began) / 1000, maxRss: raw === null || scale === null ? null : raw * scale });
   }
   return ran;
-}
-
-/** The order the corpus controls print in, read off `runCoreSuite`'s `sayCorpus` calls in source order (`CO42`). */
-export function corpusControlOrder(sources: TallyHarnessSources): string[] {
-  const fn = findTallySuiteFunction(sources, 'runCoreSuite');
-  const names: string[] = [];
-  const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'sayCorpus' && n.arguments.length > 0 && ts.isStringLiteral(n.arguments[0])) names.push(n.arguments[0].text);
-    ts.forEachChild(n, visit);
-  };
-  if (fn?.body !== undefined) visit(fn.body);
-  return names;
-}
-
-/** Keep the runner fixed and vary only the module that owns the core suite. */
-export function coreSuiteSourcePlant(body: string): TallyHarnessSources {
-  return new Map([
-    ['selftest.ts', "import { runCoreSuite } from './selftest/suites/core.ts';\nfunction main() { tally.of('core', runCoreSuite); }\n"],
-    ['selftest/suites/core.ts', `export function runCoreSuite() {\n  {\n${body}\n  }\n}\n`],
-  ]);
-}
-
-/** What `TY22`'s live half reads of the core's corpus cases: how many, and each verdict's count with the HOLEs named. */
-export function coreCorpusReading(cases: ReadonlyArray<{ name: string; verdict: CorpusCaseVerdict }>): string {
-  const holes = cases.filter((c) => c.verdict === 'HOLE').map((c) => c.name.split('_')[0]);
-  return (
-    `${cases.length} core control(s) hold a corpus floor, ` +
-    `${cases.filter((c) => c.verdict === 'PASS').length} PASS, ${cases.filter((c) => c.verdict === 'FAIL').length} FAIL, ` +
-    `${holes.length} HOLE${holes.length > 0 ? ` [${holes.join(', ')}]` : ''}`
-  );
 }
 
 /**

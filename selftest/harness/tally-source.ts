@@ -50,6 +50,12 @@ export const SUMMARY_END = '\nmain();';
 /** The extracted module holding the green summary (`TY10`, `TY13`), and the anchor closing it (spelled in two pieces so it does not match itself). */
 export const SUMMARY_FILE = 'selftest/harness/run-summary.ts';
 export const SUMMARY_FILE_END = '\n// end' + ' summary';
+/** Sibling modules holding the extracted green summary clauses and body parts (`TY10`, `TY13`). */
+export const SUMMARY_EXTRA_FILES = [
+  'selftest/harness/run-summary/preamble.ts',
+  'selftest/harness/run-summary/body-a.ts',
+  'selftest/harness/run-summary/body-b.ts',
+] as const;
 
 /** One run of text the summary emits literally, and where that run ends in the region. */
 interface SummaryChunk {
@@ -308,6 +314,7 @@ export function summaryOnlyConstants(
   from: number,
   to: number,
   summaryTree: ts.SourceFile | undefined = bindings.runner,
+  extraSummaryTrees: readonly ts.SourceFile[] = [],
 ): ConstantScan {
   const declared = new Map<ts.Declaration, { name: string; numeric: boolean }>();
   for (const tree of bindings.trees) {
@@ -327,16 +334,20 @@ export function summaryOnlyConstants(
 
   const named = new Set<string>();
   const referenced = new Set<ts.Declaration>();
-  const inSummary = (node: ts.Node): void => {
-    if (node.end <= from || node.pos >= to) return;
-    if (ts.isIdentifier(node) && node.getStart() >= from && node.end <= to) {
+  const inRange = (node: ts.Node, rFrom: number, rTo: number): void => {
+    if (node.end <= rFrom || node.pos >= rTo) return;
+    if (ts.isIdentifier(node) && node.getStart() >= rFrom && node.end <= rTo) {
       named.add(node.text);
       const declaration = bindings.declarationOf(node);
       if (declaration !== undefined && declared.has(declaration)) referenced.add(declaration);
     }
-    ts.forEachChild(node, inSummary);
+    ts.forEachChild(node, (child) => inRange(child, rFrom, rTo));
   };
-  if (summaryTree !== undefined) ts.forEachChild(summaryTree, inSummary);
+  if (summaryTree !== undefined) ts.forEachChild(summaryTree, (node) => inRange(node, from, to));
+  const extraSet = new Set<ts.SourceFile>(extraSummaryTrees);
+  for (const extra of extraSummaryTrees) {
+    ts.forEachChild(extra, (node) => inRange(node, 0, extra.end));
+  }
 
   const onlySummary = new Set([...referenced].filter((one) => declared.get(one)?.numeric));
   const outside = (node: ts.Node, inSummaryFile: boolean): void => {
@@ -351,7 +362,10 @@ export function summaryOnlyConstants(
     ts.forEachChild(node, (child) => outside(child, inSummaryFile));
   };
   if (onlySummary.size > 0) {
-    for (const tree of bindings.trees) ts.forEachChild(tree, (node) => outside(node, tree === summaryTree));
+    for (const tree of bindings.trees) {
+      if (extraSet.has(tree)) continue;
+      ts.forEachChild(tree, (node) => outside(node, tree === summaryTree));
+    }
   }
 
   const names = (set: ReadonlySet<ts.Declaration>): string[] =>

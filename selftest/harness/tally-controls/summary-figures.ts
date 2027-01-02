@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { SUMMARY_FILE, SUMMARY_FILE_END, SUMMARY_START, derivedFiguresAtOpenings, scanSummaryFigures } from '../tally-source.ts';
+import {
+  SUMMARY_EXTRA_FILES,
+  SUMMARY_FILE,
+  SUMMARY_FILE_END,
+  SUMMARY_START,
+  derivedFiguresAtOpenings,
+  scanSummaryFigures,
+} from '../tally-source.ts';
 import type { TallyReporter } from './gutter.ts';
 
 export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { from: number; to: number } {
@@ -10,8 +17,23 @@ export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { fr
   const from = source.indexOf(SUMMARY_START);
   const to = from < 0 ? -1 : source.indexOf(SUMMARY_FILE_END, from);
   const summarySource = from < 0 || to < 0 ? null : source.slice(from + SUMMARY_START.length, to);
-  const read = summarySource === null ? null : scanSummaryFigures(summarySource);
-  const placed = read === null ? null : derivedFiguresAtOpenings(read.code, read.chunks);
+  const regions = summarySource === null
+    ? null
+    : [summarySource, ...SUMMARY_EXTRA_FILES.map((rel) => readFileSync(resolve(runnerDir, rel), 'utf8'))];
+  const reads = regions === null ? null : regions.map((region) => scanSummaryFigures(region));
+  const placedList = reads === null ? null : reads.map((one) => derivedFiguresAtOpenings(one.code, one.chunks));
+  const read = reads === null ? null : {
+    chunks: reads.flatMap((one) => one.chunks),
+    scan: {
+      openings: reads.reduce((sum, one) => sum + one.scan.openings, 0),
+      derived: reads.reduce((sum, one) => sum + one.scan.derived, 0),
+      written: reads.flatMap((one) => one.scan.written),
+    },
+  };
+  const placed = placedList === null ? null : {
+    calls: placedList.flatMap((one) => one.calls),
+    misplaced: placedList.flatMap((one) => one.misplaced),
+  };
   say(
     'TY10_EVERY_FIGURE_IN_THE_SUMMARY_COMES_OFF_THE_RUN_AND_NONE_IS_WRITTEN_INTO_IT',
     summarySource !== null &&

@@ -38,7 +38,7 @@ export function readSections(text: string, where: string, problems: string[]) {
  * The `pages` section, checked: a list of pages, each holding exactly
  * `CORE_PAGE_FIELDS` — a non-empty name, a size of two positive finite
  * numbers, a list of at least one region (issue #1054) — and each region exactly
- * `CORE_PAGE_REGION_FIELDS`, a non-empty name and nine finite numbers. Every
+ * `CORE_PAGE_REGION_FIELDS`, a non-empty name and ten finite numbers. Every
  * fault is named by its path. Nothing is defaulted: a field the writer always
  * writes is required here.
  */

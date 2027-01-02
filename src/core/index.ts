@@ -401,7 +401,7 @@ export function poseSetup(doc: CompiledDocument, plant: CorePlant = {}, physics?
     const pose: SlotPoseState = {
       placeholder: slot.setup,
       light: slot.color === undefined ? [1, 1, 1, 1] : [...colour(slot.color)],
-      dark: slot.dark === undefined ? null : readColour(slot.dark).slice(0, 3),
+      dark: slot.dark === undefined ? null : colour(slot.dark).slice(0, 3),
     };
     // A slot on an inactive bone is not animated, by a slider either (`./skins.ts`).
     if (slotGate(doc, slot, liveBones)) applySliderSlots(slot.name, pose, applied);

@@ -81,9 +81,8 @@ export function emitTargets(
   for (const [target, timelines] of targets) {
     const emittedName = rename(target);
     if (Object.hasOwn(out, emittedName)) {
-      throw new CompileError(
+      throw new Error(
         `internal: ${collisionContext ?? 'timeline'} targets collide under emitted key ${JSON.stringify(emittedName)} (from ${JSON.stringify(target)})`,
-        'CE_EMIT_INTERNAL_TARGET_COLLISION',
       );
     }
     defineOwnKey(out, emittedName, emitTimelines(timelines));
@@ -123,10 +122,7 @@ export function emitDrawOrderKey(key: ModelKey, slotIndex: ReadonlyMap<string, n
   if (key.offsets === undefined) return out;
   const fault = drawOrderFault(key.offsets);
   if (fault !== null) {
-    throw new CompileError(
-      `internal: a draw-order key at t=${key.time} carries offsets that are not slot/offset moves (${fault})`,
-      'CE_EMIT_INTERNAL_DRAW_ORDER_SHAPE',
-    );
+    throw new CompileError(`internal: a draw-order key at t=${key.time} carries offsets that are not slot/offset moves`, 'CE_EMIT_INTERNAL_DRAW_ORDER_SHAPE');
   }
   const moves = key.offsets as DrawOrderMove[];
   const outMoves: DrawOrderMove[] = new Array(moves.length);

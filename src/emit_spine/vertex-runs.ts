@@ -14,10 +14,7 @@ export function boneIndexOf(bones: readonly ModelBone[]): (bone: string) => numb
     const name = bones[i].name;
     const prior = index.get(name);
     if (prior !== undefined) {
-      throw new CompileError(
-        `internal: bone "${name}" appears at both bones[${prior}] and bones[${i}]`,
-        'CE_EMIT_INTERNAL_WEIGHT_BONE_DUPLICATE',
-      );
+      throw new Error(`internal: bone "${name}" appears at both bones[${prior}] and bones[${i}]`);
     }
     index.set(name, i);
   }

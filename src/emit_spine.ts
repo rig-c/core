@@ -224,10 +224,7 @@ export function emitVertexAttachment(att: ModelVertexAttachment, indexOf: (bone:
     case 'path':
       return emitPath(att, indexOf);
     default:
-      throw new CompileError(
-        `internal: unknown vertex attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`,
-        'CE_EMIT_INTERNAL_ATTACHMENT_KIND',
-      );
+      throw new Error(`internal: unknown vertex attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`);
   }
 }
 
@@ -320,10 +317,7 @@ export function emitAttachment(att: SkinTableEntry, ownSlot: string, indexOf: (b
     case 'path':
       return emitVertexAttachment(att, indexOf);
     default:
-      throw new CompileError(
-        `internal: slot "${ownSlot}" carries unknown attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`,
-        'CE_EMIT_INTERNAL_ATTACHMENT_KIND',
-      );
+      throw new Error(`internal: slot "${ownSlot}" carries unknown attachment kind ${JSON.stringify((att as { kind: unknown }).kind)}`);
   }
 }
 
@@ -495,10 +489,7 @@ export function emitAnimations(
     const name = slots[i].name;
     const prior = slotIndex.get(name);
     if (prior !== undefined) {
-      throw new CompileError(
-        `internal: slot "${name}" appears at both slots[${prior}] and slots[${i}]`,
-        'CE_EMIT_INTERNAL_SLOT_DUPLICATE',
-      );
+      throw new Error(`internal: slot "${name}" appears at both slots[${prior}] and slots[${i}]`);
     }
     slotIndex.set(name, i);
   }
@@ -506,18 +497,10 @@ export function emitAnimations(
   const out: Record<string, SpineAnimation> = {};
   for (const name of names) {
     if (Object.hasOwn(out, name)) {
-      throw new CompileError(
-        `internal: the animation order returned "${name}" more than once`,
-        'CE_EMIT_INTERNAL_ANIMATION_DUPLICATE',
-      );
+      throw new Error(`internal: the animation order returned "${name}" more than once`);
     }
     const animation = animations.get(name);
-    if (animation === undefined) {
-      throw new CompileError(
-        `internal: the animation order named "${name}", which is not in the model (available: ${[...animations.keys()].join(', ') || 'none'})`,
-        'CE_EMIT_INTERNAL_ANIMATION_UNKNOWN',
-      );
-    }
+    if (animation === undefined) throw new CompileError(`internal: the animation order named "${name}", which is not in the model`, 'CE_EMIT_INTERNAL_ANIMATION_UNKNOWN');
     defineOwnKey(out, name, emitAnimation(animation, slotIndex));
   }
   return out;

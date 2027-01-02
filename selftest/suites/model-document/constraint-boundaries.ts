@@ -79,20 +79,18 @@ export function checkConstraintBoundaries(say: Say, work: string): void {
     'a hole in an array becomes null and a scale rounded to zero can never drive its slider');
 
   const emitFaults: string[] = [];
-  const expectEmit = (run: () => unknown, detail: string, code?: string): void => {
+  const expectEmit = (run: () => unknown, detail: string): void => {
     try {
       run();
       emitFaults.push(`accepted input requiring "${detail}"`);
     } catch (err) {
       if (!(err instanceof Error) || !err.message.includes(detail)) emitFaults.push(String(err));
-      if (code !== undefined && (!(err instanceof CompileError) || err.code !== code)) emitFaults.push(`expected ${code}, got ${String(err)}`);
     }
   };
   for (const kind of ['__proto__', 'constructor', 'bogus']) {
     expectEmit(
       () => emitConstraint({ kind, name: 'bad' } as unknown as ModelConstraint),
-      `kind=${kind}`,
-      'CE_EMIT_INTERNAL_CONSTRAINT_FIELDS',
+      `unknown kind "${kind}"`,
     );
   }
   const physicsKeys = new Map([['mix', [{ time: 0, value: 0.5 }]]]);

@@ -38,8 +38,7 @@ const ORDER_SETS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
 export function emitConstraintFields(model: ModelConstraint, out: Record<string, unknown>): void {
   const orderKey = model.kind === 'physics' && model.declaredIn === 'motion' ? 'physics table' : model.kind;
   if (!Object.hasOwn(CONSTRAINT_FIELD_ORDER, orderKey)) {
-    const stray = [`kind=${String(model.kind)}`];
-    throw new CompileError(`internal: ${model.kind} constraint "${model.name}" carries ${stray.join(', ')}, which the emitter has no place for`, 'CE_EMIT_INTERNAL_CONSTRAINT_FIELDS');
+    throw new Error(`internal: ${model.kind} constraint "${model.name}" carries unknown kind "${String(model.kind)}", which the emitter has no place for`);
   }
   const order = CONSTRAINT_FIELD_ORDER[orderKey];
   const allowed = ORDER_SETS.get(orderKey)!;

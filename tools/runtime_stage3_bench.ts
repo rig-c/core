@@ -17,7 +17,11 @@ const stages: readonly Stage[] = ['timeline', 'world+constraints', 'geometry', '
 const dt = 1 / 60;
 interface Costs { timeline: number; 'world+constraints': number; geometry: number; total: number }
 const empty = (): Costs => ({ timeline: 0, 'world+constraints': 0, geometry: 0, total: 0 });
-type Internal = { boneTimelines: (...args: unknown[]) => void; hierarchy: () => void; constraintValues: (...args: unknown[]) => void; solveConstraints: () => void; slotValues: (...args: unknown[]) => void; deformValues: (...args: unknown[]) => void };
+type Internal = {
+  apply: (...args: unknown[]) => void;
+  hierarchy: (...args: unknown[]) => void;
+  poseConstraints: (...args: unknown[]) => void;
+};
 interface Arm { step(): Costs; poses: RuntimePose[]; compare(): string | null }
 
 function runtimeArm(text: string, n: number, hooks: boolean, busy = false): Arm {
@@ -31,13 +35,43 @@ function runtimeArm(text: string, n: number, hooks: boolean, busy = false): Arm 
   // are installed only for this tool, with exact original arguments/receiver.
   if (hooks) for (const p of poses) {
     const obj = p as unknown as Internal;
-    for (const name of ['boneTimelines', 'hierarchy', 'constraintValues', 'solveConstraints', 'slotValues', 'deformValues'] as const) {
-      const original = obj[name];
-      const stage = name === 'hierarchy' || name === 'solveConstraints' ? 'world+constraints' : 'timeline';
+    const requireMethod = (name: keyof Internal): ((...args: unknown[]) => void) => {
+      const method = obj[name];
+      if (typeof method !== 'function') throw new Error(`MISSING_RUNTIME_HOOK RuntimePose.${name} is not a function`);
+      return method;
+    };
+    const originalApply = requireMethod('apply');
+    const originalHierarchy = requireMethod('hierarchy');
+    const originalPoseConstraints = requireMethod('poseConstraints');
+    let worldDepth = 0;
+    let worldSub = 0;
+    obj.apply = function (...args: unknown[]): void {
+      const prevSub = worldSub;
+      worldSub = 0;
+      const t = Bun.nanoseconds();
+      try {
+        originalApply.apply(p, args);
+      } finally {
+        const elapsed = (Bun.nanoseconds() - t) / 1000;
+        costs.timeline += Math.max(0, elapsed - worldSub);
+        worldSub = prevSub;
+      }
+    };
+    for (const [name, original] of [['hierarchy', originalHierarchy], ['poseConstraints', originalPoseConstraints]] as const) {
       obj[name] = function (...args: unknown[]): void {
-        const t = Bun.nanoseconds(); original.apply(p, args);
-        if (busy && name === 'hierarchy') { const until = Bun.nanoseconds() + 30_000; while (Bun.nanoseconds() < until) { /* measured work plant */ } }
-        costs[stage] += (Bun.nanoseconds() - t) / 1000;
+        const t = Bun.nanoseconds();
+        worldDepth++;
+        try {
+          original.apply(p, args);
+          if (busy && name === 'hierarchy') { const until = Bun.nanoseconds() + 30_000; while (Bun.nanoseconds() < until) { /* measured work plant */ } }
+        } finally {
+          worldDepth--;
+          if (worldDepth === 0) {
+            const elapsed = (Bun.nanoseconds() - t) / 1000;
+            costs['world+constraints'] += elapsed;
+            worldSub += elapsed;
+          }
+        }
       };
     }
   }

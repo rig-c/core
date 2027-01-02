@@ -6,9 +6,10 @@ export function checkSummaryConstants(
   from: number,
   to: number,
   say: TallyReporter,
+  summaryTree = bindings.runner,
 ): void {
   // --- TY13: no figure lives in a constant only the summary reads -----------
-  const constants = from < 0 || to < 0 ? null : summaryOnlyConstants(bindings, from + SUMMARY_START.length, to);
+  const constants = from < 0 || to < 0 ? null : summaryOnlyConstants(bindings, from + SUMMARY_START.length, to, summaryTree);
   // Both reads get the same runner. Only the moved module loses its real reader.
   const figureRunner = [
     "import { FIGURE as total } from './selftest/suites/figure.ts';",

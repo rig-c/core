@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { SUMMARY_START, SUMMARY_END, derivedFiguresAtOpenings, scanSummaryFigures } from '../tally-source.ts';
+import { SUMMARY_FILE, SUMMARY_FILE_END, SUMMARY_START, derivedFiguresAtOpenings, scanSummaryFigures } from '../tally-source.ts';
 import type { TallyReporter } from './gutter.ts';
 
-export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { source: string; from: number; to: number } {
+export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { from: number; to: number } {
   // --- TY10: no figure in the summary was typed rather than counted ---------
-  const selftestPath = resolve(runnerDir, 'selftest.ts');
-  const source = readFileSync(selftestPath, 'utf8');
+  const summaryPath = resolve(runnerDir, SUMMARY_FILE);
+  const source = readFileSync(summaryPath, 'utf8');
   const from = source.indexOf(SUMMARY_START);
-  const to = from < 0 ? -1 : source.indexOf(SUMMARY_END, from);
+  const to = from < 0 ? -1 : source.indexOf(SUMMARY_FILE_END, from);
   const summarySource = from < 0 || to < 0 ? null : source.slice(from + SUMMARY_START.length, to);
   const read = summarySource === null ? null : scanSummaryFigures(summarySource);
   const placed = read === null ? null : derivedFiguresAtOpenings(read.code, read.chunks);
@@ -23,7 +23,7 @@ export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { so
       placed.calls.length > 0 &&
       placed.misplaced.length === 0,
     summarySource === null
-      ? `the summary's own source was not found between ${JSON.stringify(SUMMARY_START)} and ${JSON.stringify(SUMMARY_END)} — ` +
+      ? `the summary's own source was not found between ${JSON.stringify(SUMMARY_START)} and ${JSON.stringify(SUMMARY_FILE_END)} — ` +
         'the scan has nothing to read and cannot report a clean one'
       : `${read?.chunks.length ?? 0} literal run(s) of text, ${read?.scan.openings ?? 0} clause opening(s) of which ` +
         `${read?.scan.derived ?? 0} are filled by a value this run produced, and ${placed?.calls.length ?? 0} ` +
@@ -104,5 +104,5 @@ export function checkSummaryFigures(runnerDir: string, say: TallyReporter): { so
       'so a note ABOUT a stale figure must not read as one',
   );
 
-  return { source, from, to };
+  return { from, to };
 }

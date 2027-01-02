@@ -89,7 +89,7 @@ export function keyAt(curve: RuntimeCurve, cursors: Int32Array, slot: number, t:
   const times = curve.times;
   // A slider can evaluate another animation between two reads of this one.
   // Shared cursor slots are only search hints: keep the hint inside THIS curve.
-  let i = Math.min(cursors[slot], curve.keys - 1);
+  let i = Math.max(-1, Math.min(cursors[slot], curve.keys - 1));
   while (i >= 0 && times[i] > t) i--;
   while (i + 1 < curve.keys && times[i + 1] <= t) i++;
   cursors[slot] = i;
@@ -122,10 +122,10 @@ export function compileDeformCurve(keys: readonly CoreDeformKey[]): RuntimeCurve
   const curve = compileCurve(keys.map(k => ({ time: k.time, values: [0], curve: 'linear' as const, stated: { time: k.stated, values: [0] } })), 1);
   for (let i = 0; i < keys.length; i++) {
     const a = keys[i];
-    curve.kinds[i] = a.curve === 'linear' ? CURVE_LINEAR : a.curve === 'stepped' ? CURVE_STEPPED : CURVE_BEZIER;
-    if (typeof a.curve === 'string' || i + 1 === keys.length) continue;
+    const c = a.curve ?? 'stepped';
+    curve.kinds[i] = c === 'linear' ? CURVE_LINEAR : c === 'stepped' ? CURVE_STEPPED : CURVE_BEZIER;
+    if (typeof c === 'string' || i + 1 === keys.length) continue;
     const b = keys[i + 1];
-    const c = a.curve;
     const inner = bezierPolyline(a.stated, 0, c[0], c[1], c[2], c[3], b.stated, DEFORM_CURVE_END);
     const o = i * POLYLINE;
     curve.polylines[o] = a.time;

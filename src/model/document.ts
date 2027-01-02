@@ -66,7 +66,7 @@ function verticesOf(vertices: ModelVertices, where: string): DocValue {
 }
 
 function attachmentOf(entry: SkinTableEntry, where: string): DocValue {
-  const fields = ATTACHMENT_FIELDS[entry.kind];
+  const fields = Object.hasOwn(ATTACHMENT_FIELDS, entry.kind) ? ATTACHMENT_FIELDS[entry.kind] : undefined;
   if (fields === undefined) throw new CompileError(`internal: the model document knows no attachment kind "${String(entry.kind)}" at ${where}`, 'CE_MODEL_INTERNAL_ATTACHMENT_KIND');
   if (entry.kind === 'region' && (entry.atlas === undefined) === (entry.sequence === undefined)) {
     throw new CompileError(

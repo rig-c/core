@@ -9,6 +9,14 @@ export type DocValue = string | number | boolean | null | DocValue[] | { [key: s
  * refused by name rather than dropped: a field added to a model record without
  * a place in the document would otherwise vanish from it in silence.
  */
+function setOwnKey(out: { [key: string]: DocValue }, key: string, value: DocValue): void {
+  if (key === '__proto__') {
+    Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+    return;
+  }
+  out[key] = value;
+}
+
 export function ordered(record: object, keys: readonly string[], where: string, value: (key: string, v: unknown) => DocValue = (_k, v) => plain(v, `${where}.${_k}`)): { [key: string]: DocValue } {
   const own = record as Record<string, unknown>;
   for (const key of Object.keys(own)) {
@@ -17,7 +25,10 @@ export function ordered(record: object, keys: readonly string[], where: string, 
     }
   }
   const out: { [key: string]: DocValue } = {};
-  for (const key of keys) if (own[key] !== undefined) out[key] = value(key, own[key]);
+  for (const key of keys) {
+    if (!Object.hasOwn(own, key) || own[key] === undefined) continue;
+    setOwnKey(out, key, value(key, own[key]));
+  }
   return out;
 }
 
@@ -44,7 +55,9 @@ export function plain(value: unknown, where: string): DocValue {
   }
   if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
     const out: { [key: string]: DocValue } = {};
-    for (const [key, item] of Object.entries(value)) if (item !== undefined) out[key] = plain(item, `${where}.${key}`);
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined) setOwnKey(out, key, plain(item, `${where}.${key}`));
+    }
     return out;
   }
   throw new CompileError(`internal: the model document cannot carry ${Object.prototype.toString.call(value)} at ${where}; it writes plain data only`, 'CE_MODEL_INTERNAL_NONPLAIN_VALUE');

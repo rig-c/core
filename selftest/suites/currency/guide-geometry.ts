@@ -459,7 +459,7 @@ export function checkGuideGeometry({ say, root }: CurrencyContext): void {
     );
   }
   {
-    const typesPath = 'src/types.ts';
+    const typesPath = 'src/types/spine.ts';
     const typesText = readFileSync(join(root, typesPath), 'utf8');
     /** Each interface that declares a kind's fields, and the kind. */
     const DECLARED: ReadonlyArray<readonly [string, string]> = [

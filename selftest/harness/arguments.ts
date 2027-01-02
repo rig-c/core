@@ -145,39 +145,23 @@
  * plant that interleaves units' lines, `RH08`, `PK105`, `CO41`–`CO42` and
  * `MQ143` the four suites' units.
  */
-import { type ShardSpec } from './run-tally.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { type CutTable } from '../suites/registered-cut.ts';
+import { type ShardSpec } from './run-tally.ts';
+import {
+  HELP_HEADER,
+  flagTableText as renderFlagTableText,
+  unclaimedArguments as collectUnclaimedArguments,
+  unclaimedLine as formatUnclaimedLine,
+  type HarnessFlag,
+  type UnclaimedArgument,
+} from './arguments/claim-table.ts';
+import { parseJobs, parseKeepTemp, parseShardSpec } from './arguments/parsers.ts';
 
-/** How many arguments follow a flag on the command line, as its reader takes them (issue #1174). */
-type FlagArity = 'none' | 'one' | 'optional' | 'two' | 'one or more';
-
-/** One argument the harness takes: a row of `HARNESS_FLAGS`. */
-export interface HarnessFlag {
-  /** The one spelling a reader reads. */
-  spelling: string;
-  /** What follows it, as the table prints it; '' when nothing does. */
-  values: string;
-  /**
-   * What the claim pass takes after the flag: `one` the next argument whatever
-   * it is, `two` the next two, `optional` the next unless it starts with `--`,
-   * `one or more` every following argument up to the next that starts with
-   * `--`. The readers refuse a missing or `--` value before the claim pass runs,
-   * so this is the reading they make of a line they accepted.
-   */
-  arity: FlagArity;
-  /** The environment variable its reader also reads, or ''. */
-  environment: string;
-  /** `caller` for a person or CI; `parent` for a flag a run passes a process it starts. */
-  passedBy: 'caller' | 'parent';
-  meaning: string;
-}
+export type { HarnessFlag };
 
 export function readHarnessArguments(HARNESS_FLAGS: readonly HarnessFlag[]) {
-  /** The line `--help` prints above `flagTableText()`. */
-  const HELP_HEADER = 'bun selftest.ts [argument…] takes these arguments, and refuses any other by name before it runs anything:';
-
   /** The spellings the readers have named, in the order they named them (`readerOf`). */
   const FLAGS_READ = new Set<string>();
 
@@ -196,85 +180,16 @@ export function readHarnessArguments(HARNESS_FLAGS: readonly HarnessFlag[]) {
     return row;
   }
 
-  /** The table as `--help`, a refusal and CONTRIBUTING.md print it: one line per row, in the table's order. */
   function flagTableText(flags: readonly HarnessFlag[] = HARNESS_FLAGS): string {
-    const left = flags.map((flag) => (flag.values === '' ? flag.spelling : `${flag.spelling} ${flag.values}`));
-    const width = Math.max(...left.map((text) => text.length));
-    return flags
-      .map((flag, k) => {
-        // A flag that takes no value has a switch for a variable, and its reader takes 1 (`parseKeepTemp`).
-        const variable = flag.environment === '' ? [] : [`or ${flag.environment}=${flag.arity === 'none' ? '1' : flag.values}`];
-        const notes = [...variable, ...(flag.passedBy === 'parent' ? ['passed by a run to a process it starts'] : [])];
-        return `  ${left[k].padEnd(width)}  ${flag.meaning}${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`;
-      })
-      .join('\n');
+    return renderFlagTableText(flags);
   }
 
-  /** One argument the claim pass did not claim: its 1-based position, the argument as given, and why. */
-  interface UnclaimedArgument {
-    at: number;
-    argument: string;
-    repeated: boolean;
-  }
-
-  /**
-   * Walk `argv` by the table (issue #1174): a row's spelling claims itself and
-   * the values its arity takes, and everything else is unclaimed — an unknown
-   * argument, a stray positional, or a flag given again (every reader reads the
-   * first; a repeat, and its values, are read by none). Pure, so `TY45` holds the
-   * arities without starting a process.
-   */
   function unclaimedArguments(argv: readonly string[], flags: readonly HarnessFlag[] = HARNESS_FLAGS): UnclaimedArgument[] {
-    const unclaimed: UnclaimedArgument[] = [];
-    const seen = new Set<string>();
-    for (let k = 0; k < argv.length; k++) {
-      const row = flags.find((flag) => flag.spelling === argv[k]);
-      if (row === undefined) {
-        unclaimed.push({ at: k + 1, argument: argv[k], repeated: false });
-        continue;
-      }
-      if (seen.has(row.spelling)) unclaimed.push({ at: k + 1, argument: argv[k], repeated: true });
-      seen.add(row.spelling);
-      const isValue = (j: number): boolean => j < argv.length && !argv[j].startsWith('--');
-      if (row.arity === 'one') k = Math.min(k + 1, argv.length - 1);
-      else if (row.arity === 'two') k = Math.min(k + 2, argv.length - 1);
-      else if (row.arity === 'optional' && isValue(k + 1)) k++;
-      else if (row.arity === 'one or more') while (isValue(k + 1)) k++;
-    }
-    return unclaimed;
+    return collectUnclaimedArguments(argv, flags);
   }
 
-  /** The optimal-string-alignment distance between `a` and `b` capped at 2: one insertion, deletion, substitution or swap of neighbours is 1. */
-  function editDistanceUpTo2(a: string, b: string): number {
-    if (Math.abs(a.length - b.length) > 2) return 2;
-    const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
-    for (let i = 1; i <= a.length; i++) {
-      for (let j = 1; j <= b.length; j++) {
-        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
-        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-      }
-    }
-    return Math.min(d[a.length][b.length], 2);
-  }
-
-  /**
-   * The refusal line for one unclaimed argument. It names a flag only when the
-   * rule leaves no choice: `<flag>=<value>` where `<flag>` is a row, or one edit
-   * (`editDistanceUpTo2`) from exactly one row's spelling — two as near, and it
-   * names neither.
-   */
   function unclaimedLine(entry: UnclaimedArgument, flags: readonly HarnessFlag[] = HARNESS_FLAGS): string {
-    const given = `argument ${entry.at}, ${JSON.stringify(entry.argument)},`;
-    if (entry.repeated) return `selftest: ${given} gives ${entry.argument} a second time; every reader reads the first, so give it once`;
-    const equals = /^(-[^=]*)=/.exec(entry.argument);
-    const joined = equals === null ? undefined : flags.find((flag) => flag.spelling === equals[1]);
-    if (joined !== undefined) {
-      const how = joined.arity === 'none' ? 'takes no value' : 'takes its value as the next argument, not after =';
-      return `selftest: ${given} is not an argument this harness takes; ${joined.spelling} ${how}`;
-    }
-    const near = flags.filter((flag) => editDistanceUpTo2(entry.argument, flag.spelling) === 1);
-    return `selftest: ${given} is not an argument this harness takes${near.length === 1 ? `; one edit from ${near[0].spelling}` : ''}`;
+    return formatUnclaimedLine(entry, flags);
   }
 
   /**
@@ -366,25 +281,6 @@ export function readHarnessArguments(HARNESS_FLAGS: readonly HarnessFlag[]) {
     }
     return true;
   })();
-
-  /**
-   * `--shard`'s value read as `i/n`, or the refusal naming what is wrong with it.
-   * Pure, so `TY27` can hold every refusal by name without starting a process.
-   *
-   * ⚠️ Read strictly, for `readOnlyList`'s reason: `0/3`, `4/3`, `1/0`, `1.5/3`,
-   * `+1/3`, `1/3/2` and ` 1/3` are each a caller who meant something, and a
-   * generous reading would decide which suites a shard covers by guessing.
-   */
-  function parseShardSpec(value: string): ShardSpec | string {
-    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
-    if (match === null) {
-      return `--shard ${JSON.stringify(value)} is not <i>/<n> with i and n whole numbers from 1, e.g. --shard 2/3`;
-    }
-    const i = Number(match[1]);
-    const n = Number(match[2]);
-    if (i > n) return `--shard ${value} names shard ${i} of ${n}; a shard's i runs from 1 to n`;
-    return { i, n };
-  }
 
   /**
    * The value a flag names, from the command line or else from its environment
@@ -583,17 +479,6 @@ export function readHarnessArguments(HARNESS_FLAGS: readonly HarnessFlag[]) {
   delete process.env.RIGC_TALLY_OUT;
 
   /**
-   * `--jobs`'s value read as a whole number from 1, or the refusal naming what is
-   * wrong with it (issue #1128). Pure, so `TY32` holds every refusal by name.
-   * Read strictly for `parseShardSpec`'s reason: `0`, `-1`, `x`, `1.5`, `+2` and
-   * ` 2` are each a caller who meant something a generous reading would guess.
-   */
-  function parseJobs(value: string): number | string {
-    if (!/^[1-9]\d*$/.test(value)) return `--jobs ${JSON.stringify(value)} is not a whole number of concurrent units from 1, e.g. --jobs 2`;
-    return Number(value);
-  }
-
-  /**
    * `--jobs <n>` (or `RIGC_JOBS`): how many of a suite's independent units run
    * at once (issue #1128) — the units `inParallel` is handed, today the heavy
    * subprocesses of `render-hashes`, the packs by set of `packer` and the
@@ -634,24 +519,6 @@ export function readHarnessArguments(HARNESS_FLAGS: readonly HarnessFlag[]) {
     }
     return { input, output };
   })();
-
-  /**
-   * `--keep-temp` (or `RIGC_KEEP_TEMP=1`) read strictly (issue #1137): `true` to
-   * keep this process's temp root, `false` for the default, or the refusal naming
-   * the spelling — `parseJobs`' reason: `--keep-temp=1`, `--keep-temps`,
-   * `RIGC_KEEP_TEMP=yes` are each a caller who meant something, and a generous
-   * reading would decide by guessing whether the run cleans up. Pure, so `TY39`
-   * holds every refusal by name without starting a process.
-   */
-  function parseKeepTemp(argv: readonly string[], fromEnvironment: string | undefined): boolean | string {
-    const spelled = argv.filter((arg) => /^--keep[-_]?temp/i.test(arg));
-    for (const arg of spelled) if (arg !== '--keep-temp') return `${JSON.stringify(arg)} is not --keep-temp, which is spelled exactly so and takes no value`;
-    if (spelled.length > 1) return '--keep-temp was given twice';
-    if (fromEnvironment !== undefined && fromEnvironment !== '' && fromEnvironment !== '1') {
-      return `RIGC_KEEP_TEMP=${JSON.stringify(fromEnvironment)} is not 1; set it to 1 to keep this run's temp root, or leave it unset`;
-    }
-    return spelled.length === 1 || fromEnvironment === '1';
-  }
 
   /**
    * Whether this process keeps its temp root when it ends (issue #1137). Read
